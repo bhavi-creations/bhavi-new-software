@@ -113,6 +113,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     check_csrf();
     try {
         $action = (string) ($_POST['action'] ?? '');
+        if ($action === 'upload_chunk') {
+            // Big videos come in small pieces (see the uploader script in the form), so no server upload limit is hit.
+            header('Content-Type: application/json; charset=utf-8');
+            try {
+                if (!$isAdmin) throw new InvalidArgumentException('Invalid request.');
+                @set_time_limit(300);
+                echo json_encode(schedule_receive_chunk());
+            } catch (Throwable $e) {
+                http_response_code(400);
+                echo json_encode(['error' => $e instanceof InvalidArgumentException ? $e->getMessage() : 'Upload failed. Please try again.']);
+                if (!$e instanceof InvalidArgumentException) error_log('Content schedule chunk: '.$e->getMessage());
+            }
+            exit;
+        }
         if ($action === 'mark_done' || $action === 'mark_scheduled') {
             $itemId = positive_id($_POST['id'] ?? null);
             $item = one('SELECT id,employee_id FROM content_schedule WHERE id=? AND deleted_at IS NULL', [$itemId]);
@@ -160,11 +174,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $posted = $_POST['items'] ?? [];
         if (!is_array($posted) || count($posted) > 100) throw new InvalidArgumentException('Add up to 100 items at a time.');
         $items = [];
+        $usedTokens = [];
         foreach ($posted as $idx => $row) {
             if (!is_array($row)) throw new InvalidArgumentException('Invalid item.');
             $title = trim((string) ($row['title'] ?? ''));
             $label = 'item '.(count($items) + 1);
-            $files = schedule_uploaded_files((int) $idx, $label);
+            $pending = schedule_pending_files(array_diff((array) ($row['uploaded'] ?? []), $usedTokens)); // finished chunked uploads
+            $usedTokens = array_merge($usedTokens, array_column($pending, 'token'));
+            $files = array_merge(schedule_uploaded_files((int) $idx, $label), $pending);
             if ($title === '' && trim((string) ($row['date'] ?? '')) === '' && !$files && trim((string) ($row['links'] ?? '')) === '') continue;
             if ($title === '' || mb_strlen($title) > 255) throw new InvalidArgumentException('Enter a name for '.$label.' (e.g. Reel 1).');
             $when = schedule_datetime((string) ($row['date'] ?? ''), (string) ($row['time'] ?? ''), $label.' ('.$title.')');
@@ -197,6 +214,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         db()->commit();
+        foreach ($usedTokens as $t) unset($_SESSION['schedule_uploads'][$t]); // now recorded on the schedule
         foreach ($removePaths ?? [] as $p) @unlink(schedule_file_abs_path((string) $p));
         flash($record ? 'Schedule updated.' : count($items).' item'.(count($items) === 1 ? '' : 's').' scheduled.');
         redirect('content-schedule.php');
@@ -216,6 +234,8 @@ if ($mode === 'form') {
     else $items = [];
     $recordFiles = $record ? (schedule_files_for([$id])[$id] ?? []) : [];
     if (!$items) $items = [['title' => '', 'date' => '', 'time' => '', 'links' => '']];
+    // After a failed save, files already uploaded stay attached to their row (no need to upload a big video again).
+    foreach ($items as $k => $it) $items[$k]['pending'] = schedule_pending_files((array) ($it['uploaded'] ?? []));
     page_start($record ? 'Edit schedule' : 'New schedule', 'content-schedule.php');
     error_message($error);
     ?>
@@ -258,7 +278,7 @@ if ($mode === 'form') {
                         <label><span>Name *</span><input name="items[<?= $i ?>][title]" maxlength="255" value="<?= h($it['title'] ?? '') ?>" placeholder="Reel 1"></label>
                         <label><span>Date *</span><input type="date" name="items[<?= $i ?>][date]" value="<?= h($it['date'] ?? '') ?>"></label>
                         <label><span>Time *</span><input type="time" name="items[<?= $i ?>][time]" value="<?= h($it['time'] ?? '') ?>"></label>
-                        <label class="sc-files"><span>Files <small>(reel video, thumbnail…)</small></span><input type="file" name="item_files[<?= $i ?>][]" multiple accept="video/*,image/*,.pdf,.zip,.rar,.psd,.ai,.mp3,.wav,.doc,.docx,.ppt,.pptx,.txt"></label>
+                        <label class="sc-files"><span>Files <small>(reel video, thumbnail…)</small></span><input type="file" name="item_files[<?= $i ?>][]" multiple accept="video/*,image/*,.pdf,.zip,.rar,.psd,.ai,.mp3,.wav,.doc,.docx,.ppt,.pptx,.txt"><span class="sc-uploaded" data-uploaded><?php foreach ($it['pending'] ?? [] as $pf): ?><span class="sc-up-chip">✓ <?= h($pf['name']) ?> <small><?= h(schedule_file_size($pf['size'])) ?></small><input type="hidden" name="items[<?= $i ?>][uploaded][]" value="<?= h($pf['token']) ?>"></span><?php endforeach; ?></span></label>
                         <label class="sc-links"><span>Links <small>(one per line)</small></span><textarea name="items[<?= $i ?>][links]" rows="1" placeholder="https://drive.google.com/..."><?= h($it['links'] ?? '') ?></textarea></label>
                         <?php if (!$record): ?><button type="button" class="icon-button danger" data-remove title="Remove" aria-label="Remove item"><?= icon('delete') ?></button><?php endif; ?>
                     </div>
@@ -269,18 +289,132 @@ if ($mode === 'form') {
                     <?php foreach ($recordFiles as $rf): ?><label><input type="checkbox" name="remove_files[]" value="<?= (int) $rf['id'] ?>"> <a href="content-schedule-file.php?id=<?= (int) $rf['id'] ?>" target="_blank" rel="noopener"><?= h($rf['original_name']) ?></a> <small class="muted"><?= h(schedule_file_size((int) $rf['file_size'])) ?></small></label><?php endforeach; ?>
                 </div>
             <?php endif; ?>
-            <p class="ot-help">Files up to <?= h(ini_get('upload_max_filesize')) ?> each (<?= h(ini_get('post_max_size')) ?> in total per save). For bigger videos add a Google Drive link.</p>
+            <p class="ot-help">Videos up to <?= SCHEDULE_MAX_FILE_BYTES / 1024 ** 3 ?> GB each upload in small parts with a progress bar — keep this page open until it finishes. Images are saved in uploads/photos, videos in uploads/video.</p>
             <?php if (!$record): ?><button type="button" class="vd-add" data-add>+ Add one more</button><?php endif; ?>
         </section>
         <div class="ot-actions"><button class="ot-gold" type="submit"><?= $record ? 'Save' : 'Save schedule' ?></button><a href="content-schedule.php">Cancel</a></div>
     </form>
 </div>
+<style>
+.sc-uploaded{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.sc-uploaded:empty{display:none}
+.sc-up-chip{display:inline-flex;gap:4px;align-items:center;padding:2px 8px;border-radius:999px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:12px;font-weight:600}
+.sc-progress{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(15,23,42,.55)}
+.sc-progress[hidden]{display:none}
+.sc-progress-box{width:min(460px,92vw);padding:22px;border-radius:16px;background:#fff;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.sc-progress-box h3{margin:0 0 6px;font-size:16px}
+.sc-progress-file{margin:0 0 12px;font-size:13px;color:#475569;word-break:break-all}
+.sc-progress-bar{height:12px;border-radius:999px;background:#e2e8f0;overflow:hidden}
+.sc-progress-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1659ad,#3b82f6);transition:width .2s}
+.sc-progress-meta{display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:#64748b}
+.sc-progress-error{margin:12px 0 0;color:#b91c1c;font-size:13px;font-weight:600}
+.sc-progress-actions{margin-top:14px;display:flex;gap:8px;justify-content:flex-end}
+</style>
+<div class="sc-progress" data-progress hidden role="dialog" aria-modal="true" aria-labelledby="sc-progress-title">
+    <div class="sc-progress-box">
+        <h3 id="sc-progress-title">Uploading files…</h3>
+        <p class="sc-progress-file" data-p-file></p>
+        <div class="sc-progress-bar"><i data-p-bar></i></div>
+        <div class="sc-progress-meta"><span data-p-pct>0%</span><span data-p-size></span></div>
+        <p class="sc-progress-error" data-p-error hidden></p>
+        <div class="sc-progress-actions" data-p-actions hidden><button type="button" class="button secondary" data-p-close>Close</button><button type="button" class="ot-gold" data-p-retry>Try again</button></div>
+    </div>
+</div>
+<script>
+// Files are sent in small parts (<?= (int) (schedule_chunk_bytes() / 1048576 * 10) / 10 ?> MB each) before the form is saved, so big videos
+// (1 GB+) never hit the server's upload limit; a lost part is retried and the upload carries on.
+(() => {
+    const form = document.querySelector('[data-schedule-form]'); if (!form || !window.fetch || !window.FormData) return;
+    const CHUNK = <?= schedule_chunk_bytes() ?>;
+    const box = document.querySelector('[data-progress]'), $ = s => box.querySelector(s);
+    const csrf = form.querySelector('input[name=csrf]').value;
+    const mb = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB';
+    let busy = false;
+    const doneKeys = new Set(); // files already on the server (not sent again on "Try again")
+    const keyOf = (input, f) => input.name + "|" + f.name + "|" + f.size + "|" + f.lastModified;
+    const rand = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const sendPart = async (fd) => {
+        for (let attempt = 1; ; attempt++) {
+            try {
+                const res = await fetch(location.pathname + location.search, { method: 'POST', body: fd, credentials: 'same-origin' });
+                const data = await res.json().catch(() => ({ error: res.status === 419 ? 'Your session expired. Refresh the page and try again.' : 'Server error (' + res.status + ').' }));
+                if (!res.ok || data.error) { const err = new Error(data.error || 'Upload failed.'); err.final = res.status === 400 || res.status === 419; throw err; }
+                return data;
+            } catch (e) {
+                if (e.final || attempt >= 5) throw e;
+                await new Promise(r => setTimeout(r, 1500 * attempt)); // network blip: wait and send the same part again
+            }
+        }
+    };
+    const uploadFile = async (file, label, onBytes) => {
+        const id = rand();
+        let offset = 0, last;
+        do {
+            const fd = new FormData();
+            fd.append('csrf', csrf); fd.append('action', 'upload_chunk'); fd.append('upload_id', id);
+            fd.append('offset', offset); fd.append('size', file.size); fd.append('name', file.name);
+            fd.append('chunk', file.slice(offset, offset + CHUNK), 'chunk');
+            last = await sendPart(fd);
+            offset = Math.min(file.size, offset + CHUNK);
+            onBytes(offset);
+        } while (offset < file.size);
+        return last;
+    };
+    const run = async () => {
+        const jobs = [];
+        form.querySelectorAll('.sc-row').forEach(row => {
+            const input = row.querySelector('input[type=file]');
+            if (input && input.files.length) [...input.files].forEach(f => { if (!doneKeys.has(keyOf(input, f))) jobs.push({ row, input, file: f }); });
+        });
+        if (!jobs.length) { form.submit(); return; }
+        const total = jobs.reduce((n, j) => n + j.file.size, 0);
+        let doneBytes = 0;
+        busy = true; box.hidden = false; $('[data-p-error]').hidden = true; $('[data-p-actions]').hidden = true;
+        try {
+            for (let i = 0; i < jobs.length; i++) {
+                const j = jobs[i];
+                $('[data-p-file]').textContent = (jobs.length > 1 ? (i + 1) + ' of ' + jobs.length + ' · ' : '') + j.file.name;
+                const r = await uploadFile(j.file, j.file.name, sent => {
+                    const now = doneBytes + sent, pct = total ? Math.floor(now / total * 100) : 100;
+                    $('[data-p-bar]').style.width = pct + '%'; $('[data-p-pct]').textContent = pct + '%';
+                    $('[data-p-size]').textContent = mb(now) + ' / ' + mb(total);
+                });
+                doneBytes += j.file.size;
+                const name = j.input.name.replace(/^item_files\[(\d+)\]\[\]$/, 'items[$1][uploaded][]');
+                const chip = document.createElement('span'); chip.className = 'sc-up-chip'; chip.textContent = '✓ ' + j.file.name + ' ';
+                const hidden = document.createElement('input'); hidden.type = 'hidden'; hidden.name = name; hidden.value = r.token;
+                chip.appendChild(hidden); j.row.querySelector('[data-uploaded]').appendChild(chip);
+                j.done = true; doneKeys.add(keyOf(j.input, j.file));
+                if (jobs.filter(x => x.input === j.input).every(x => x.done)) j.input.value = ''; // all its files are on the server now
+            }
+            $('[data-p-file]').textContent = 'Saving schedule…';
+            busy = false;
+            form.submit();
+        } catch (e) {
+            busy = false;
+            // Files finished so far keep their ✓ chip; only the rest is sent again on "Try again".
+            jobs.filter(j => j.done).forEach(j => { if (jobs.filter(x => x.input === j.input).every(x => x.done)) j.input.value = ''; });
+            $('[data-p-error]').textContent = e.message || 'Upload failed. Check your internet and try again.';
+            $('[data-p-error]').hidden = false; $('[data-p-actions]').hidden = false;
+        }
+    };
+    form.addEventListener('submit', e => {
+        if (!form.reportValidity()) return;
+        e.preventDefault();
+        if (!busy) run();
+    });
+    $('[data-p-close]').addEventListener('click', () => { box.hidden = true; });
+    $('[data-p-retry]').addEventListener('click', () => { if (!busy) run(); });
+    window.addEventListener('beforeunload', e => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
+})();
+</script>
 <?php if (!$record): ?>
 <script>
 (() => {
     const form = document.querySelector('[data-schedule-form]'), list = form.querySelector('[data-rows]');
     const q = s => form.querySelector(s);
-    const blank = () => { const r = list.firstElementChild.cloneNode(true); r.querySelectorAll('input,textarea').forEach(i => i.value = ''); return r; };
+    const blank = () => { const r = list.firstElementChild.cloneNode(true); r.querySelectorAll('[data-uploaded]').forEach(u => u.innerHTML = ''); r.querySelectorAll('input,textarea').forEach(i => i.value = ''); return r; };
+
     const renumber = () => list.querySelectorAll('.sc-row').forEach((row, i) => row.querySelectorAll('input,textarea').forEach(inp => inp.name = inp.name.replace(/items\[\d+\]/, 'items[' + i + ']').replace(/item_files\[\d+\]/, 'item_files[' + i + ']')));
     const pad = n => String(n).padStart(2, '0');
     q('[data-q-gap]').addEventListener('change', e => { q('[data-q-hours-wrap]').hidden = e.target.value !== '0'; });

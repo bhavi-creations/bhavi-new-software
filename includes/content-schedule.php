@@ -93,25 +93,125 @@ function schedule_uploaded_files(int $index, string $label): array
 /** Image extensions saved in the shared uploads/photos folder (like client logos and request photos). */
 const SCHEDULE_PHOTO_TYPES = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic'];
 
+/** Video extensions saved in uploads/video. */
+const SCHEDULE_VIDEO_TYPES = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
+/** Largest single file accepted by the chunked upload (big reels / raw videos). */
+const SCHEDULE_MAX_FILE_BYTES = 5 * 1024 * 1024 * 1024;
+
 /**
  * Absolute path of a stored schedule file.
- * Images: "uploads/photos/cs-....jpg" (project root). Videos and other files: "uploads/content-schedule/YYYY/MM/..." (inside includes/).
+ * Images: "uploads/photos/cs-....jpg", videos: "uploads/video/cs-....mp4" (project root).
+ * Other files (and older uploads): "uploads/content-schedule/YYYY/MM/..." (inside includes/).
  */
 function schedule_file_abs_path(string $stored): string
 {
     $rel = ltrim(str_replace('\\', '/', $stored), '/');
-    return str_starts_with($rel, 'uploads/photos/') ? dirname(__DIR__).'/'.$rel : __DIR__.'/'.$rel;
+    return str_starts_with($rel, 'uploads/photos/') || str_starts_with($rel, 'uploads/video/') ? dirname(__DIR__).'/'.$rel : __DIR__.'/'.$rel;
 }
 
 /** Folders a schedule file may be served from (for the realpath check). */
 function schedule_file_roots(): array
 {
-    return array_values(array_filter([realpath(dirname(__DIR__).'/uploads/photos'), realpath(__DIR__.'/uploads/content-schedule')]));
+    return array_values(array_filter([realpath(dirname(__DIR__).'/uploads/photos'), realpath(dirname(__DIR__).'/uploads/video'), realpath(__DIR__.'/uploads/content-schedule')]));
+}
+
+/** Where a file of this type is stored: [relative folder, label for error messages, file-name prefix]. */
+function schedule_file_folder(string $ext, string $mime): array
+{
+    $mime = strtolower($mime);
+    if (in_array($ext, SCHEDULE_PHOTO_TYPES, true) && str_starts_with($mime, 'image/')) return ['uploads/photos', 'uploads/photos', 'cs-'];
+    if (in_array($ext, SCHEDULE_VIDEO_TYPES, true) && (str_starts_with($mime, 'video/') || $mime === 'application/octet-stream')) return ['uploads/video', 'uploads/video', 'cs-'];
+    return ['uploads/content-schedule/'.date('Y/m'), 'includes/uploads', ''];
+}
+
+/** Creates a folder (with a deny-all .htaccess for uploads/video: files are served only through content-schedule-file.php). */
+function schedule_ensure_folder(string $abs, string $label): void
+{
+    if (!is_dir($abs) && !@mkdir($abs, 0755, true) && !is_dir($abs)) throw new InvalidArgumentException('Hosting upload error: the '.$label.' folder could not be created. Check its permissions.');
+    $videoRoot = dirname(__DIR__).'/uploads/video';
+    if (str_starts_with(str_replace('\\', '/', $abs), str_replace('\\', '/', $videoRoot)) && !is_file($videoRoot.'/.htaccess')) @file_put_contents($videoRoot.'/.htaccess', "Require all denied\n");
+}
+
+/** Chunk size the browser should send: under this server's upload and POST limits (8 MB at most). */
+function schedule_chunk_bytes(): int
+{
+    $toBytes = static function (string $v): int {
+        $v = trim($v); $n = (float) $v;
+        return (int) ($n * match (strtolower(substr($v, -1))) { 'g' => 1024 ** 3, 'm' => 1024 ** 2, 'k' => 1024, default => 1 });
+    };
+    $limits = array_filter([$toBytes((string) ini_get('upload_max_filesize')), $toBytes((string) ini_get('post_max_size'))], static fn($b) => $b > 0);
+    $limit = $limits ? min($limits) : 2 * 1024 * 1024;
+    return max(256 * 1024, min(8 * 1024 * 1024, $limit - 256 * 1024));
 }
 
 /**
- * Saves checked uploads and records them: images in uploads/photos, videos / other files in includes/uploads/content-schedule/YYYY/MM.
- * Returns the saved paths (for cleanup on failure); if one file fails, the ones already copied are removed.
+ * One piece of a big file sent by the browser (POST action=upload_chunk: upload_id, offset, size, name, chunk).
+ * Pieces are appended to uploads/video/.parts/<id>.part; after the last one the file is checked and moved to its folder.
+ * Returns ['done'=>false] for a middle piece, or ['done'=>true,'token'=>..,'name'=>..] when the file is complete.
+ * The finished file waits in the session until the schedule is saved (see schedule_pending_files()).
+ */
+function schedule_receive_chunk(): array
+{
+    $uploadId = (string) ($_POST['upload_id'] ?? '');
+    if (!preg_match('/^[a-f0-9]{32}$/', $uploadId)) throw new InvalidArgumentException('Invalid upload.');
+    $offset = filter_var($_POST['offset'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+    $size = filter_var($_POST['size'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $name = mb_substr(basename(str_replace('\\', '/', (string) ($_POST['name'] ?? ''))), 0, 255);
+    $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    if ($offset === false || $size === false || $name === '') throw new InvalidArgumentException('Invalid upload.');
+    if (!in_array($ext, SCHEDULE_FILE_TYPES, true)) throw new InvalidArgumentException('"'.$name.'": this file type is not allowed. Use video, image, PDF or ZIP files.');
+    if ($size > SCHEDULE_MAX_FILE_BYTES) throw new InvalidArgumentException('"'.$name.'" is too big. Maximum is '.(SCHEDULE_MAX_FILE_BYTES / 1024 ** 3).' GB per file.');
+    $chunk = $_FILES['chunk'] ?? null;
+    if (!$chunk || (int) $chunk['error'] !== UPLOAD_ERR_OK || !is_uploaded_file((string) $chunk['tmp_name'])) throw new InvalidArgumentException('Part of "'.$name.'" did not arrive. Please try again.');
+    $len = (int) $chunk['size'];
+    if ($len < 1 || $offset + $len > $size) throw new InvalidArgumentException('Invalid upload.');
+
+    $partsDir = dirname(__DIR__).'/uploads/video/.parts';
+    schedule_ensure_folder($partsDir, 'uploads/video');
+    if ($offset === 0) foreach (glob($partsDir.'/*.part') ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old); // forgotten half uploads
+    $part = $partsDir.'/'.$uploadId.'.part';
+    clearstatcache(true, $part);
+    $have = is_file($part) ? (int) filesize($part) : 0;
+    if ($offset === 0 && $have > 0 && $have !== $len) { @unlink($part); $have = 0; } // started again from the beginning
+    if ($have === $offset) {
+        $in = fopen((string) $chunk['tmp_name'], 'rb'); $out = fopen($part, 'ab');
+        if (!$in || !$out || stream_copy_to_stream($in, $out) !== $len) throw new InvalidArgumentException('Hosting upload error: "'.$name.'" could not be saved. Check disk space and uploads/video permissions.');
+        fclose($in); fclose($out);
+        $have += $len;
+    } elseif ($have !== $offset + $len) {
+        throw new InvalidArgumentException('Upload of "'.$name.'" got out of order. Please choose the file again.');
+    } // else: this piece was already received (browser retried), nothing to add
+    if ($have < $size) return ['done' => false];
+
+    $mime = (string) ((new finfo(FILEINFO_MIME_TYPE))->file($part) ?: 'application/octet-stream');
+    [$relDir, $label, $prefix] = schedule_file_folder($ext, $mime);
+    $rel = $relDir.'/'.$prefix.bin2hex(random_bytes(16)).'.'.$ext;
+    $abs = schedule_file_abs_path($rel);
+    schedule_ensure_folder(dirname($abs), $label);
+    if (!@rename($part, $abs)) { @unlink($part); throw new InvalidArgumentException('Hosting upload error: "'.$name.'" could not be saved. Check disk space and '.$label.' permissions.'); }
+    $token = bin2hex(random_bytes(16));
+    $_SESSION['schedule_uploads'][$token] = ['path' => $rel, 'name' => $name, 'size' => $size, 'mime' => $mime, 'at' => time()];
+    // Keep the list short: drop (and delete) uploads never saved within a day.
+    foreach ($_SESSION['schedule_uploads'] as $t => $u) if ($u['at'] < time() - 86400) { @unlink(schedule_file_abs_path($u['path'])); unset($_SESSION['schedule_uploads'][$t]); }
+    return ['done' => true, 'token' => $token, 'name' => $name];
+}
+
+/** Finished chunked uploads chosen for one item (hidden inputs items[i][uploaded][]), checked against this session. */
+function schedule_pending_files(array $tokens): array
+{
+    $out = [];
+    foreach (array_unique(array_map('strval', $tokens)) as $t) {
+        $u = $_SESSION['schedule_uploads'][$t] ?? null;
+        if ($u && is_file(schedule_file_abs_path($u['path']))) $out[] = ['token' => $t, 'ready' => $u['path'], 'name' => $u['name'], 'size' => (int) $u['size'], 'mime' => $u['mime']];
+    }
+    return $out;
+}
+
+/**
+ * Saves an item's files and records them: images in uploads/photos, videos in uploads/video, other files in includes/uploads/content-schedule/YYYY/MM.
+ * $files holds normal uploads (from schedule_uploaded_files()) and finished chunked uploads (['ready'=>path,...] from schedule_pending_files()).
+ * Returns the paths copied here (for cleanup on failure); if one file fails, those already copied are removed.
+ * Chunked uploads are never deleted here: their session entry stays until the save commits, so the form can be sent again.
  */
 function schedule_save_files(int $scheduleId, array $files, int $userId): array
 {
@@ -119,12 +219,14 @@ function schedule_save_files(int $scheduleId, array $files, int $userId): array
     if (!$files) return $saved;
     try {
         foreach ($files as $file) {
-            $isPhoto = in_array($file['ext'], SCHEDULE_PHOTO_TYPES, true) && str_starts_with(strtolower($file['mime']), 'image/');
-            $relDir = $isPhoto ? 'uploads/photos' : 'uploads/content-schedule/'.date('Y/m');
-            $folderLabel = $isPhoto ? 'uploads/photos' : 'includes/uploads';
-            $rel = $relDir.'/'.($isPhoto ? 'cs-' : '').bin2hex(random_bytes(16)).'.'.$file['ext'];
+            if (isset($file['ready'])) {
+                query('INSERT INTO content_schedule_files (schedule_id,original_name,file_path,mime_type,file_size,uploaded_by) VALUES (?,?,?,?,?,?)', [$scheduleId, $file['name'], $file['ready'], $file['mime'], $file['size'], $userId]);
+                continue;
+            }
+            [$relDir, $folderLabel, $prefix] = schedule_file_folder($file['ext'], $file['mime']);
+            $rel = $relDir.'/'.$prefix.bin2hex(random_bytes(16)).'.'.$file['ext'];
             $abs = schedule_file_abs_path($rel);
-            if (!is_dir(dirname($abs)) && !@mkdir(dirname($abs), 0755, true) && !is_dir(dirname($abs))) throw new InvalidArgumentException('Hosting upload error: the '.$folderLabel.' folder could not be created. Check its permissions.');
+            schedule_ensure_folder(dirname($abs), $folderLabel);
             if (!@move_uploaded_file($file['tmp'], $abs)) throw new InvalidArgumentException('Hosting upload error: "'.$file['name'].'" could not be saved. Check disk space and '.$folderLabel.' permissions.');
             $saved[] = $abs;
             query('INSERT INTO content_schedule_files (schedule_id,original_name,file_path,mime_type,file_size,uploaded_by) VALUES (?,?,?,?,?,?)', [$scheduleId, $file['name'], $rel, $file['mime'], $file['size'], $userId]);

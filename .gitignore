@@ -18,3 +18,7 @@
 !/uploads/files/
 /uploads/files/*
 !/uploads/files/.htaccess
+
+!/uploads/video/
+/uploads/video/*
+!/uploads/video/.htaccess
