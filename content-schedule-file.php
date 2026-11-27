@@ -1,13 +1,16 @@
 <?php
-// Content schedule file: view or download. Managing Director sees every file; an employee only files of items assigned to them.
+// Content schedule file: view or download. Managing Director sees every file; an employee only files of items assigned to them;
+// a client only files of their own items once they have been sent.
 // Videos stream with HTTP Range so they can start playing at once and be seeked.
 require_once __DIR__.'/includes/bootstrap.php';
-$user = require_roles(['admin', 'employee']);
+$user = require_roles(['admin', 'employee', 'client']);
 $fileId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 if (!$fileId) fail(404, 'File not found.');
-$file = $user['role'] === 'admin'
-    ? one('SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id WHERE f.id=? AND s.deleted_at IS NULL', [$fileId])
-    : one('SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id WHERE f.id=? AND s.employee_id=? AND s.deleted_at IS NULL', [$fileId, $user['id']]);
+$file = match ($user['role']) {
+    'admin' => one('SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id WHERE f.id=? AND s.deleted_at IS NULL', [$fileId]),
+    'client' => one("SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id JOIN clients c ON c.id=s.client_id WHERE f.id=? AND c.user_id=? AND c.deleted_at IS NULL AND s.status='done' AND s.deleted_at IS NULL", [$fileId, $user['id']]),
+    default => one('SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id WHERE f.id=? AND s.employee_id=? AND s.deleted_at IS NULL', [$fileId, $user['id']]),
+};
 if (!$file) fail(404, 'File not found.');
 session_write_close(); // a playing video must not block the user's other pages
 

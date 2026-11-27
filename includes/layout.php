@@ -235,6 +235,7 @@ function page_start(string $title, string $active = ''): void
                 ['href' => 'client-details.php', 'label' => 'Project details', 'icon' => 'briefcase'],
                 ['href' => 'client-payments.php', 'label' => 'Payments', 'icon' => 'card'],
                 ['href' => 'client-reports.php', 'label' => 'Work reports', 'icon' => 'calendar', 'dot' => $newDeliveries > 0, 'dotTitle' => 'New work delivered'],
+                ['href' => 'content-schedule.php', 'label' => 'Content', 'icon' => 'video'],
                 ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meeting', 'icon' => 'people'],
                 ['href' => 'chat.php', 'label' => 'Chat', 'icon' => 'chat', 'badge' => $chatUnread],
                 ['href' => 'manager-notification.php', 'label' => 'Notifications', 'icon' => 'bell', 'badge' => $unread],

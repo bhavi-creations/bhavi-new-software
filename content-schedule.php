@@ -1,11 +1,97 @@
 <?php
 // Content schedule: the Managing Director sets when each edited reel / poster goes out (e.g. 10 reels, one a day at 6 PM),
 // with its files / links and where to post it. The assigned employee sees it, gets a reminder just before the time and ticks it Sent.
+// Once ticked Sent, the item shows to that client here (by the day it was sent), with its images / videos playable in the page.
+// Who can see an item: the Managing Director, the employee it is assigned to, and (after it is sent) the client.
 require_once __DIR__.'/includes/layout.php';
 require_once __DIR__.'/includes/content-schedule.php';
-$user = require_roles(['admin', 'employee']);
+$user = require_roles(['admin', 'employee', 'client']);
 $isAdmin = $user['role'] === 'admin';
+$isClient = $user['role'] === 'client';
 $error = null;
+if ($isClient) {
+    $myClient = one('SELECT id,client_name FROM clients WHERE user_id=? AND deleted_at IS NULL ORDER BY id LIMIT 1', [$user['id']]);
+    if (!$myClient) fail(403, 'Your client account is unavailable.');
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'HEAD') fail(405, 'This page is read-only.');
+}
+
+/** Image / video thumbnails (click to play or view in the page), other files as chips, plus links. */
+function schedule_media_preview(array $files, array $links, bool $big = false): void
+{
+    if (!$files && !$links) return;
+    echo '<div class="scp-media'.($big ? ' is-big' : '').'">';
+    foreach ($files as $f) {
+        $src = 'content-schedule-file.php?id='.(int) $f['id'];
+        $mime = strtolower((string) $f['mime_type']);
+        $name = (string) $f['original_name'];
+        $kind = str_starts_with($mime, 'image/') && $mime !== 'image/svg+xml' ? 'image' : (str_starts_with($mime, 'video/') ? 'video' : '');
+        if ($kind === 'image') {
+            echo '<button type="button" class="scp-thumb" data-preview="image" data-src="'.h($src).'" data-name="'.h($name).'" title="View '.h($name).'"><img src="'.h($src).'" alt="'.h($name).'" loading="lazy"></button>';
+        } elseif ($kind === 'video') {
+            echo '<button type="button" class="scp-thumb is-video" data-preview="video" data-src="'.h($src).'" data-name="'.h($name).'" title="Play '.h($name).'"><video src="'.h($src).'#t=0.5" preload="metadata" muted playsinline></video><span class="scp-play" aria-hidden="true">&#9654;</span></button>';
+        } else {
+            echo '<a class="scp-chip" href="'.h($src).'" target="_blank" rel="noopener" title="'.h($name.' · '.schedule_file_size((int) $f['file_size'])).'">📎 '.h(mb_strimwidth($name, 0, 28, '…')).'</a>';
+        }
+        echo '<a class="scp-dl" href="'.h($src).'&amp;mode=download" title="Download '.h($name).'" aria-label="Download '.h($name).'">⬇</a>';
+    }
+    foreach ($links as $i => $url) echo '<a class="scp-chip" href="'.h($url).'" target="_blank" rel="noopener noreferrer" title="'.h($url).'">🔗 Link'.(count($links) > 1 ? ' '.($i + 1) : '').'</a>';
+    echo '</div>';
+}
+
+/** Styles + one shared viewer dialog for the thumbnails above. */
+function schedule_preview_assets(): void
+{ ?>
+<style>
+.scp-media{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;margin-top:8px}
+.scp-thumb{position:relative;width:64px;height:64px;padding:0;border:1px solid #d7deea;border-radius:10px;overflow:hidden;background:#0f172a;cursor:pointer}
+.scp-media.is-big .scp-thumb{width:150px;height:150px;border-radius:14px}
+.scp-thumb img,.scp-thumb video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.scp-thumb:hover,.scp-thumb:focus-visible{border-color:#1659ad;box-shadow:0 0 0 2px rgba(22,89,173,.25)}
+.scp-play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:20px;text-shadow:0 1px 4px rgba(0,0,0,.6);background:rgba(0,0,0,.18)}
+.scp-media.is-big .scp-play{font-size:34px}
+.scp-chip,.scp-dl{display:inline-flex;align-items:center;padding:2px 9px;border:1px solid #d7deea;border-radius:999px;background:#fff;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap;align-self:center}
+.scp-dl{padding:2px 7px;margin-left:-3px}
+.scp-chip:hover,.scp-dl:hover{border-color:#1659ad}
+.scp-viewer{max-width:min(960px,94vw);width:auto;padding:0;border:0;border-radius:16px;background:#0f172a;color:#fff}
+.scp-viewer::backdrop{background:rgba(2,6,23,.75)}
+.scp-viewer-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;font-size:14px;font-weight:600}
+.scp-viewer-head a,.scp-viewer-head button{color:#fff;background:none;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:3px 11px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
+.scp-viewer-body{display:grid;place-items:center;padding:0 14px 14px}
+.scp-viewer-body img,.scp-viewer-body video{max-width:100%;max-height:78vh;border-radius:10px;display:block}
+.scp-sent{display:block;margin-top:3px;font-size:12px;color:#15803d;font-weight:600}
+.scp-day{margin:0 0 18px}
+.scp-day h2{display:flex;align-items:center;gap:10px;font-size:16px;margin:0 0 10px}
+.scp-day h2 em{font-style:normal;font-size:12px;font-weight:600;color:#64748b}
+.scp-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.scp-card{border:1px solid #e2e8f0;border-radius:14px;padding:14px;background:#fff}
+.scp-card h3{margin:0 0 4px;font-size:15px}
+.scp-meta{font-size:12px;color:#64748b}
+.scp-caption{margin:8px 0 0;font-size:13px;white-space:pre-wrap;color:#334155}
+</style>
+<dialog class="scp-viewer" data-scp-viewer><div class="scp-viewer-head"><span data-scp-name></span><span><a data-scp-dl href="#">⬇ Download</a> <button type="button" data-scp-close aria-label="Close">✕</button></span></div><div class="scp-viewer-body" data-scp-body></div></dialog>
+<script>
+(() => {
+    const dlg = document.querySelector('[data-scp-viewer]'); if (!dlg) return;
+    const body = dlg.querySelector('[data-scp-body]');
+    document.addEventListener('click', e => {
+        const t = e.target.closest('[data-preview]'); if (!t) return;
+        e.preventDefault();
+        body.innerHTML = '';
+        const el = document.createElement(t.dataset.preview === 'video' ? 'video' : 'img');
+        el.src = t.dataset.src;
+        if (el.tagName === 'VIDEO') { el.controls = true; el.autoplay = true; el.playsInline = true; } else { el.alt = t.dataset.name; }
+        body.appendChild(el);
+        dlg.querySelector('[data-scp-name]').textContent = t.dataset.name;
+        dlg.querySelector('[data-scp-dl]').href = t.dataset.src + '&mode=download';
+        dlg.showModal();
+    });
+    const close = () => { body.innerHTML = ''; if (dlg.open) dlg.close(); };
+    dlg.querySelector('[data-scp-close]').addEventListener('click', close);
+    dlg.addEventListener('click', e => { if (e.target === dlg) close(); });
+    dlg.addEventListener('close', () => { body.innerHTML = ''; }); // stops the video
+})();
+</script>
+<?php }
 $now = date('Y-m-d H:i:s');
 
 $mode = $isAdmin && (isset($_GET['add']) || isset($_GET['id'])) ? 'form' : 'list';
@@ -32,8 +118,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $item = one('SELECT id,employee_id FROM content_schedule WHERE id=? AND deleted_at IS NULL', [$itemId]);
             if (!$item || (!$isAdmin && (int) $item['employee_id'] !== (int) $user['id'])) throw new InvalidArgumentException('Schedule not found.');
             if ($action === 'mark_done') {
-                query("UPDATE content_schedule SET status='done',done_at=NOW(),done_by=?,done_note=? WHERE id=?", [$user['id'], optional_text('done_note', 1000), $itemId]);
-                flash('Marked as sent to client.');
+                $changed = query("UPDATE content_schedule SET status='done',done_at=NOW(),done_by=?,done_note=? WHERE id=? AND status<>'done'", [$user['id'], optional_text('done_note', 1000), $itemId])->rowCount();
+                // Let the client know it is ready to see on their Content page.
+                $sentItem = $changed ? one('SELECT s.title,s.content_type,s.platforms,c.user_id AS client_user_id FROM content_schedule s JOIN clients c ON c.id=s.client_id WHERE s.id=?', [$itemId]) : null;
+                if ($sentItem && $sentItem['client_user_id']) {
+                    try {
+                        query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message) VALUES (?,?,'general',?,?)", [$sentItem['client_user_id'], $user['id'], mb_substr('Content sent: '.(SCHEDULE_TYPES[$sentItem['content_type']] ?? 'Post').' · '.$sentItem['title'], 0, 200), 'Sent on '.date('d M Y, h:i A').($sentItem['platforms'] !== '' ? ' — for '.$sentItem['platforms'] : '').'. Open Content to view it.']);
+                    } catch (Throwable $e) {
+                        error_log('Content schedule client notice: '.$e->getMessage());
+                    }
+                }
+                flash('Marked as sent — the client can now see it.');
             } else {
                 query("UPDATE content_schedule SET status='scheduled',done_at=NULL,done_by=NULL WHERE id=?", [$itemId]);
                 flash('Moved back to scheduled.');
@@ -229,6 +324,39 @@ if ($mode === 'form') {
     exit;
 }
 
+// ---- Client: everything sent to them, grouped by the day it was sent ----
+if ($isClient) {
+    $sent = rows("SELECT s.id,s.title,s.content_type,s.platforms,s.media_link,s.caption,s.scheduled_at,s.done_at FROM content_schedule s WHERE s.client_id=? AND s.status='done' AND s.deleted_at IS NULL ORDER BY s.done_at DESC,s.id DESC LIMIT 500", [$myClient['id']]);
+    $filesBy = schedule_files_for(array_column($sent, 'id'));
+    $byDay = [];
+    foreach ($sent as $s) $byDay[substr((string) ($s['done_at'] ?: $s['scheduled_at']), 0, 10)][] = $s;
+    page_start('Content schedule', 'content-schedule.php');
+    ?>
+<div class="ot-page">
+    <header class="ot-head"><p class="ot-crumb">Dashboard / Content</p><h1 class="ot-title">Content sent to you</h1><p class="ot-sub">Reels, posters and posts our team has sent, by the day they were sent. Tap an image or video to view it here, or download it.</p></header>
+    <?php if (!$sent): ?><section class="ot-card"><p class="muted">Nothing has been sent yet. Content shows here as soon as our team sends it.</p></section><?php endif; ?>
+    <?php foreach ($byDay as $day => $list): $dts = strtotime($day); ?>
+        <section class="ot-card scp-day">
+            <h2><?= h($day === date('Y-m-d') ? 'Today' : ($day === date('Y-m-d', strtotime('-1 day')) ? 'Yesterday' : date('l', $dts))) ?> · <?= h(date('d M Y', $dts)) ?> <em><?= count($list) ?> item<?= count($list) === 1 ? '' : 's' ?></em></h2>
+            <div class="scp-cards">
+                <?php foreach ($list as $s): ?>
+                    <article class="scp-card">
+                        <h3><span class="sc-type"><?= h(SCHEDULE_TYPES[$s['content_type']] ?? 'Post') ?></span> <?= h($s['title']) ?></h3>
+                        <div class="scp-meta">Sent <?= h(date('d M Y, h:i A', strtotime((string) $s['done_at']))) ?><?= $s['platforms'] !== '' ? ' · For '.h($s['platforms']) : '' ?></div>
+                        <?php schedule_media_preview($filesBy[(int) $s['id']] ?? [], schedule_links($s['media_link']), true); ?>
+                        <?php if (trim((string) $s['caption']) !== ''): ?><p class="scp-caption"><?= h((string) $s['caption']) ?></p><?php endif; ?>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+        </section>
+    <?php endforeach; ?>
+</div>
+<?php
+    schedule_preview_assets();
+    page_end();
+    exit;
+}
+
 // ---- List ----
 $tab = (string) ($_GET['tab'] ?? 'upcoming');
 $tabs = ['due' => 'Due now', 'upcoming' => 'Upcoming', 'done' => 'Sent', 'cancelled' => 'Cancelled', 'all' => 'All'];
@@ -289,10 +417,10 @@ error_message($error);
                 <tr class="<?= $late ? 'sc-late' : ($soon ? 'sc-soon' : '') ?>">
                     <td><strong><?= h(date('d M Y', $ts)) ?></strong><br><span class="sc-time"><?= h(date('h:i A', $ts)) ?></span><?php if ($late): ?> <small class="inv-overdue">Overdue</small><?php elseif ($soon): ?> <small class="sc-now">Now</small><?php endif; ?></td>
                     <td><?= h($s['client_name']) ?></td>
-                    <td><span class="sc-type"><?= h(SCHEDULE_TYPES[$s['content_type']] ?? 'Post') ?></span> <?= h($s['title']) ?><?php schedule_media_list($filesBy[(int) $s['id']] ?? [], schedule_links($s['media_link'])); ?></td>
+                    <td><span class="sc-type"><?= h(SCHEDULE_TYPES[$s['content_type']] ?? 'Post') ?></span> <?= h($s['title']) ?><?php schedule_media_preview($filesBy[(int) $s['id']] ?? [], schedule_links($s['media_link'])); ?></td>
                     <td><?= h($s['platforms'] ?: '—') ?></td>
                     <?php if ($isAdmin): ?><td><?= h($s['employee_name'] ?? 'Me') ?></td><?php endif; ?>
-                    <td><?php if ($s['status'] === 'done'): ?><span class="badge client-status is-active">Sent</span><br><small class="muted"><?= h(date('d M, h:i A', strtotime($s['done_at']))) ?><?= $s['done_by_name'] ? ' · '.h($s['done_by_name']) : '' ?></small><?php elseif ($s['status'] === 'cancelled'): ?><span class="badge client-status is-inactive">Cancelled</span><?php else: ?><span class="badge client-status is-<?= $late ? 'on_hold' : 'lead' ?>">Scheduled</span><?php endif; ?></td>
+                    <td><?php if ($s['status'] === 'done'): ?><span class="badge client-status is-active">Sent to client</span><span class="scp-sent">on <?= h(date('d M Y, h:i A', strtotime($s['done_at']))) ?></span><?php if ($s['done_by_name']): ?><small class="muted">by <?= h($s['done_by_name']) ?></small><?php endif; ?><?php elseif ($s['status'] === 'cancelled'): ?><span class="badge client-status is-inactive">Cancelled</span><?php else: ?><span class="badge client-status is-<?= $late ? 'on_hold' : 'lead' ?>">Scheduled</span><?php endif; ?></td>
                     <td><div class="actions">
                         <?php if ($s['status'] === 'scheduled'): ?><form method="post" action="<?= h('content-schedule.php?tab='.$tab) ?>" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="mark_done"><input type="hidden" name="id" value="<?= (int) $s['id'] ?>"><button type="submit" class="button secondary" title="Sent to client">✓ Sent</button></form>
                         <?php elseif ($s['status'] === 'done'): ?><form method="post" action="<?= h('content-schedule.php?tab='.$tab) ?>" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="mark_scheduled"><input type="hidden" name="id" value="<?= (int) $s['id'] ?>"><button type="submit" class="icon-button" title="Undo sent" aria-label="Undo sent">↺</button></form><?php endif; ?>
@@ -304,7 +432,8 @@ error_message($error);
         </tbody></table></div>
     </section>
 </div>
-<?php foreach ($items as $s) {
+<?php schedule_preview_assets();
+foreach ($items as $s) {
     detail_dialog('sched-'.$s['id'], $s['title'].' · '.$s['client_name'], [
         'When' => date('d M Y, h:i A', strtotime($s['scheduled_at'])), 'Type' => SCHEDULE_TYPES[$s['content_type']] ?? 'Post', 'Post on' => $s['platforms'],
         'Employee' => $s['employee_name'] ?? 'Managing Director', 'Links' => implode(' , ', schedule_links($s['media_link'])), 'Files' => implode(', ', array_column($filesBy[(int) $s['id']] ?? [], 'original_name')), 'Caption / instructions' => (string) $s['caption'],

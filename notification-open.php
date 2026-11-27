@@ -51,6 +51,9 @@ if ($notification['submission_id']) {
 } elseif ($notification['notification_type']==='general' && (str_starts_with($title,'send to client now') || str_starts_with($title,'scheduled post due'))) {
     // Content schedule reminder: open the posts that are due now.
     $destination='content-schedule.php?tab=due';
+} elseif ($notification['notification_type']==='general' && str_starts_with($title,'content sent')) {
+    // Client: a reel / post was sent to them — open their Content page.
+    $destination='content-schedule.php';
 } elseif ($notification['notification_type']==='general' && str_starts_with($title,'monthly meeting')) {
     // Monthly client meeting: change requested (staff) or approved / moved (client).
     $destination='client-monthly-meeting.php';
