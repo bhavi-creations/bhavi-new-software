@@ -3,6 +3,7 @@
 // a client only files of their own items once they have been sent.
 // Videos stream with HTTP Range so they can start playing at once and be seeked.
 require_once __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/content-schedule.php';
 $user = require_roles(['admin', 'employee', 'client']);
 $fileId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 if (!$fileId) fail(404, 'File not found.');
@@ -14,9 +15,11 @@ $file = match ($user['role']) {
 if (!$file) fail(404, 'File not found.');
 session_write_close(); // a playing video must not block the user's other pages
 
-$base = realpath(__DIR__.'/includes/uploads/content-schedule');
-$path = realpath(__DIR__.'/includes/'.ltrim(str_replace('\\', '/', (string) $file['file_path']), '/'));
-if (!$base || !$path || !str_starts_with(strtolower($path), strtolower($base.DIRECTORY_SEPARATOR)) || !is_file($path)) fail(404, 'File is missing from storage.');
+// Images live in uploads/photos, videos / other files in includes/uploads/content-schedule; serve only from those folders.
+$path = realpath(schedule_file_abs_path((string) $file['file_path']));
+$inRoot = false;
+foreach (schedule_file_roots() as $base) if ($path && str_starts_with(strtolower($path), strtolower($base.DIRECTORY_SEPARATOR))) $inRoot = true;
+if (!$path || !$inRoot || !is_file($path)) fail(404, 'File is missing from storage.');
 
 $mime = (string) $file['mime_type'] ?: 'application/octet-stream';
 $lower = strtolower($mime);

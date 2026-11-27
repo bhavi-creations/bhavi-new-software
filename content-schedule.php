@@ -140,7 +140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'delete_schedule') {
             $delId = positive_id($_POST['id'] ?? null);
             query('UPDATE content_schedule SET deleted_at=NOW() WHERE id=? AND deleted_at IS NULL', [$delId]);
-            foreach (rows('SELECT file_path FROM content_schedule_files WHERE schedule_id=?', [$delId]) as $df) @unlink(__DIR__.'/includes/'.$df['file_path']);
+            foreach (rows('SELECT file_path FROM content_schedule_files WHERE schedule_id=?', [$delId]) as $df) @unlink(schedule_file_abs_path((string) $df['file_path']));
             query('DELETE FROM content_schedule_files WHERE schedule_id=?', [$delId]);
             flash('Schedule deleted.');
             redirect('content-schedule.php');
@@ -197,7 +197,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         db()->commit();
-        foreach ($removePaths ?? [] as $p) @unlink(__DIR__.'/includes/'.$p);
+        foreach ($removePaths ?? [] as $p) @unlink(schedule_file_abs_path((string) $p));
         flash($record ? 'Schedule updated.' : count($items).' item'.(count($items) === 1 ? '' : 's').' scheduled.');
         redirect('content-schedule.php');
     } catch (Throwable $e) {

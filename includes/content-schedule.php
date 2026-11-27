@@ -90,19 +90,48 @@ function schedule_uploaded_files(int $index, string $label): array
     return $files;
 }
 
-/** Moves checked uploads into includes/uploads/content-schedule/YYYY/MM and records them. Returns the saved paths (for cleanup on failure). */
+/** Image extensions saved in the shared uploads/photos folder (like client logos and request photos). */
+const SCHEDULE_PHOTO_TYPES = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic'];
+
+/**
+ * Absolute path of a stored schedule file.
+ * Images: "uploads/photos/cs-....jpg" (project root). Videos and other files: "uploads/content-schedule/YYYY/MM/..." (inside includes/).
+ */
+function schedule_file_abs_path(string $stored): string
+{
+    $rel = ltrim(str_replace('\\', '/', $stored), '/');
+    return str_starts_with($rel, 'uploads/photos/') ? dirname(__DIR__).'/'.$rel : __DIR__.'/'.$rel;
+}
+
+/** Folders a schedule file may be served from (for the realpath check). */
+function schedule_file_roots(): array
+{
+    return array_values(array_filter([realpath(dirname(__DIR__).'/uploads/photos'), realpath(__DIR__.'/uploads/content-schedule')]));
+}
+
+/**
+ * Saves checked uploads and records them: images in uploads/photos, videos / other files in includes/uploads/content-schedule/YYYY/MM.
+ * Returns the saved paths (for cleanup on failure); if one file fails, the ones already copied are removed.
+ */
 function schedule_save_files(int $scheduleId, array $files, int $userId): array
 {
     $saved = [];
     if (!$files) return $saved;
-    $relDir = 'uploads/content-schedule/'.date('Y/m');
-    $absDir = __DIR__.'/'.$relDir;
-    if (!is_dir($absDir) && !@mkdir($absDir, 0755, true) && !is_dir($absDir)) throw new InvalidArgumentException('Hosting upload error: the files folder could not be created. Check includes/uploads permissions.');
-    foreach ($files as $file) {
-        $rel = $relDir.'/'.bin2hex(random_bytes(16)).'.'.$file['ext'];
-        if (!@move_uploaded_file($file['tmp'], __DIR__.'/'.$rel)) throw new InvalidArgumentException('Hosting upload error: "'.$file['name'].'" could not be saved. Check disk space and includes/uploads permissions.');
-        $saved[] = __DIR__.'/'.$rel;
-        query('INSERT INTO content_schedule_files (schedule_id,original_name,file_path,mime_type,file_size,uploaded_by) VALUES (?,?,?,?,?,?)', [$scheduleId, $file['name'], $rel, $file['mime'], $file['size'], $userId]);
+    try {
+        foreach ($files as $file) {
+            $isPhoto = in_array($file['ext'], SCHEDULE_PHOTO_TYPES, true) && str_starts_with(strtolower($file['mime']), 'image/');
+            $relDir = $isPhoto ? 'uploads/photos' : 'uploads/content-schedule/'.date('Y/m');
+            $folderLabel = $isPhoto ? 'uploads/photos' : 'includes/uploads';
+            $rel = $relDir.'/'.($isPhoto ? 'cs-' : '').bin2hex(random_bytes(16)).'.'.$file['ext'];
+            $abs = schedule_file_abs_path($rel);
+            if (!is_dir(dirname($abs)) && !@mkdir(dirname($abs), 0755, true) && !is_dir(dirname($abs))) throw new InvalidArgumentException('Hosting upload error: the '.$folderLabel.' folder could not be created. Check its permissions.');
+            if (!@move_uploaded_file($file['tmp'], $abs)) throw new InvalidArgumentException('Hosting upload error: "'.$file['name'].'" could not be saved. Check disk space and '.$folderLabel.' permissions.');
+            $saved[] = $abs;
+            query('INSERT INTO content_schedule_files (schedule_id,original_name,file_path,mime_type,file_size,uploaded_by) VALUES (?,?,?,?,?,?)', [$scheduleId, $file['name'], $rel, $file['mime'], $file['size'], $userId]);
+        }
+    } catch (Throwable $e) {
+        foreach ($saved as $p) @unlink($p); // the caller rolls back, so nothing points to these files
+        throw $e;
     }
     return $saved;
 }
