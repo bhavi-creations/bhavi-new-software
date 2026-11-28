@@ -16,7 +16,7 @@ $docType = $record ? (string) $record['doc_type'] : ((($_GET['type'] ?? '') === 
 if (!in_array($docType, ['invoice', 'quotation'], true)) $docType = 'invoice';
 $isQuote = $docType === 'quotation';
 $docWord = $isQuote ? 'Quotation' : 'Invoice';
-$clientList = rows('SELECT id,client_name,package,payment_total,paid_amount,gst_number FROM clients WHERE deleted_at IS NULL ORDER BY client_name');
+$clientList = rows('SELECT id,client_name,package,client_purpose,payment_total,paid_amount,gst_number FROM clients WHERE deleted_at IS NULL ORDER BY client_name');
 // New invoices are filled with what the client still has to pay: package amount − amount already paid.
 foreach ($clientList as &$c) {
     $c['pkg_amount'] = client_package_amount($c);
@@ -210,7 +210,7 @@ if ($mode === 'form') {
     <form method="post" class="vd-form" autocomplete="off" data-invoice-form><?= csrf_field() ?><input type="hidden" name="action" value="save_invoice">
         <section class="ot-card"><h2>1 · <?= $docWord ?> details</h2>
             <div class="ot-form vd-grid">
-                <label><span>Client *</span><select name="client_id" required data-client><option value="">Select client</option><?php foreach ($clientList as $c): ?><option value="<?= (int) $c['id'] ?>" data-package="<?= h(client_package_name($c)) ?>" data-amount="<?= h(number_format($c['remaining'], 2, '.', '')) ?>" data-money="<?= h('Package '.rupees_label($c['pkg_amount']).' · Paid '.rupees_label($c['paid_amount']).' · Remaining '.rupees_label($c['remaining'])) ?>" data-gst="<?= h($c['gst_number']) ?>" <?= $v('client_id') === (string) $c['id'] ? 'selected' : '' ?>><?= h($c['client_name']) ?></option><?php endforeach; ?></select><small data-client-gst></small></label>
+                <label><span>Client *</span><select name="client_id" required data-client><option value="">Select client</option><?php foreach ($clientList as $c): ?><option value="<?= (int) $c['id'] ?>" data-purpose="<?= h($c['client_purpose'] ?: 'project') ?>" data-project="<?= h(client_package_name($c)) ?>" data-amount="<?= h(number_format($c['remaining'], 2, '.', '')) ?>" data-money="<?= h('Package '.rupees_label($c['pkg_amount']).' · Paid '.rupees_label($c['paid_amount']).' · Remaining '.rupees_label($c['remaining'])) ?>" data-gst="<?= h($c['gst_number']) ?>" <?= $v('client_id') === (string) $c['id'] ? 'selected' : '' ?>><?= h($c['client_name']) ?></option><?php endforeach; ?></select><small data-client-gst></small></label>
                 <label><span><?= $docWord ?> number <small>(auto)</small></span><input name="invoice_no" maxlength="40" value="<?= h($v('invoice_no')) ?>" placeholder="Leave empty for next number"></label>
                 <label><span>Status</span><select name="status" data-status><?php foreach ($isQuote ? QUOTATION_STATUSES : INVOICE_STATUSES as $k => $l): if ($isQuote && $k === 'converted' && $v('status') !== 'converted') continue; ?><option value="<?= $k ?>" <?= $v('status') === $k ? 'selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?></select></label>
                 <label><span><?= $docWord ?> date *</span><input type="date" name="invoice_date" required value="<?= h($v('invoice_date')) ?>"></label>
@@ -222,7 +222,7 @@ if ($mode === 'form') {
             <div class="inv-items inv-items-gst" data-items>
                 <?php foreach ($items as $i => $it): $rowGst = $trim0($it['gst_rate'] ?? '0'); ?>
                     <div class="ot-form inv-row">
-                        <label><span>Service *</span><input name="items[<?= $i ?>][service_name]" maxlength="150" value="<?= h($it['service_name'] ?? '') ?>" placeholder="e.g. SEO" list="inv-services"></label>
+                        <label><span>Project / service *</span><input name="items[<?= $i ?>][service_name]" maxlength="150" value="<?= h($it['service_name'] ?? '') ?>" placeholder="e.g. Website design" list="inv-services"></label>
                         <label class="inv-desc"><span>Description</span><input name="items[<?= $i ?>][description]" maxlength="500" value="<?= h($it['description'] ?? '') ?>" placeholder="e.g. Google Ads and YouTube"></label>
                         <label><span>Qty</span><input type="number" name="items[<?= $i ?>][quantity]" min="0.01" step="0.01" value="<?= h($trim0($it['quantity'] ?? '1', '1')) ?>" data-qty></label>
                         <label><span>Price/Unit (₹)</span><input type="number" name="items[<?= $i ?>][rate]" min="0" max="9999999999.99" step="0.01" value="<?= h($it['rate'] ?? '') ?>" data-rate></label>
@@ -319,22 +319,27 @@ if ($mode === 'form') {
     });
     const client = form.querySelector('[data-client]'), gstNote = form.querySelector('[data-client-gst]');
     function showGst() { const o = client.selectedOptions[0]; gstNote.textContent = o && o.value ? [o.dataset.money, o.dataset.gst ? 'GSTIN: ' + o.dataset.gst : ''].filter(Boolean).join(' · ') : ''; }
-    client.addEventListener('change', () => {
+    function fillClientProject() {
         showGst();
         const o = client.selectedOptions[0], first = list.querySelector('.inv-row');
-        // Fill the first item with the client's remaining amount (package − paid) when it is empty
+        // Fill the first item with the client's project name and remaining amount when it is empty
         // or was filled automatically for another client; never overwrite what was typed by hand.
         if (!o || !o.value || !first) return;
         const svc = first.querySelector('[name$="[service_name]"]'), desc = first.querySelector('[name$="[description]"]'), rate = first.querySelector('[data-rate]');
+        if (!o.dataset.project && o.dataset.purpose === 'quotation') {
+            if (first.dataset.auto === '1') { svc.value = ''; desc.value = ''; rate.value = ''; delete first.dataset.auto; calc(); }
+            return;
+        }
         if (first.dataset.auto !== '1' && (svc.value || rate.value)) return;
-        svc.value = o.dataset.package || 'Package balance';
+        svc.value = o.dataset.project || 'Package balance';
         desc.value = parseFloat(o.dataset.amount) > 0 ? 'Remaining amount (' + o.dataset.money.replace(/ · Remaining.*/, '') + ')' : '';
         rate.value = parseFloat(o.dataset.amount) > 0 ? o.dataset.amount : '';
         first.dataset.auto = '1';
         calc();
-    });
+    }
+    client.addEventListener('change', fillClientProject);
     form.addEventListener('input', calc); form.addEventListener('change', calc);
-    showGst(); calc();
+    fillClientProject(); calc();
 })();
 </script>
     <?php

@@ -48,6 +48,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             redirect('admin-add-client.php?id='.$id.'#saved-payments');
         }
         if ($action!=='save_client') throw new InvalidArgumentException('Invalid action.');
+        $clientPurpose=$_POST['client_purpose']??'project';
+        if (!is_string($clientPurpose) || !in_array($clientPurpose,['project','quotation'],true)) throw new InvalidArgumentException('Choose Project or For quotation.');
         $name=text_input('client_name',150);
         $website=text_input('website_url',2048,false);
         if ($website!=='' && (!filter_var($website,FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($website,PHP_URL_SCHEME)??''),['http','https'],true))) { throw new InvalidArgumentException('Enter an http:// or https:// website URL.'); }
@@ -137,7 +139,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $leadDepartment=isset($_POST['lead_department_id'])?null:($record['lead_department_id']??null); if (($_POST['lead_department_id']??'')!=='') { $leadDepartment=positive_id($_POST['lead_department_id']); if (!one('SELECT id FROM departments WHERE id=? AND is_active=1',[$leadDepartment])) throw new InvalidArgumentException('Choose a valid lead department.'); }
             $billing=is_string($_POST['billing_cycle']??null)&&isset(CLIENT_BILLING[$_POST['billing_cycle']])?$_POST['billing_cycle']:'monthly';
             $status=is_string($_POST['client_status']??null)&&isset(CLIENT_STATUSES[$_POST['client_status']])?$_POST['client_status']:'active';
-            $extra+=['industry'=>$industry,'contact_person'=>optional_text('contact_person',150),'contact_designation'=>optional_text('contact_designation',150),'whatsapp'=>optional_text('whatsapp',30),'email'=>$clientEmail,'city'=>optional_text('city',100),'gst_number'=>optional_text('gst_number',30),'address'=>optional_text('address',500),'services'=>implode(',',$services),'account_manager_id'=>$accountManager,'lead_department_id'=>$leadDepartment,'billing_cycle'=>$billing,'team_notes'=>optional_text('team_notes',5000),'client_status'=>$status];
+            $extra+=['client_purpose'=>$clientPurpose,'industry'=>$industry,'contact_person'=>optional_text('contact_person',150),'contact_designation'=>optional_text('contact_designation',150),'whatsapp'=>optional_text('whatsapp',30),'email'=>$clientEmail,'city'=>optional_text('city',100),'gst_number'=>optional_text('gst_number',30),'address'=>optional_text('address',500),'services'=>implode(',',$services),'account_manager_id'=>$accountManager,'lead_department_id'=>$leadDepartment,'billing_cycle'=>$billing,'team_notes'=>optional_text('team_notes',5000),'client_status'=>$status];
         }
         $total=money_cents($_POST['payment_total']??($record['payment_total']??'0'));
         $extra['payment_total']=decimal_money($total);
@@ -208,6 +210,7 @@ $value=static fn($key,$fallback='')=>$_POST[$key]??$record[$key]??$fallback;
 $isPost=$_SERVER['REQUEST_METHOD']==='POST';
 $selectedServices=$isPost?(is_array($_POST['services']??null)?array_map('strval',$_POST['services']):[]):array_filter(explode(',',(string)($record['services']??'')));
 $clientStatus=(string)$value('client_status','active'); if (!isset(CLIENT_STATUSES[$clientStatus])) $clientStatus='active';
+$clientPurpose=(string)$value('client_purpose','project'); if (!in_array($clientPurpose,['project','quotation'],true)) $clientPurpose='project';
 $billingCycle=(string)$value('billing_cycle','monthly');
 $clientName=(string)$value('client_name');
 $clientInitials=''; foreach (array_slice(preg_split('/\s+/',trim($clientName)) ?: [],0,2) as $part) $clientInitials.=mb_strtoupper(mb_substr($part,0,1));
@@ -224,6 +227,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
     <section class="emp-card"><h3>Business details</h3><p class="emp-card-sub">Who the client is and how to reach them</p>
         <div class="emp-grid">
             <label>Business / brand name *<input id="client_name" name="client_name" value="<?= h($clientName) ?>" maxlength="150" placeholder="e.g. Santhi PVC &amp; HDPE Pipes" required data-cl-src="name"></label>
+            <label>Adding this client for *<select name="client_purpose" data-client-purpose><option value="project" <?= $clientPurpose==='project'?'selected':'' ?>>Project</option><option value="quotation" <?= $clientPurpose==='quotation'?'selected':'' ?>>For quotation</option></select><small>Project shows the setup fields below. For quotation keeps this form to business and contact details.</small></label>
             <label>Industry *<select name="industry" required data-cl-src="industry"><option value="">Select industry</option><?php foreach (CLIENT_INDUSTRIES as $industry): ?><option value="<?= h($industry) ?>" <?= (string)$value('industry')===$industry?'selected':'' ?>><?= h($industry) ?></option><?php endforeach; ?></select></label>
             <label>Contact person *<input name="contact_person" maxlength="150" value="<?= h($value('contact_person')) ?>" placeholder="Full name" required></label>
             <label>Designation<input name="contact_designation" maxlength="150" value="<?= h($value('contact_designation')) ?>" placeholder="e.g. Owner, Marketing Head"></label>
@@ -237,14 +241,15 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </div>
     </section>
 
-    <section class="emp-card"><h3>Services required *</h3><p class="emp-card-sub">Select everything this client has signed up for</p>
+    <section class="emp-card" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>><h3>Services required *</h3><p class="emp-card-sub">Select everything this client has signed up for</p>
         <div class="cl-services" data-cl-services>
             <?php foreach (CLIENT_SERVICES as $key=>$label): ?><label><input type="checkbox" name="services[]" value="<?= $key ?>" <?= in_array($key,$selectedServices,true)?'checked':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
         </div>
     </section>
 
-    <section class="emp-card"><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
+    <section class="emp-card" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
         <div class="emp-grid">
+            <label>Project / invoice name<input id="package" name="package" maxlength="255" value="<?= h($value('package')) ?>" placeholder="e.g. Website design"><small>Used as the default project or item name when you create this client's invoice or quotation.</small></label>
             <label>Start date *<input id="starting_date" name="starting_date" type="date" value="<?= h($value('starting_date')) ?>" required></label>
             <label>Package amount (₹)<input id="payment_total" name="payment_total" type="number" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($value('payment_total','0.00')) ?>" required></label>
         </div>
@@ -254,7 +259,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <label class="cl-notes">Notes for the team<textarea name="team_notes" maxlength="5000" rows="3" placeholder="Brand guidelines, preferred colours, posting schedule, special instructions…"><?= h($value('team_notes')) ?></textarea></label>
     </section>
 
-    <section class="emp-card" id="monthly-meeting"><h3>Monthly meeting</h3><p class="emp-card-sub">Pick the meeting date — the meeting is on that date every month. It shows in the client’s details and dashboard with a countdown.</p>
+    <section class="emp-card" id="monthly-meeting" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>><h3>Monthly meeting</h3><p class="emp-card-sub">Pick the meeting date — the meeting is on that date every month. It shows in the client’s details and dashboard with a countdown.</p>
         <?php $meetingDayValue=(string)$value('meeting_day',''); $meetingTimeValue=substr((string)$value('meeting_time',''),0,5); $meetingModeValue=(string)$value('meeting_mode','live');
         // The date box shows the next usual meeting date (this month's, or next month's if it has passed).
         $meetingDateValue=(string)($_POST['meeting_date']??'');
@@ -291,11 +296,10 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <p class="emp-card-sub cl-meeting-link"><a href="client-monthly-meeting.php?client=<?= (int)$record['id'] ?>">Move one meeting, undo a change, or see client requests →</a></p><?php endif; ?>
     </section>
 
-    <details class="cl-more"<?= $record?' open':'' ?>><summary><span>More details (optional)</span><small>Client type, contract dates, domain &amp; GMB, social logins, client portal login, monthly work and payments</small></summary>
+    <details class="cl-more" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?><?= $record?' open':'' ?>><summary><span>More details (optional)</span><small>Client type, contract dates, domain &amp; GMB, social logins, client portal login, monthly work and payments</small></summary>
     <section class="emp-card"><h3>Contract</h3>
         <div class="emp-grid">
             <label>Type of client<select name="client_type"><?= options([['id'=>'premium','name'=>'Premium'],['id'=>'non-premium','name'=>'Non-premium']],'name',$value('client_type','non-premium')) ?></select></label>
-            <label>Package name<input id="package" name="package" maxlength="255" value="<?= h($value('package')) ?>" placeholder="e.g. Social Media Gold"></label>
             <label>Ending date<input id="ending_date" name="ending_date" type="date" value="<?= h($value('ending_date')) ?>"></label>
             <label>Project age<input value="<?= h(project_age($value('starting_date') ?: null)) ?>" readonly class="emp-soft"></label>
         </div>
@@ -360,7 +364,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     </section>
     <section class="emp-card emp-actions">
         <button class="emp-btn emp-btn-gold" type="submit"><?= $record?'Save changes':'Save client' ?></button>
-        <button class="emp-btn emp-btn-dark" type="submit" name="after" value="project">Save &amp; create project</button>
+        <button class="emp-btn emp-btn-dark" type="submit" name="after" value="project" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>>Save &amp; create project</button>
         <a class="emp-btn emp-btn-outline" href="add-client.php">Cancel</a>
     </section>
 </aside>
@@ -369,6 +373,23 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
 <script>
 (function () {
     var form = document.querySelector('[data-cl-form]'); if (!form) return;
+    var purpose = form.querySelector('[data-client-purpose]'), projectSections = form.querySelectorAll('[data-project-only]');
+    var originalRequired = new Map();
+    projectSections.forEach(function (section) { section.querySelectorAll('[required]').forEach(function (control) { originalRequired.set(control, true); }); });
+    function updatePurpose() {
+        var isProject = purpose.value === 'project';
+        projectSections.forEach(function (section) {
+            section.hidden = !isProject;
+            section.querySelectorAll('input,select,textarea').forEach(function (control) {
+                if (originalRequired.has(control)) control.required = isProject;
+            });
+        });
+        if (mDay && mTime) {
+            mTime.required = isProject && mDay.value !== '';
+            if (mTime.required && !mTime.value) mTime.value = '11:00';
+        }
+        needOne();
+    }
     var ph = {name: 'Client name', industry: 'Industry', city: 'City'};
     function out(k) { return form.querySelector('[data-cl-out="' + k + '"]'); }
     function update() {
@@ -383,13 +404,14 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     form.addEventListener('input', update); form.addEventListener('change', update);
     // Services: at least one must be chosen
     var boxes = form.querySelectorAll('[data-cl-services] input');
-    function needOne() { var any = Array.prototype.some.call(boxes, function (b) { return b.checked; }); boxes[0].setCustomValidity(any ? '' : 'Select at least one service.'); }
+    function needOne() { var any = Array.prototype.some.call(boxes, function (b) { return b.checked; }); boxes[0].setCustomValidity(purpose.value !== 'project' || any ? '' : 'Select at least one service.'); }
     boxes.forEach(function (b) { b.addEventListener('change', needOne); }); needOne();
     // Monthly meeting: a time is needed once a day is chosen.
     var mDay = form.querySelector('[data-cl-meeting-day]'), mTime = form.querySelector('[data-cl-meeting-time]');
-    function meetingNeedsTime() { mTime.required = mDay.value !== ''; if (mDay.value !== '' && !mTime.value) mTime.value = '11:00'; }
+    function meetingNeedsTime() { mTime.required = purpose.value === 'project' && mDay.value !== ''; if (mTime.required && !mTime.value) mTime.value = '11:00'; }
     var dayOf = function () { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(mDay.value); return m ? +m[3] : 0; };
-    if (mDay && mTime) { mDay.addEventListener('change', meetingNeedsTime); mTime.required = mDay.value !== ''; }
+    if (mDay && mTime) { mDay.addEventListener('change', meetingNeedsTime); mTime.required = purpose.value === 'project' && mDay.value !== ''; }
+    purpose.addEventListener('change', updatePurpose); updatePurpose();
     // Preview the next meeting dates, and on edit ask how long a changed date / time applies.
     var mPreview = form.querySelector('[data-cl-meeting-preview]'), mScope = form.querySelector('[data-cl-meeting-scope]');
     var monthName = function (d) { return d.toLocaleDateString('en-IN', {month: 'short', year: 'numeric'}); };

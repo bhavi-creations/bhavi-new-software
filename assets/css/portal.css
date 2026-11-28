@@ -2325,6 +2325,7 @@ body[data-role="admin"] .portal-content.admin-dashboard-shell{max-width:1500px;b
 .cl-services span:hover{border-color:#9db8e0}
 .cl-notes{margin-top:16px}
 .cl-more{border:1px solid var(--emp-line);border-radius:16px;background:#fff}
+.cl-page [data-project-only][hidden]{display:none!important}
 .cl-more>summary{display:grid;gap:3px;padding:16px 22px;cursor:pointer;list-style:none}
 .cl-more>summary::-webkit-details-marker{display:none}
 .cl-more>summary span{font-size:15px;font-weight:700;color:var(--emp-ink)}
