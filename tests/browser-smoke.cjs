@@ -252,8 +252,26 @@ async function screenshot(filename, width, height) {
     await screenshot('creative-daily-work-mobile.png', 390, 844);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await evaluate("document.querySelector('[data-daily-work-form]').requestSubmit(); true");
-    await waitFor("location.pathname.endsWith('employee-work-history.php') && document.readyState==='complete'");
+    await waitFor("location.pathname.endsWith('employee-work-history.php') && new URLSearchParams(location.search).get('range') === 'day' && document.readyState==='complete'");
     assert.equal(await evaluate("document.body.textContent.includes('Browser creative task 2') && document.body.textContent.includes('2 hours 30 min') && document.body.textContent.includes('Video Editing') && document.body.textContent.includes('Browser saved remark 1')"), true);
+    for (const width of [320, 390]) {
+      await command('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+      assert.equal(await evaluate(`Array.from(document.querySelectorAll('.sw-day')).every(day => {
+        const cell = day.getBoundingClientRect();
+        return Array.from(day.querySelectorAll('small span')).every(label => {
+          const range = new Range();
+          range.selectNodeContents(label);
+          const text = range.getBoundingClientRect();
+          return text.left >= cell.left - 1 && text.right <= cell.right + 1;
+        });
+      })`), true, `Work history date labels fit at ${width}px`);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.sw-entry-row')).display === 'grid' && document.querySelector('.sw-task-cell').checkVisibility() && document.querySelector('.sw-actions').getBoundingClientRect().right <= document.querySelector('.sw-sheet').getBoundingClientRect().right"), true, `Work history task and actions fit at ${width}px`);
+    }
+    const previousDay = await evaluate("document.querySelector('.sw-day.active').previousElementSibling.href");
+    await navigate(previousDay);
+    assert.equal(await evaluate("new URLSearchParams(location.search).get('range') === 'day' && !document.querySelector('.sw-sheet').textContent.includes('Browser creative task 2')"), true, 'Another day excludes today’s work');
+    await navigate(await evaluate("document.querySelector('.sw-seg a[href*=\"range=week\"]').href"));
+    assert.equal(await evaluate("document.querySelector('.sw-sheet').textContent.includes('Browser creative task 2')"), true, 'Week view includes today’s work again');
     console.log('PASS: Browser salary benefits, live previews, highlighted employee notes, client profiles, creative task add/remove/submit, time persistence and mobile layouts.');
   } finally {
     if (socket) socket.close();

@@ -2016,6 +2016,9 @@ if (
 
             ];
 
+            if ($employeeView === 'history' && in_array($_GET['range'] ?? '', ['day', 'week', 'month'], true)) {
+                $redirectQuery['range'] = $_GET['range'];
+            }
 
 
             if (
@@ -3553,7 +3556,8 @@ $awBrief = static function (?string $text): string {
 if ($employeeView === 'history'):
 
 // ---------- My submitted work: day / week / month sheet ----------
-$swRange = in_array($_GET['range'] ?? '', ['day', 'week', 'month'], true) ? $_GET['range'] : 'week';
+$swHasRange = in_array($_GET['range'] ?? '', ['day', 'week', 'month'], true);
+$swRange = $swHasRange ? $_GET['range'] : 'week';
 $swToday = today();
 $swStripEnd = min($swToday, date('Y-m-d', strtotime($date . ' +3 days')));
 if ($swStripEnd < $date) $swStripEnd = $date;
@@ -3570,15 +3574,28 @@ $swEntries = rows('SELECT e.*, s.work_date, s.submission_status, c.client_name F
 $swSheets = rows('SELECT work_date, submission_status, manager_remark, review_status FROM daily_work_submissions WHERE employee_id=? AND work_date BETWEEN ? AND ? ORDER BY work_date DESC', [$user['id'], $swFrom, $swTo]);
 $swMinutes = array_sum(array_map(static fn($e) => (int) ($e['time_spent_minutes'] ?? 0), $swEntries));
 $swCompleted = count(array_filter($swEntries, static fn($e) => ($e['task_status'] ?? '') === 'completed'));
-$swPending = rows("SELECT a.id, a.title, a.work_date, c.client_name FROM work_assignments a LEFT JOIN clients c ON c.id=a.client_id WHERE a.employee_id=? AND a.deleted_at IS NULL AND a.status<>'completed' AND NOT EXISTS (SELECT 1 FROM daily_work_entries e WHERE e.assignment_id=a.id) ORDER BY a.work_date, a.id", [$user['id']]);
+$swPendingDate = $swRange === 'day' ? ' AND a.work_date=?' : '';
+$swPendingParams = $swRange === 'day' ? [$user['id'], $date] : [$user['id']];
+$swPending = rows("SELECT a.id, a.title, a.work_date, c.client_name FROM work_assignments a LEFT JOIN clients c ON c.id=a.client_id WHERE a.employee_id=? AND a.deleted_at IS NULL AND a.status<>'completed' AND NOT EXISTS (SELECT 1 FROM daily_work_entries e WHERE e.assignment_id=a.id)" . $swPendingDate . " ORDER BY a.work_date, a.id", $swPendingParams);
 $swHours = static fn(int $m): string => ($m > 0 && $m < 60) ? $m . 'm' : intdiv($m, 60) . 'h' . ($m % 60 ? ' ' . ($m % 60) . 'm' : '');
-$swRangeLabel = $swRange === 'day' ? ($date === $swToday ? 'today' : date('j M', strtotime($date))) : ($swRange === 'week' ? 'this week' : 'in ' . date('M', strtotime($date)));
-$swSheetTitle = $swRange === 'day' ? date('D, j M Y', strtotime($date)) : ($swRange === 'week' ? date('j', strtotime($swFrom)) . ' – ' . date('j M Y', strtotime($swTo)) : date('F Y', strtotime($date)));
+$swRangeLabel = $swRange === 'day' ? ($date === $swToday ? 'today' : 'on ' . date('j M', strtotime($date))) : ($swRange === 'week' ? 'this week' : 'in ' . date('M', strtotime($date)));
+$swStartFormat = substr($swStripStart, 0, 4) !== substr($swStripEnd, 0, 4) ? 'j M Y' : (substr($swStripStart, 0, 7) !== substr($swStripEnd, 0, 7) ? 'j M' : 'j');
+$swWeekTitle = date($swStartFormat, strtotime($swStripStart)) . ' – ' . date('j M Y', strtotime($swStripEnd));
+$swSheetTitle = $swRange === 'day' ? date('D, j M Y', strtotime($date)) : ($swRange === 'week' ? $swWeekTitle : date('F Y', strtotime($date)));
 $swDraftDay = null;
 foreach ($swSheets as $sheetRow) if ($sheetRow['submission_status'] !== 'submitted') { $swDraftDay = $sheetRow['work_date']; break; }
 $swByDate = [];
 foreach ($swEntries as $e) $swByDate[$e['work_date']][] = $e;
 ?>
+<?php if (!$swHasRange && $_SERVER['REQUEST_METHOD'] === 'GET'): ?>
+<script>
+if (window.matchMedia('(max-width: 700px)').matches) {
+    const dayUrl = new URL(window.location.href);
+    dayUrl.searchParams.set('range', 'day');
+    window.location.replace(dayUrl);
+}
+</script>
+<?php endif; ?>
 <div class="sw-page">
     <header class="sw-head">
         <div>
@@ -3589,7 +3606,7 @@ foreach ($swEntries as $e) $swByDate[$e['work_date']][] = $e;
         <div class="sw-head-actions">
             <nav class="sw-seg" aria-label="Sheet range">
                 <?php foreach (['day' => 'Day', 'week' => 'Week', 'month' => 'Month'] as $key => $label): ?>
-                    <a href="<?= h($swQuery(['range' => $key])) ?>" class="<?= $swRange === $key ? 'active' : '' ?>"><?= $label ?></a>
+                    <a href="<?= h($swQuery(['range' => $key])) ?>"<?= $swRange === $key ? ' class="active" aria-current="page"' : '' ?>><?= $label ?></a>
                 <?php endforeach; ?>
             </nav>
             <a class="sw-download" href="download-work.php?<?= h(http_build_query(['from_date' => $swFrom, 'to_date' => $swTo])) ?>">Download sheet</a>
@@ -3601,15 +3618,15 @@ foreach ($swEntries as $e) $swByDate[$e['work_date']][] = $e;
             <a class="sw-arrow" href="<?= h($swQuery(['date' => date('Y-m-d', strtotime($date . ' -7 days'))])) ?>" aria-label="Previous week">‹</a>
             <div class="sw-days">
                 <?php for ($i = 0; $i < 7; $i++): $d = date('Y-m-d', strtotime($swStripStart . " +$i days")); $n = $swDayCounts[$d] ?? 0; $sunday = date('w', strtotime($d)) === '0'; ?>
-                    <a class="sw-day<?= $d === $date ? ' active' : '' ?><?= $sunday && !$n ? ' is-off' : '' ?><?= $n ? ' has-work' : '' ?>" href="<?= h($swQuery(['date' => $d])) ?>">
-                        <small><?= $d === $swToday ? 'Today' : h(date('D j', strtotime($d))) ?></small>
+                    <a class="sw-day<?= $d === $date ? ' active' : '' ?><?= $sunday && !$n ? ' is-off' : '' ?><?= $n ? ' has-work' : '' ?>" href="<?= h($swQuery(['date' => $d, 'range' => 'day'])) ?>" aria-label="<?= h(date('l, j F Y', strtotime($d))) ?>, <?= $n ?> <?= $n === 1 ? 'entry' : 'entries' ?>"<?= $d === $date ? ' aria-current="date"' : '' ?>>
+                        <small><span><?= $d === $swToday ? 'Today' : h(date('D', strtotime($d))) ?></span><span><?= h(date('j', strtotime($d))) ?></span></small>
                         <strong><?= $sunday && !$n ? '–' : $n ?></strong>
                     </a>
                 <?php endfor; ?>
             </div>
             <?php if ($swStripEnd < $swToday): ?><a class="sw-arrow" href="<?= h($swQuery(['date' => min($swToday, date('Y-m-d', strtotime($date . ' +7 days')))])) ?>" aria-label="Next week">›</a><?php else: ?><span class="sw-arrow is-disabled" aria-hidden="true">›</span><?php endif; ?>
         </div>
-        <p class="sw-strip-note">Number = entries submitted that day · <?= h(date('j', strtotime($swStripStart)) . ' – ' . date('j M Y', strtotime($swStripEnd))) ?></p>
+        <p class="sw-strip-note">Entries per day · <?= h($swWeekTitle) ?></p>
     </section>
 
     <div class="sw-stats">
@@ -3637,31 +3654,22 @@ foreach ($swEntries as $e) $swByDate[$e['work_date']][] = $e;
                     <p><?= $swPending ? 'You have ' . count($swPending) . ' assigned ' . (count($swPending) === 1 ? 'task' : 'tasks') . ' — submit what you worked on before you log out.' : 'Add each piece of work you did so your manager can see it here.' ?></p>
                     <a class="sw-gold-btn" href="employee-daily-work.php?date=<?= h(min($swToday, $date)) ?>"><?= $date === $swToday ? 'Update today’s work' : 'Add work for ' . h(date('j M', strtotime($date))) ?></a>
                 </div>
-                <div class="sw-example" aria-hidden="true">
-                    <p class="sw-example-label">Example — how a saved entry looks</p>
-                    <div class="sw-example-row">
-                        <span class="sw-num">1</span>
-                        <div class="sw-task"><strong>Diwali reel</strong><small>Client name</small></div>
-                        <span class="sw-time">1h 30m</span>
-                        <span class="sw-pill is-done">Completed</span>
-                    </div>
-                    <div class="sw-example-foot"><span>Final reel shared on Drive</span><span class="sw-icon-btn"><?= icon('edit') ?></span><span class="sw-icon-btn">↗</span></div>
-                </div>
             <?php else: ?>
                 <div class="sw-table-wrap">
-                    <table class="sw-table">
-                        <colgroup><col class="sw-c-num"><col class="sw-c-task"><col class="sw-c-time"><col class="sw-c-status"><col class="sw-c-remark"><col class="sw-c-actions"></colgroup><thead><tr><th>#</th><th>Task &amp; client</th><th>Time</th><th>Status</th><th>Remark</th><th class="sw-right">Actions</th></tr></thead>
-                        <tbody>
+                    <table class="sw-table" role="table" aria-label="Work entries">
+                        <colgroup><col class="sw-c-num"><col class="sw-c-task"><col class="sw-c-time"><col class="sw-c-status"><col class="sw-c-remark"><col class="sw-c-actions"></colgroup>
+                        <thead><tr><th scope="col">#</th><th scope="col">Task &amp; client</th><th scope="col">Time</th><th scope="col">Status</th><th scope="col">Remark</th><th scope="col" class="sw-right">Actions</th></tr></thead>
+                        <tbody role="rowgroup">
                         <?php foreach ($swByDate as $day => $dayEntries): ?>
-                            <?php if ($swRange !== 'day'): ?><tr class="sw-date-row"><td colspan="6"><?= h(date('D, j M Y', strtotime($day))) ?> · <?= count($dayEntries) ?> <?= count($dayEntries) === 1 ? 'entry' : 'entries' ?></td></tr><?php endif; ?>
+                            <?php if ($swRange !== 'day'): ?><tr class="sw-date-row" role="row"><td role="cell" colspan="6"><?= h(date('D, j M Y', strtotime($day))) ?> · <?= count($dayEntries) ?> <?= count($dayEntries) === 1 ? 'entry' : 'entries' ?></td></tr><?php endif; ?>
                             <?php foreach ($dayEntries as $i => $entry): $typeLabel = work_type_label($entry['work_type'] ?? null); ?>
-                                <tr>
-                                    <td class="sw-num-cell"><?= $i + 1 ?></td>
-                                    <td><div class="sw-task"><strong><?php if ($typeLabel): ?><span class="work-type-label"><?= h($typeLabel) ?></span> <?php endif; ?><?= h($entry['task_title']) ?></strong><small><?= h($entry['client_name'] ?: 'Internal work') ?></small></div></td>
-                                    <td class="sw-time" title="<?= h($entry['time_spent_minutes'] === null ? '' : format_work_duration($entry['time_spent_minutes'])) ?>"><?= h($entry['time_spent_minutes'] === null ? '—' : $swHours((int) $entry['time_spent_minutes'])) ?></td>
-                                    <td><span class="sw-pill <?= ($entry['task_status'] ?? '') === 'completed' ? 'is-done' : 'is-pending' ?>"><?= ($entry['task_status'] ?? '') === 'completed' ? 'Completed' : 'Pending' ?></span></td>
-                                    <td class="sw-remark"><?= h($entry['remark'] ?? '') ?></td>
-                                    <td class="sw-right"><div class="sw-actions">
+                                <tr class="sw-entry-row" role="row">
+                                    <td class="sw-num-cell" role="cell"><?= $i + 1 ?></td>
+                                    <td class="sw-task-cell" role="cell"><div class="sw-task"><strong><?php if ($typeLabel): ?><span class="work-type-label"><?= h($typeLabel) ?></span> <?php endif; ?><?= h($entry['task_title']) ?></strong><small><?= h($entry['client_name'] ?: 'Internal work') ?></small></div></td>
+                                    <td class="sw-time" role="cell" title="<?= h($entry['time_spent_minutes'] === null ? '' : format_work_duration($entry['time_spent_minutes'])) ?>"><span class="sw-mobile-label">Time</span><?= h($entry['time_spent_minutes'] === null ? '—' : $swHours((int) $entry['time_spent_minutes'])) ?></td>
+                                    <td role="cell"><span class="sw-mobile-label">Status</span><span class="sw-pill <?= ($entry['task_status'] ?? '') === 'completed' ? 'is-done' : 'is-pending' ?>"><?= ($entry['task_status'] ?? '') === 'completed' ? 'Completed' : 'Pending' ?></span></td>
+                                    <td class="sw-remark" role="cell"><?php if (($entry['remark'] ?? '') !== ''): ?><span class="sw-mobile-label">Remark</span><?= h($entry['remark']) ?><?php endif; ?></td>
+                                    <td class="sw-right" role="cell"><div class="sw-actions">
                                         <button type="button" class="sw-icon-btn" data-dialog="sw-entry-<?= (int) $entry['id'] ?>" title="View details" aria-label="View details"><?= icon('eye') ?></button>
                                         <?php if (!$socialWork): ?><a class="sw-icon-btn" href="employee-daily-work.php?date=<?= h($entry['work_date']) ?>&amp;edit_entry=<?= (int) $entry['id'] ?>#add-work" title="Edit work" aria-label="Edit work"><?= icon('edit') ?></a><?php endif; ?>
                                         <?php if (!empty($entry['output_link'])): ?><a class="sw-icon-btn" href="<?= h($entry['output_link']) ?>" target="_blank" rel="noopener noreferrer" title="Open output" aria-label="Open output">↗</a><?php endif; ?>
@@ -3673,7 +3681,7 @@ foreach ($swEntries as $e) $swByDate[$e['work_date']][] = $e;
                     </table>
                 </div>
                 <?php if ($swDraftDay): ?>
-                    <form method="post" action="employee-work-history.php?date=<?= h($swDraftDay) ?>" class="sw-submit-day"><?= csrf_field() ?><input type="hidden" name="action" value="submit_day"><span>Entries for <?= h(date('j M', strtotime($swDraftDay))) ?> are saved as draft.</span><button class="sw-gold-btn" type="submit">Submit day to manager</button></form>
+                    <form method="post" action="<?= h($swQuery(['date' => $swDraftDay])) ?>" class="sw-submit-day"><?= csrf_field() ?><input type="hidden" name="action" value="submit_day"><span>Entries for <?= h(date('j M', strtotime($swDraftDay))) ?> are saved as draft.</span><button class="sw-gold-btn" type="submit">Submit day to manager</button></form>
                 <?php endif; ?>
             <?php endif; ?>
         </section>
@@ -3681,7 +3689,7 @@ foreach ($swEntries as $e) $swByDate[$e['work_date']][] = $e;
         <aside class="sw-card sw-pending">
             <h3>Assigned, not submitted yet</h3>
             <?php if (!$swPending): ?>
-                <p class="sw-muted">All caught up — every assigned task has been reported.</p>
+                <p class="sw-muted"><?= $swRange === 'day' ? 'No unsubmitted assignments for this date.' : 'All caught up — every assigned task has been reported.' ?></p>
             <?php endif; ?>
             <?php foreach (array_slice($swPending, 0, 8) as $task): ?>
                 <a class="sw-pending-item" href="employee-daily-work.php?assignment=<?= (int) $task['id'] ?>#add-work">
