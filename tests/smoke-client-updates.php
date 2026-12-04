@@ -92,6 +92,48 @@ try {
     $pdo->exec("DELETE FROM client_meeting_changes WHERE reason='Card request'"); $pdo->exec("DELETE FROM notifications WHERE message LIKE '%Card request%'");
     $pd = $client->req('client-details.php');
     ok(str_contains($pd['body'], 'Every month on the'), 'project details show the monthly rule');
+
+    echo "Website Details settings and client profiles\n";
+    $profileForm = 'admin-add-client.php?id=' . $kc;
+    $profileUrl = 'client-profile.php?id=' . $kc;
+    ok(str_contains($admin->req('website-details.php')['body'], 'Website Details'), 'Website Details is available to the Managing Director');
+    $singlePage = ['preset_key' => 'single_page', 'page_count' => '1', 'rate' => '10500', 'description' => 'Landing page'];
+    $multiPage = ['preset_key' => 'multiple_page', 'page_count' => '6', 'rate' => '18500.50', 'description' => 'Six-page company website'];
+    $mobileApp = ['preset_key' => 'mobile_app', 'name' => 'Customer App', 'platform' => 'android_ios', 'rate' => '0', 'description' => 'Booking and reminders'];
+    $software = ['preset_key' => 'software', 'name' => 'Stock Manager', 'rate' => '23000', 'description' => 'Inventory and reports'];
+    ok($admin->post('website-details.php', $singlePage)['status'] === 303 && $admin->post('website-details.php', $multiPage)['status'] === 303, 'Single Page and Multiple Page defaults save independently');
+    ok($admin->post('website-details.php?service=mobile_app', $mobileApp)['status'] === 303 && $admin->post('website-details.php?service=software', $software)['status'] === 303, 'App and software defaults save');
+    ok($admin->post('website-details.php', ['page_count' => '1'] + $multiPage)['status'] === 200 && (int) val("SELECT page_count FROM client_development_presets WHERE preset_key='multiple_page'") === 6, 'invalid Multiple Page count leaves the previous settings intact');
+    $addClient = $admin->req('admin-add-client.php')['body'];
+    ok(str_contains($addClient, 'Six-page company website') && str_contains($addClient, 'Booking and reminders') && str_contains($addClient, 'Stock Manager'), 'Add client receives saved defaults for each development service');
+    ok($admin->post($profileForm, [
+        'services' => ['social_media', 'website'], 'client_type' => 'premium', 'client_status' => 'on_hold',
+        'domain_name' => 'example.test', 'social_links' => [['platform' => 'Instagram', 'url' => 'https://instagram.com/example']],
+        'payments' => [['amount' => '1000', 'date' => date('Y-m-d')]], 'payment_request_key' => bin2hex(random_bytes(16)),
+    ] + $fields)['status'] === 303, 'legacy Website selection and Normal fields save');
+    $legacyDetails = $client->req('client-details.php')['body'];
+    ok(str_contains($legacyDetails, 'Development services') && str_contains($legacyDetails, 'Rate not set') && str_contains($legacyDetails, '₹2,00,000'), 'legacy Website shows as a service with the package amount still visible');
+    $websiteFields = array_diff_key($fields, array_flip(['services', 'client_status', 'monthly_reels', 'monthly_posters', 'monthly_carousels', 'monthly_blogs', 'meeting_date', 'meeting_time', 'meeting_mode', 'meeting_place']));
+    ok($admin->post($profileForm, [
+        'client_category' => 'website',
+        'development_services' => ['website', 'mobile_app', 'software'],
+        'website_page_type' => 'multiple_page',
+        'development_rates' => ['website' => '18500.50', 'mobile_app' => '0', 'software' => ''],
+        'development_details' => ['website' => ['page_count' => '6'], 'mobile_app' => ['platform' => 'android_ios', 'name' => 'Customer App'], 'software' => ['name' => 'Stock Manager']],
+    ] + $websiteFields)['status'] === 303, 'development services and rates save with the short Website form');
+    ok(val("SELECT CONCAT(client_status,'|',client_type,'|',domain_name,'|',monthly_reels,'|',meeting_day,'|',paid_amount) FROM clients WHERE id=?", [$kc]) === 'on_hold|premium|example.test|4|' . $day . '|1000.00' && (int) val('SELECT COUNT(*) FROM client_social_links WHERE client_id=?', [$kc]) === 1, 'saving Website preserves Normal details, meeting and existing payment');
+    $websiteForm = $admin->req($profileForm)['body'];
+    ok(str_contains($websiteForm, 'data-normal-only data-project-only hidden disabled') && str_contains($websiteForm, 'data-client-login>') && str_contains($websiteForm, 'id="saved-payments" hidden'), 'Website form shows Client login and hides Normal fields and payment history');
+    ok(str_contains($admin->req($profileForm . '&payments=1')['body'], 'id="saved-payments"><details'), 'payment history stays available from an explicit management link');
+    ok($admin->post('website-details.php', ['page_count' => '8', 'rate' => '20000'] + $multiPage)['status'] === 303, 'Multiple Page defaults can be updated after a client is saved');
+    foreach ([$admin->req($profileUrl), $client->req('client-details.php')] as $profile) {
+        ok($profile['status'] === 200 && preg_match('/<dt>\s*Website\s*<small>Multiple Page · 6 pages<\/small>\s*<\/dt>\s*<dd>₹18,500\.50<\/dd>/u', $profile['body']) === 1, 'profile keeps the client website type, page count and rate after defaults change');
+        ok(preg_match('/<dt>\s*Mobile App\s*<small>Customer App · Android &amp; iOS<\/small>\s*<\/dt>\s*<dd>₹0<\/dd>/u', $profile['body']) === 1 && str_contains($profile['body'], 'Stock Manager') && str_contains($profile['body'], 'Rate not set'), 'profile shows app and software details with their saved rates');
+    }
+    $profileEmployee = new B($base); $profileEmployee->login('ravi', 'Secret123!');
+    ok($profileEmployee->req('website-details.php')['status'] === 403 && $client->req('website-details.php')['status'] === 403, 'website settings are available only to staff');
+    ok(!str_contains($profileEmployee->req($profileUrl)['body'], '₹18,500.50'), 'employee profile access does not reveal development rates');
+
     $mp = $client->req('client-monthly-meeting.php');
     ok(str_contains($mp['body'], 'Request a change') && str_contains($mp['body'], 'For some months'), 'client change form');
     $newDate = date('Y-m-d', strtotime('+5 days'));

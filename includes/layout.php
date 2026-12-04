@@ -80,6 +80,7 @@ function page_start(string $title, string $active = ''): void
     }
     if ($user['role']==='employee') { unset($nav['add-client.php']); $nav['employee-brands-assets.php']='Brand assets'; }
     if (is_staff()) {
+        $nav['website-details.php'] = 'Website Details';
         $nav += ['admin-client-work-report.php' => 'Client work report', 'manager-assign-work.php' => 'Assign work', 'manager-dailywork.php' => 'Daily work reports', 'manager-monthly-design-report.php' => 'Work report', 'client-reuirement.php' => 'Client requests', 'manager-assigned-status.php' => 'Assigned work status'];
     } else {
         $nav += ['employee-brands-assets.php' => 'Brand assets'];
@@ -142,6 +143,7 @@ function page_start(string $title, string $active = ''): void
             ],
             'Clients' => [
                 ['href' => 'add-client.php', 'label' => 'Projects & Clients', 'icon' => 'folder'],
+                ['href' => 'website-details.php', 'label' => 'Website Details', 'icon' => 'code'],
                 ['href' => 'client-reuirement.php', 'label' => 'Client Requests', 'icon' => 'inbox'],
                 ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meetings', 'icon' => 'people', 'badge' => count_value("SELECT COUNT(*) FROM client_meeting_changes WHERE status='pending'")],
                 ['href' => 'client-meetings.php', 'label' => 'Shoots', 'icon' => 'camera', 'badge' => count_value("SELECT COUNT(*) FROM client_engagements WHERE deleted_at IS NULL AND status='scheduled' AND client_response='change_requested'"), 'match' => ['client-meetings.php', 'client-meeting-form.php', 'client-meeting-view.php']],

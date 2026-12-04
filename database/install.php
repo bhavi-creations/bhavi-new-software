@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 59;
+const PORTAL_SCHEMA_VERSION = 61;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -878,6 +878,17 @@ function portal_install(PDO $pdo, string $database): void
         // Track whether a client was added for project delivery or quotation only.
         $addColumn('clients', 'client_purpose', "VARCHAR(20) NOT NULL DEFAULT 'project'");
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (59)');
+        $addColumn('clients', 'development_services', 'TEXT NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (60)');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_development_presets (
+            preset_key VARCHAR(20) PRIMARY KEY,
+            page_count INT UNSIGNED NULL,
+            name VARCHAR(150) NOT NULL DEFAULT '',
+            platform VARCHAR(20) NOT NULL DEFAULT '',
+            description VARCHAR(500) NOT NULL DEFAULT '',
+            rate DECIMAL(12,2) NOT NULL
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (61)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

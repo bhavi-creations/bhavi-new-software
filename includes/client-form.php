@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/layout.php';
 require_once __DIR__.'/finance.php';
+require_once __DIR__.'/client-development.php';
 require_once __DIR__.'/monthly-meeting.php';
 require_once __DIR__.'/meeting-agenda.php';
 $user=require_roles(['admin','manager']);
@@ -45,105 +46,115 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             query('UPDATE clients SET paid_amount=? WHERE id=?',[$paid,$id]);
             db()->commit();
             flash('Saved payment updated.');
-            redirect('admin-add-client.php?id='.$id.'#saved-payments');
+            redirect('admin-add-client.php?id='.$id.'&payments=1#saved-payments');
         }
         if ($action!=='save_client') throw new InvalidArgumentException('Invalid action.');
+        $category=$_POST['client_category']??null;
+        if ($category!==null && !in_array($category,['normal','website'],true)) throw new InvalidArgumentException('Choose Normal or Website as the client category.');
+        $websiteMode=$category==='website';
         $clientPurpose=$_POST['client_purpose']??'project';
         if (!is_string($clientPurpose) || !in_array($clientPurpose,['project','quotation'],true)) throw new InvalidArgumentException('Choose Project or For quotation.');
         $name=text_input('client_name',150);
         $website=text_input('website_url',2048,false);
         if ($website!=='' && (!filter_var($website,FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($website,PHP_URL_SCHEME)??''),['http','https'],true))) { throw new InvalidArgumentException('Enter an http:// or https:// website URL.'); }
-        $socialLinks=$_POST['social_links']??[];
-        if (!is_array($socialLinks) || count($socialLinks)>50) throw new InvalidArgumentException('Add up to 50 social media links.');
-        $validSocialLinks=[];
-        foreach ($socialLinks as $link) {
-            if (!is_array($link)) throw new InvalidArgumentException('Invalid social media link.');
-            $platformValue=$link['platform']??'';
-            $urlValue=$link['url']??'';
-            if (!is_string($platformValue) || !is_string($urlValue)) throw new InvalidArgumentException('Invalid social media link.');
-            $platform=trim($platformValue);
-            $url=trim($urlValue);
-            $socialUsername=$link['username']??''; $socialPassword=$link['password']??'';
-            if (!is_string($socialUsername) || !is_string($socialPassword) || mb_strlen($socialUsername)>255 || strlen($socialPassword)>1000) throw new InvalidArgumentException('Invalid social username or password.');
-            if ($platform==='' && $url==='' && $socialUsername==='' && $socialPassword==='') continue;
-            $cipher=null;
-            if ($id && !empty($link['id'])) $cipher=one('SELECT password_cipher FROM client_social_links WHERE id=? AND client_id=?',[(int)$link['id'],$id])['password_cipher']??null;
-            if (!empty($link['clear_password'])) $cipher=null;
-            if ($socialPassword!=='') $cipher=credential_encrypt($socialPassword);
-            if ($platform==='' || mb_strlen($platform)>100) throw new InvalidArgumentException('Enter a platform name up to 100 characters for each social media link.');
-            if (!filter_var($url,FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($url,PHP_URL_SCHEME)??''),['http','https'],true) || strlen($url)>2048) throw new InvalidArgumentException('Enter a valid http:// or https:// URL for each social media link.');
-            $validSocialLinks[]=['platform'=>$platform,'url'=>$url,'username'=>$socialUsername,'cipher'=>$cipher];
-        }
-        $clientType=$_POST['client_type']??'non-premium';
-        if (!in_array($clientType,['premium','non-premium'],true)) throw new InvalidArgumentException('Select a valid client type.');
         $loginName=optional_text('login_username',100); $loginPassword=$_POST['login_password']??'';
         if (!is_string($loginPassword) || ($loginPassword!=='' && (strlen($loginPassword)<8 || strlen($loginPassword)>72))) throw new InvalidArgumentException('Client password must have 8-72 characters.');
         if ($loginName!=='' && !preg_match('/^[A-Za-z0-9._ -]{3,100}$/D',$loginName)) throw new InvalidArgumentException('Client username must have 3-100 letters, numbers, spaces, dots, underscores or hyphens.');
         if (($loginName!=='' && empty($record['user_id']) && $loginPassword==='') || ($loginPassword!=='' && $loginName==='') || (!empty($record['user_id']) && $loginName==='')) throw new InvalidArgumentException('Enter the client login username and password. Existing logins require a username.');
-        $legacySocialUrl=$validSocialLinks[0]['url']??'';
-        foreach (['domain_password','gmb_password'] as $secretField) if (!is_string($_POST[$secretField]??'' ) || strlen($_POST[$secretField]??'')>1000) throw new InvalidArgumentException('Passwords must be 1,000 characters or fewer.');
-        $extra=['client_type'=>$clientType,'phone'=>optional_text('phone',30),'starting_date'=>optional_date('starting_date'),'ending_date'=>optional_date('ending_date'),'package'=>optional_text('package'),'social_media_url'=>$legacySocialUrl,'gmb_url'=>optional_text('gmb_url',2048),'domain_name'=>optional_text('domain_name',255),'domain_provider'=>optional_text('domain_provider',100),'domain_username'=>optional_text('domain_username',255),'domain_password_cipher'=>($_POST['domain_password']??'')!==''?credential_encrypt($_POST['domain_password']):($record['domain_password_cipher']??null),'domain_expiry'=>optional_date('domain_expiry'),'gmb_username'=>optional_text('gmb_username',255),'gmb_password_cipher'=>($_POST['gmb_password']??'')!==''?credential_encrypt($_POST['gmb_password']):($record['gmb_password_cipher']??null),'gmb_access_granted'=>isset($_POST['gmb_access_granted'])?1:0];
-        if ($extra['starting_date'] && $extra['ending_date'] && $extra['ending_date']<$extra['starting_date']) throw new InvalidArgumentException('Ending date cannot be before starting date.');
-        foreach (['social_media_url','gmb_url'] as $key) if ($extra[$key]!=='' && (!filter_var($extra[$key],FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($extra[$key],PHP_URL_SCHEME)??''),['http','https'],true))) throw new InvalidArgumentException('Enter valid http:// or https:// social media and GMB URLs.');
-        foreach (['monthly_reels','monthly_posters','monthly_carousels','monthly_blogs'] as $key) {
-            $number=filter_var($_POST[$key]??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>1000000]]);
-            if ($number===false) throw new InvalidArgumentException('Monthly work quantities must be whole numbers from 0 to 1,000,000.');
-            $extra[$key]=$number;
+        $extra=['phone'=>optional_text('phone',30),'starting_date'=>optional_date('starting_date'),'package'=>optional_text('package')];
+        if ($category!==null) {
+            $extra['development_services']=$websiteMode?json_encode(client_development_input($_POST),JSON_THROW_ON_ERROR):null;
         }
-        $extra['monthly_work_remark']=optional_text('monthly_work_remark',5000);
-        // Monthly meeting: a date (its day repeats every month, e.g. 19 Nov → the 19th of every month) + time + how we meet.
-        $meetingDate=trim((string)($_POST['meeting_date']??''));
-        $meetingDay=$meetingDate!==''?(preg_match('/^\d{4}-\d{2}-\d{2}$/D',$meetingDate)&&checkdate((int)substr($meetingDate,5,2),(int)substr($meetingDate,8,2),(int)substr($meetingDate,0,4))?(int)substr($meetingDate,8,2):false):trim((string)($_POST['meeting_day']??''));
-        if ($meetingDay===false) throw new InvalidArgumentException('Choose a valid monthly meeting date.');
-        if ($meetingDay!=='') {
-            $meetingDay=filter_var($meetingDay,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>31]]);
-            if ($meetingDay===false) throw new InvalidArgumentException('Choose a valid monthly meeting date.');
-            $meetingTime=trim((string)($_POST['meeting_time']??''));
-            if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/D',$meetingTime)) throw new InvalidArgumentException('Choose the monthly meeting time.');
-            $extra['meeting_day']=$meetingDay; $extra['meeting_time']=substr($meetingTime,0,5).':00';
-        } else { $extra['meeting_day']=null; $extra['meeting_time']=null; }
-        // Editing a client that already has a meeting: a new day / time can apply only for some months,
-        // after which the usual day / time comes back. Then the client's own day / time stay as they are.
         $meetingOverride=null;
-        if ($record && !empty($record['meeting_day']) && $extra['meeting_day']!==null && ($_POST['meeting_scope']??'permanent')==='months'
-            && ((int)$extra['meeting_day']!==(int)$record['meeting_day'] || $extra['meeting_time']!==(string)$record['meeting_time'])) {
-            // The changed months start from the month of the new date (e.g. 23 Dec 2026 for 3 months → Dec, Jan, Feb).
-            $startMonth=$meetingDate!==''?substr($meetingDate,0,7):date('Y-m');
-            if ($meetingDate!=='' && $meetingDate<date('Y-m-d')) throw new InvalidArgumentException('For a change of some months, choose today or a future meeting date.');
-            if ($startMonth>date('Y-m',strtotime('first day of this month +23 months'))) throw new InvalidArgumentException('Choose a meeting date within the next 2 years.');
-            $months=filter_var($_POST['meeting_months']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>24]]);
-            if ($months===false || $months===null) throw new InvalidArgumentException('Enter for how many months the new meeting date applies (1 to 24).');
-            $meetingOverride=['meeting_day'=>$extra['meeting_day'],'meeting_time'=>$extra['meeting_time'],'start_month'=>$startMonth.'-01','months'=>$months];
-            $extra['meeting_day']=(int)$record['meeting_day']; $extra['meeting_time']=(string)$record['meeting_time'];
+        $validSocialLinks=[];
+        if (!$websiteMode) {
+            $socialLinks=$_POST['social_links']??[];
+            if (!is_array($socialLinks) || count($socialLinks)>50) throw new InvalidArgumentException('Add up to 50 social media links.');
+            foreach ($socialLinks as $link) {
+                if (!is_array($link)) throw new InvalidArgumentException('Invalid social media link.');
+                $platformValue=$link['platform']??'';
+                $urlValue=$link['url']??'';
+                if (!is_string($platformValue) || !is_string($urlValue)) throw new InvalidArgumentException('Invalid social media link.');
+                $platform=trim($platformValue);
+                $url=trim($urlValue);
+                $socialUsername=$link['username']??''; $socialPassword=$link['password']??'';
+                if (!is_string($socialUsername) || !is_string($socialPassword) || mb_strlen($socialUsername)>255 || strlen($socialPassword)>1000) throw new InvalidArgumentException('Invalid social username or password.');
+                if ($platform==='' && $url==='' && $socialUsername==='' && $socialPassword==='') continue;
+                $cipher=null;
+                if ($id && !empty($link['id'])) $cipher=one('SELECT password_cipher FROM client_social_links WHERE id=? AND client_id=?',[(int)$link['id'],$id])['password_cipher']??null;
+                if (!empty($link['clear_password'])) $cipher=null;
+                if ($socialPassword!=='') $cipher=credential_encrypt($socialPassword);
+                if ($platform==='' || mb_strlen($platform)>100) throw new InvalidArgumentException('Enter a platform name up to 100 characters for each social media link.');
+                if (!filter_var($url,FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($url,PHP_URL_SCHEME)??''),['http','https'],true) || strlen($url)>2048) throw new InvalidArgumentException('Enter a valid http:// or https:// URL for each social media link.');
+                $validSocialLinks[]=['platform'=>$platform,'url'=>$url,'username'=>$socialUsername,'cipher'=>$cipher];
+            }
+            $clientType=$_POST['client_type']??'non-premium';
+            if (!in_array($clientType,['premium','non-premium'],true)) throw new InvalidArgumentException('Select a valid client type.');
+            $legacySocialUrl=$validSocialLinks[0]['url']??'';
+            foreach (['domain_password','gmb_password'] as $secretField) if (!is_string($_POST[$secretField]??'' ) || strlen($_POST[$secretField]??'')>1000) throw new InvalidArgumentException('Passwords must be 1,000 characters or fewer.');
+            $extra+=['client_type'=>$clientType,'ending_date'=>optional_date('ending_date'),'social_media_url'=>$legacySocialUrl,'gmb_url'=>optional_text('gmb_url',2048),'domain_name'=>optional_text('domain_name',255),'domain_provider'=>optional_text('domain_provider',100),'domain_username'=>optional_text('domain_username',255),'domain_password_cipher'=>($_POST['domain_password']??'')!==''?credential_encrypt($_POST['domain_password']):($record['domain_password_cipher']??null),'domain_expiry'=>optional_date('domain_expiry'),'gmb_username'=>optional_text('gmb_username',255),'gmb_password_cipher'=>($_POST['gmb_password']??'')!==''?credential_encrypt($_POST['gmb_password']):($record['gmb_password_cipher']??null),'gmb_access_granted'=>isset($_POST['gmb_access_granted'])?1:0];
+            if ($extra['starting_date'] && $extra['ending_date'] && $extra['ending_date']<$extra['starting_date']) throw new InvalidArgumentException('Ending date cannot be before starting date.');
+            foreach (['social_media_url','gmb_url'] as $key) if ($extra[$key]!=='' && (!filter_var($extra[$key],FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($extra[$key],PHP_URL_SCHEME)??''),['http','https'],true))) throw new InvalidArgumentException('Enter valid http:// or https:// social media and GMB URLs.');
+            foreach (['monthly_reels','monthly_posters','monthly_carousels','monthly_blogs'] as $key) {
+                $number=filter_var($_POST[$key]??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>1000000]]);
+                if ($number===false) throw new InvalidArgumentException('Monthly work quantities must be whole numbers from 0 to 1,000,000.');
+                $extra[$key]=$number;
+            }
+            $extra['monthly_work_remark']=optional_text('monthly_work_remark',5000);
+            // Monthly meeting: a date (its day repeats every month, e.g. 19 Nov → the 19th of every month) + time + how we meet.
+            $meetingDate=trim((string)($_POST['meeting_date']??''));
+            $meetingDay=$meetingDate!==''?(preg_match('/^\d{4}-\d{2}-\d{2}$/D',$meetingDate)&&checkdate((int)substr($meetingDate,5,2),(int)substr($meetingDate,8,2),(int)substr($meetingDate,0,4))?(int)substr($meetingDate,8,2):false):trim((string)($_POST['meeting_day']??''));
+            if ($meetingDay===false) throw new InvalidArgumentException('Choose a valid monthly meeting date.');
+            if ($meetingDay!=='') {
+                $meetingDay=filter_var($meetingDay,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>31]]);
+                if ($meetingDay===false) throw new InvalidArgumentException('Choose a valid monthly meeting date.');
+                $meetingTime=trim((string)($_POST['meeting_time']??''));
+                if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/D',$meetingTime)) throw new InvalidArgumentException('Choose the monthly meeting time.');
+                $extra['meeting_day']=$meetingDay; $extra['meeting_time']=substr($meetingTime,0,5).':00';
+            } else { $extra['meeting_day']=null; $extra['meeting_time']=null; }
+            // Editing a client that already has a meeting: a new day / time can apply only for some months,
+            // after which the usual day / time comes back. Then the client's own day / time stay as they are.
+            if ($record && !empty($record['meeting_day']) && $extra['meeting_day']!==null && ($_POST['meeting_scope']??'permanent')==='months'
+                && ((int)$extra['meeting_day']!==(int)$record['meeting_day'] || $extra['meeting_time']!==(string)$record['meeting_time'])) {
+                // The changed months start from the month of the new date (e.g. 23 Dec 2026 for 3 months → Dec, Jan, Feb).
+                $startMonth=$meetingDate!==''?substr($meetingDate,0,7):date('Y-m');
+                if ($meetingDate!=='' && $meetingDate<date('Y-m-d')) throw new InvalidArgumentException('For a change of some months, choose today or a future meeting date.');
+                if ($startMonth>date('Y-m',strtotime('first day of this month +23 months'))) throw new InvalidArgumentException('Choose a meeting date within the next 2 years.');
+                $months=filter_var($_POST['meeting_months']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>24]]);
+                if ($months===false || $months===null) throw new InvalidArgumentException('Enter for how many months the new meeting date applies (1 to 24).');
+                $meetingOverride=['meeting_day'=>$extra['meeting_day'],'meeting_time'=>$extra['meeting_time'],'start_month'=>$startMonth.'-01','months'=>$months];
+                $extra['meeting_day']=(int)$record['meeting_day']; $extra['meeting_time']=(string)$record['meeting_time'];
+            }
+            // One client a day: a new or changed meeting date must be free — no other client's monthly meeting or shoot
+            // that day (and, for a date that repeats every month, no other client on the same day of the month).
+            $meetingDayChanged=$meetingOverride!==null || ($extra['meeting_day']!==null && (!$record || (int)$extra['meeting_day']!==(int)($record['meeting_day']??0)));
+            if ($meetingDayChanged && $meetingDate!=='') {
+                $clashes=meeting_day_clashes($meetingDate,$meetingOverride===null,$id);
+                if ($clashes) throw new InvalidArgumentException('This meeting date is not available (one client a day). Already booked: '.implode('; ',$clashes).'. Please choose another date.');
+            }
+            $meetingMode=(string)($_POST['meeting_mode']??'live');
+            $extra['meeting_mode']=in_array($meetingMode,['live','google_meet','phone','zoom'],true)?$meetingMode:'live';
+            $extra['meeting_place']=optional_text('meeting_place',2048);
         }
-        // One client a day: a new or changed meeting date must be free — no other client's monthly meeting or shoot
-        // that day (and, for a date that repeats every month, no other client on the same day of the month).
-        $meetingDayChanged=$meetingOverride!==null || ($extra['meeting_day']!==null && (!$record || (int)$extra['meeting_day']!==(int)($record['meeting_day']??0)));
-        if ($meetingDayChanged && $meetingDate!=='') {
-            $clashes=meeting_day_clashes($meetingDate,$meetingOverride===null,$id);
-            if ($clashes) throw new InvalidArgumentException('This meeting date is not available (one client a day). Already booked: '.implode('; ',$clashes).'. Please choose another date.');
-        }
-        $meetingMode=(string)($_POST['meeting_mode']??'live');
-        $extra['meeting_mode']=in_array($meetingMode,['live','google_meet','phone','zoom'],true)?$meetingMode:'live';
-        $extra['meeting_place']=optional_text('meeting_place',2048);
         if (isset($_POST['client_profile'])) {
             $industry=optional_text('industry',60);
             if ($industry!=='' && !in_array($industry,CLIENT_INDUSTRIES,true)) throw new InvalidArgumentException('Select a valid industry.');
             $clientEmail=optional_text('email',254);
             if ($clientEmail!=='' && !filter_var($clientEmail,FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('Enter a valid client email address.');
-            $services=$_POST['services']??[];
-            if (!is_array($services)) $services=[];
-            $services=array_values(array_intersect(array_keys(CLIENT_SERVICES),array_map('strval',$services)));
+            if (!$websiteMode) {
+                $services=$_POST['services']??[];
+                $extra['services']=implode(',',array_intersect(array_keys(CLIENT_SERVICES),is_array($services)?array_filter($services,'is_string'):[]));
+                $extra['client_status']=is_string($_POST['client_status']??null)&&isset(CLIENT_STATUSES[$_POST['client_status']])?$_POST['client_status']:'active';
+            }
             // Account manager / lead department are no longer on the form: keep what was saved unless a value is posted.
             $accountManager=isset($_POST['account_manager_id'])?null:($record['account_manager_id']??null); if (($_POST['account_manager_id']??'')!=='') { $accountManager=positive_id($_POST['account_manager_id']); if (!in_array($accountManager,array_map('intval',array_column($managerOptions,'id')),true)) throw new InvalidArgumentException('Choose a valid account manager.'); }
             $leadDepartment=isset($_POST['lead_department_id'])?null:($record['lead_department_id']??null); if (($_POST['lead_department_id']??'')!=='') { $leadDepartment=positive_id($_POST['lead_department_id']); if (!one('SELECT id FROM departments WHERE id=? AND is_active=1',[$leadDepartment])) throw new InvalidArgumentException('Choose a valid lead department.'); }
             $billing=is_string($_POST['billing_cycle']??null)&&isset(CLIENT_BILLING[$_POST['billing_cycle']])?$_POST['billing_cycle']:'monthly';
-            $status=is_string($_POST['client_status']??null)&&isset(CLIENT_STATUSES[$_POST['client_status']])?$_POST['client_status']:'active';
-            $extra+=['client_purpose'=>$clientPurpose,'industry'=>$industry,'contact_person'=>optional_text('contact_person',150),'contact_designation'=>optional_text('contact_designation',150),'whatsapp'=>optional_text('whatsapp',30),'email'=>$clientEmail,'city'=>optional_text('city',100),'gst_number'=>optional_text('gst_number',30),'address'=>optional_text('address',500),'services'=>implode(',',$services),'account_manager_id'=>$accountManager,'lead_department_id'=>$leadDepartment,'billing_cycle'=>$billing,'team_notes'=>optional_text('team_notes',5000),'client_status'=>$status];
+            $extra+=['client_purpose'=>$clientPurpose,'industry'=>$industry,'contact_person'=>optional_text('contact_person',150),'contact_designation'=>optional_text('contact_designation',150),'whatsapp'=>optional_text('whatsapp',30),'email'=>$clientEmail,'city'=>optional_text('city',100),'gst_number'=>optional_text('gst_number',30),'address'=>optional_text('address',500),'account_manager_id'=>$accountManager,'lead_department_id'=>$leadDepartment,'billing_cycle'=>$billing,'team_notes'=>optional_text('team_notes',5000)];
         }
         $total=money_cents($_POST['payment_total']??($record['payment_total']??'0'));
         $extra['payment_total']=decimal_money($total);
-        $payments=$_POST['payments']??[]; $newPayments=[];
+        $payments=$websiteMode?[]:($_POST['payments']??[]); $newPayments=[];
         if (!is_array($payments) || count($payments)>100) throw new InvalidArgumentException('Add up to 100 payments at a time.');
         $requestKey=$_POST['payment_request_key']??'';
         foreach ($payments as $payment) {
@@ -155,9 +166,15 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $newPayments[]=['date'=>date_input('date',$payment),'amount'=>decimal_money($amount),'key'=>$requestKey.'-'.count($newPayments)];
         }
         db()->beginTransaction();
-        if ($id && !one('SELECT id FROM clients WHERE id=? AND deleted_at IS NULL FOR UPDATE',[$id])) throw new InvalidArgumentException('Client is no longer available.');
-        $logo=$record['logo_path'] ?? '';
-        $file=$_FILES['client_logo'] ?? null;
+        if ($id) {
+            $lockedClient=one('SELECT starting_date,ending_date FROM clients WHERE id=? AND deleted_at IS NULL FOR UPDATE',[$id]);
+            if (!$lockedClient) throw new InvalidArgumentException('Client is no longer available.');
+            if ($websiteMode && $extra['starting_date'] && $lockedClient['ending_date'] && $extra['starting_date']!==$lockedClient['starting_date'] && $extra['starting_date']>$lockedClient['ending_date']) {
+                throw new InvalidArgumentException('Starting date cannot be after the saved ending date. Use Normal to edit the ending date.');
+            }
+        }
+        $logo='';
+        $file=$_FILES['client_logo']??null;
         if ($file && $file['error']!==UPLOAD_ERR_NO_FILE) {
             if ($file['error']!==UPLOAD_ERR_OK || $file['size']>50*1024*1024) { throw new InvalidArgumentException('Choose a PNG, JPG or WebP logo under 50 MB.'); }
             $mime=(new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
@@ -170,9 +187,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $savedFile=dirname(__DIR__).'/'.$logo;
             if (!move_uploaded_file($file['tmp_name'],$savedFile)) { throw new InvalidArgumentException('The logo could not be stored. Check uploads/photos permissions and try a PNG, JPG or WebP under 50 MB.'); }
         }
-        if ($id) query('UPDATE clients SET client_name=?,website_url=?,logo_path=? WHERE id=?',[$name,$website,$logo,$id]);
-        else query('INSERT INTO clients (client_name,website_url,logo_path,created_by) VALUES (?,?,?,?)',[$name,$website,$logo,$user['id']]);
-        if (!$id) $id=(int)db()->lastInsertId();
+        if ($id) {
+            $extra['client_name']=$name;
+            $extra['website_url']=$website;
+            if ($savedFile!==null) $extra['logo_path']=$logo;
+        } else {
+            query('INSERT INTO clients (client_name,website_url,logo_path,created_by) VALUES (?,?,?,?)',[$name,$website,$logo,$user['id']]);
+            $id=(int)db()->lastInsertId();
+        }
         if ($loginName!=='') {
             $loginId=$record['user_id']??null;
             if ($loginId) {
@@ -198,9 +220,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $assignments=implode(',',array_map(static fn($key)=>$key.'=?',array_keys($extra)));
         query('UPDATE clients SET '.$assignments.' WHERE id=?',array_merge(array_values($extra),[$id]));
         if ($meetingOverride) query("INSERT INTO client_meeting_changes (client_id,meeting_day,meeting_time,start_month,months,reason,status,requested_by,decided_by,decided_at) VALUES (?,?,?,?,?,'Changed on the client form','approved',?,?,NOW())",[$id,$meetingOverride['meeting_day'],$meetingOverride['meeting_time'],$meetingOverride['start_month'],$meetingOverride['months'],$user['id'],$user['id']]);
-        query('DELETE FROM client_social_links WHERE client_id=?',[$id]);
-        foreach ($validSocialLinks as $link) {
-            query('INSERT INTO client_social_links (client_id,platform_name,url,username,password_cipher) VALUES (?,?,?,?,?)',[$id,$link['platform'],$link['url'],$link['username'],$link['cipher']]);
+        if (!$websiteMode) {
+            query('DELETE FROM client_social_links WHERE client_id=?',[$id]);
+            foreach ($validSocialLinks as $link) {
+                query('INSERT INTO client_social_links (client_id,platform_name,url,username,password_cipher) VALUES (?,?,?,?,?)',[$id,$link['platform'],$link['url'],$link['username'],$link['cipher']]);
+            }
         }
         db()->commit();
         flash('Client saved.'.(($_POST['after']??'')==='project'?' Now assign the first task for this client.':'')); redirect(($_POST['after']??'')==='project'?'manager-assign-work.php':'add-client.php');
@@ -208,7 +232,20 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 }
 $value=static fn($key,$fallback='')=>$_POST[$key]??$record[$key]??$fallback;
 $isPost=$_SERVER['REQUEST_METHOD']==='POST';
-$selectedServices=$isPost?(is_array($_POST['services']??null)?array_map('strval',$_POST['services']):[]):array_filter(explode(',',(string)($record['services']??'')));
+$savedDevelopment=client_development_services($record??[]);
+$postedCategory=$_POST['client_category']??null;
+$websiteCategory=($postedCategory??($savedDevelopment?'website':'normal'))==='website';
+$paymentHistoryRequested=isset($_GET['payments']) || isset($_GET['edit_payment']);
+$developmentSelection=$postedCategory===null?array_keys($savedDevelopment):(array)($_POST['development_services']??[]);
+$developmentRates=$postedCategory===null?array_map(static fn($service)=>$service['rate'],$savedDevelopment):(array)($_POST['development_rates']??[]);
+$developmentDetails=$postedCategory===null?$savedDevelopment:(array)($_POST['development_details']??[]);
+$developmentValue=static function (string $key,string $field) use ($developmentDetails): string {
+    $value=$developmentDetails[$key][$field]??'';
+    return is_scalar($value)?(string)$value:'';
+};
+$developmentPresets=client_development_presets();
+$websitePageType=$postedCategory===null?($savedDevelopment['website']['page_type']??''):($_POST['website_page_type']??'');
+$selectedServices=$isPost && !$websiteCategory && isset($_POST['client_profile'])?(array)($_POST['services']??[]):explode(',',(string)($record['services']??''));
 $clientStatus=(string)$value('client_status','active'); if (!isset(CLIENT_STATUSES[$clientStatus])) $clientStatus='active';
 $clientPurpose=(string)$value('client_purpose','project'); if (!in_array($clientPurpose,['project','quotation'],true)) $clientPurpose='project';
 $billingCycle=(string)$value('billing_cycle','monthly');
@@ -217,17 +254,24 @@ $clientInitials=''; foreach (array_slice(preg_split('/\s+/',trim($clientName)) ?
 $departmentsList=departments();
 page_start($record?'Edit client':'Add client','add-client.php'); error_message($error);
 ?>
-<form method="post" enctype="multipart/form-data" class="record-form emp-page cl-page" data-cl-form><?= csrf_field() ?><input type="hidden" name="client_profile" value="1">
+<form method="post" enctype="multipart/form-data" class="record-form emp-page cl-page" data-cl-form data-client-category="<?= $websiteCategory?'website':'normal' ?>"><?= csrf_field() ?><input type="hidden" name="client_profile" value="1">
 <header class="emp-header">
     <div><p class="emp-crumb">Dashboard / Clients / <?= $record?'Edit':'Add' ?></p><h2 class="emp-title"><?= $record?'Edit client':'Add new client' ?></h2><p class="emp-sub">Create a client profile and assign the right team. Fields marked * are required.</p></div>
     <a class="emp-btn emp-btn-outline" href="add-client.php">← Back to clients</a>
 </header>
 <div class="emp-layout">
 <div class="emp-main">
+    <section class="emp-card">
+        <fieldset class="emp-choice emp-choice-inline cl-client-category">
+            <legend>Client category</legend>
+            <label><input type="radio" name="client_category" value="normal" <?= !$websiteCategory?'checked':'' ?>><span>Normal</span></label>
+            <label><input type="radio" name="client_category" value="website" <?= $websiteCategory?'checked':'' ?>><span>Website</span></label>
+        </fieldset>
+    </section>
     <section class="emp-card"><h3>Business details</h3><p class="emp-card-sub">Who the client is and how to reach them</p>
         <div class="emp-grid">
             <label>Business / brand name *<input id="client_name" name="client_name" value="<?= h($clientName) ?>" maxlength="150" placeholder="e.g. Santhi PVC &amp; HDPE Pipes" required data-cl-src="name"></label>
-            <label>Adding this client for *<select name="client_purpose" data-client-purpose><option value="project" <?= $clientPurpose==='project'?'selected':'' ?>>Project</option><option value="quotation" <?= $clientPurpose==='quotation'?'selected':'' ?>>For quotation</option></select><small>Project shows the setup fields below. For quotation keeps this form to business and contact details.</small></label>
+            <label>Adding this client for *<select name="client_purpose" data-client-purpose><option value="project" <?= $clientPurpose==='project'?'selected':'' ?>>Project</option><option value="quotation" <?= $clientPurpose==='quotation'?'selected':'' ?>>For quotation</option></select></label>
             <label>Industry *<select name="industry" required data-cl-src="industry"><option value="">Select industry</option><?php foreach (CLIENT_INDUSTRIES as $industry): ?><option value="<?= h($industry) ?>" <?= (string)$value('industry')===$industry?'selected':'' ?>><?= h($industry) ?></option><?php endforeach; ?></select></label>
             <label>Contact person *<input name="contact_person" maxlength="150" value="<?= h($value('contact_person')) ?>" placeholder="Full name" required></label>
             <label>Designation<input name="contact_designation" maxlength="150" value="<?= h($value('contact_designation')) ?>" placeholder="e.g. Owner, Marketing Head"></label>
@@ -239,19 +283,74 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
             <label>GST number<input name="gst_number" maxlength="30" value="<?= h($value('gst_number')) ?>" placeholder="Optional"></label>
             <label class="emp-full">Address<textarea name="address" maxlength="500" rows="2" placeholder="Office / shop address"><?= h($value('address')) ?></textarea></label>
         </div>
+        <div data-website-logo></div>
     </section>
 
-    <section class="emp-card" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>><h3>Services required *</h3><p class="emp-card-sub">Select everything this client has signed up for</p>
-        <div class="cl-services" data-cl-services>
-            <?php foreach (CLIENT_SERVICES as $key=>$label): ?><label><input type="checkbox" name="services[]" value="<?= $key ?>" <?= in_array($key,$selectedServices,true)?'checked':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
+    <section class="emp-card" data-client-services<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>>
+        <div data-normal-services<?= $websiteCategory || $clientPurpose==='quotation'?' hidden':'' ?>>
+            <h3>Services required *</h3><p class="emp-card-sub">Select everything this client has signed up for</p>
+            <div class="cl-services">
+                <?php foreach (CLIENT_SERVICES as $key=>$label): ?><label><input type="checkbox" name="services[]" value="<?= $key ?>" <?= in_array($key,$selectedServices,true)?'checked':'' ?> <?= $websiteCategory?'disabled':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
+            </div>
+        </div>
+        <div data-development-services<?= $websiteCategory?'':' hidden' ?>>
+            <h3>Website Details *</h3><p class="emp-card-sub">Select services to load the saved details for this client.</p>
+            <div class="cl-services">
+                <?php foreach (CLIENT_DEVELOPMENT_SERVICES as $key=>$label): ?>
+                    <label>
+                        <input type="checkbox" name="development_services[]" value="<?= $key ?>" aria-controls="development-fields-<?= $key ?>" <?= in_array($key,$developmentSelection,true)?'checked':'' ?> <?= $websiteCategory?'':'disabled' ?>><span><?= h($label) ?></span>
+                        <?php foreach ($key==='website'?CLIENT_WEBSITE_PAGE_TYPES:[$key=>''] as $presetKey=>$presetLabel):
+                            $preset=$developmentPresets[$presetKey]??null;
+                            if (!$preset) continue;
+                            $summary=array_filter([
+                                $presetLabel,
+                                isset($preset['page_count'])?$preset['page_count'].((int)$preset['page_count']===1?' page':' pages'):'',
+                                $preset['name'],
+                                CLIENT_APP_PLATFORMS[$preset['platform']]??'',
+                                rupees_label($preset['rate']),
+                            ]);
+                            ?>
+                            <small class="cl-preset-rate"><?= h(implode(' · ',$summary)) ?></small>
+                        <?php endforeach; ?>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+            <?php foreach (CLIENT_DEVELOPMENT_SERVICES as $key=>$label):
+                $showFields=$websiteCategory && in_array($key,$developmentSelection,true);
+                $rate=$developmentRates[$key]??'';
+                ?>
+                <fieldset class="emp-grid cl-development-fields" id="development-fields-<?= $key ?>" <?= $showFields?'':'hidden disabled' ?>>
+                    <?php if ($key==='website'): ?>
+                        <label>Website type *<select name="website_page_type" required>
+                            <option value="">Select website type</option>
+                            <?php foreach (CLIENT_WEBSITE_PAGE_TYPES as $pageKey=>$pageLabel): ?>
+                                <option value="<?= $pageKey ?>" <?= $websitePageType===$pageKey?'selected':'' ?>><?= h($pageLabel) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                        <label>Number of pages<input name="development_details[website][page_count]" data-preset-field="page_count" type="number" min="<?= $websitePageType==='multiple_page'?'2':'1' ?>" max="<?= $websitePageType==='single_page'?'1':'4294967295' ?>" step="1" value="<?= h($websitePageType==='single_page'?'1':$developmentValue('website','page_count')) ?>"<?= $websitePageType==='single_page'?' readonly':'' ?>></label>
+                    <?php else: ?>
+                        <label><?= $key==='software'?'Software name':'App name' ?><input name="development_details[<?= $key ?>][name]" data-preset-field="name" maxlength="150" value="<?= h($developmentValue($key,'name')) ?>"></label>
+                    <?php endif; ?>
+                    <?php if ($key==='mobile_app'): ?>
+                        <label>Platform<select name="development_details[mobile_app][platform]" data-preset-field="platform">
+                            <option value="">Select platform</option>
+                            <?php foreach (CLIENT_APP_PLATFORMS as $platform=>$platformLabel): ?>
+                                <option value="<?= $platform ?>"<?= $developmentValue($key,'platform')===$platform?' selected':'' ?>><?= h($platformLabel) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                    <?php endif; ?>
+                    <label><?= h($label) ?> rate (₹)<input name="development_rates[<?= $key ?>]" data-preset-field="rate" type="number" min="0" max="9999999999.99" step="0.01" value="<?= h(is_scalar($rate)?$rate:'') ?>"></label>
+                    <label class="emp-full"><?= $key==='website'?'Website details':($key==='software'?'Features / modules':'Features') ?><textarea name="development_details[<?= $key ?>][description]" data-preset-field="description" maxlength="500" rows="2"><?= h($developmentValue($key,'description')) ?></textarea></label>
+                </fieldset>
+            <?php endforeach; ?>
         </div>
     </section>
 
-    <section class="emp-card" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
+    <section class="emp-card" data-client-billing<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
         <div class="emp-grid">
             <label>Project / invoice name<input id="package" name="package" maxlength="255" value="<?= h($value('package')) ?>" placeholder="e.g. Website design"><small>Used as the default project or item name when you create this client's invoice or quotation.</small></label>
-            <label>Start date *<input id="starting_date" name="starting_date" type="date" value="<?= h($value('starting_date')) ?>" required></label>
-            <label>Package amount (₹)<input id="payment_total" name="payment_total" type="number" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($value('payment_total','0.00')) ?>" required></label>
+            <label>Start date<input id="starting_date" name="starting_date" type="date" value="<?= h($value('starting_date')) ?>"<?= $clientPurpose==='project'?' required':'' ?>></label>
+            <label>Package amount (₹)<input id="payment_total" name="payment_total" type="number" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($value('payment_total','0.00')) ?>"<?= $websiteCategory || $clientPurpose==='project'?' required':'' ?>></label>
         </div>
         <fieldset class="emp-choice emp-choice-inline"><legend>Billing cycle</legend>
             <?php foreach (CLIENT_BILLING as $k=>$l): ?><label><input type="radio" name="billing_cycle" value="<?= $k ?>" <?= $billingCycle===$k?'checked':'' ?>><span><?= h($l) ?></span></label><?php endforeach; ?>
@@ -259,7 +358,20 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <label class="cl-notes">Notes for the team<textarea name="team_notes" maxlength="5000" rows="3" placeholder="Brand guidelines, preferred colours, posting schedule, special instructions…"><?= h($value('team_notes')) ?></textarea></label>
     </section>
 
-    <section class="emp-card" id="monthly-meeting" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>><h3>Monthly meeting</h3><p class="emp-card-sub">Pick the meeting date — the meeting is on that date every month. It shows in the client’s details and dashboard with a countdown.</p>
+    <section class="emp-card" data-client-login<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>>
+        <h3>Client login</h3>
+        <?php if ($login && $user['role']==='admin'): ?>
+            <details class="simple-details"><summary>View saved login credentials</summary><dl class="details-list"><dt>Username</dt><dd><?= h($login['username']) ?></dd><dt>Password</dt><dd><?= h(credential_decrypt($login['credential_cipher'])?:'Not recoverable. Set a new password below.') ?></dd></dl></details>
+        <?php endif; ?>
+        <p class="emp-card-sub">Create a login so the client can view their own profile.</p>
+        <div class="emp-grid">
+            <label>Username<input name="login_username" minlength="3" maxlength="100" pattern="[A-Za-z0-9._\- ]{3,100}" autocomplete="off" value="<?= h($_POST['login_username']??$login['username']??'') ?>"><small>Use the same spaces when signing in.</small></label>
+            <label><?= $login?'New password (leave empty to keep current)':'Password' ?><input type="password" name="login_password" minlength="8" maxlength="72" autocomplete="new-password"></label>
+        </div>
+    </section>
+
+    <fieldset class="cl-normal-fields" data-normal-only data-project-only<?= $websiteCategory || $clientPurpose==='quotation'?' hidden':'' ?><?= $websiteCategory?' disabled':'' ?>>
+    <section class="emp-card" id="monthly-meeting"><h3>Monthly meeting</h3><p class="emp-card-sub">Pick the meeting date — the meeting is on that date every month. It shows in the client’s details and dashboard with a countdown.</p>
         <?php $meetingDayValue=(string)$value('meeting_day',''); $meetingTimeValue=substr((string)$value('meeting_time',''),0,5); $meetingModeValue=(string)$value('meeting_mode','live');
         // The date box shows the next usual meeting date (this month's, or next month's if it has passed).
         $meetingDateValue=(string)($_POST['meeting_date']??'');
@@ -296,7 +408,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <p class="emp-card-sub cl-meeting-link"><a href="client-monthly-meeting.php?client=<?= (int)$record['id'] ?>">Move one meeting, undo a change, or see client requests →</a></p><?php endif; ?>
     </section>
 
-    <details class="cl-more" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?><?= $record?' open':'' ?>><summary><span>More details (optional)</span><small>Client type, contract dates, domain &amp; GMB, social logins, client portal login, monthly work and payments</small></summary>
+    <details class="cl-more"<?= $record?' open':'' ?>><summary><span>More details (optional)</span><small>Client type, contract dates, domain &amp; GMB, social logins, monthly work and payments</small></summary>
     <section class="emp-card"><h3>Contract</h3>
         <div class="emp-grid">
             <label>Type of client<select name="client_type"><?= options([['id'=>'premium','name'=>'Premium'],['id'=>'non-premium','name'=>'Non-premium']],'name',$value('client_type','non-premium')) ?></select></label>
@@ -332,7 +444,6 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
 <button type="button" class="secondary" data-remove-row>Remove</button></div>
 <?php endforeach; ?></div><button type="button" class="secondary" data-add-row="social">+ Add social media link</button></div>
 </div></section>
-<section class="panel form-section"><h2>Client login</h2><?php if ($login && $user['role']==='admin'): ?><details class="simple-details"><summary>View saved login credentials</summary><dl class="details-list"><dt>Username</dt><dd><?= h($login['username']) ?></dd><dt>Password</dt><dd><?= h(credential_decrypt($login['credential_cipher'])?:'Not recoverable. Set a new password below.') ?></dd></dl></details><?php endif; ?><p class="help">Create credentials for the client to view their own profile. Leave both empty if a login is not needed.</p><div class="fields"><div class="field"><label>Username<input name="login_username" minlength="3" maxlength="100" pattern="[A-Za-z0-9._\- ]{3,100}" autocomplete="off" value="<?= h($_POST['login_username']??$login['username']??'') ?>" aria-describedby="client-username-help"></label><p class="help" id="client-username-help">Spaces between words are allowed. Use the same spaces when signing in.</p></div><div class="field"><label><?= $login?'New password (leave empty to keep current)':'Password' ?><input type="password" name="login_password" minlength="8" maxlength="72" autocomplete="new-password"></label></div></div></section>
 <section class="panel form-section"><h2><span class="section-number">2</span> Work to deliver each month</h2><p class="help">Enter how many of each item you need to create. Use 0 if it is not included.</p><div class="fields">
 <?php foreach (['monthly_reels'=>'Reels','monthly_posters'=>'Posters','monthly_carousels'=>'Carousels','monthly_blogs'=>'Blogs'] as $key=>$label): ?><div class="field"><label for="<?= $key ?>"><?= $label ?> per month</label><input type="number" min="0" max="1000000" step="1" id="<?= $key ?>" name="<?= $key ?>" value="<?= h($value($key,0)) ?>" required></div><?php endforeach; ?>
 <div class="field full"><label for="monthly_work_remark">Remark</label><textarea id="monthly_work_remark" name="monthly_work_remark" rows="3" maxlength="5000"><?= h($value('monthly_work_remark')) ?></textarea></div>
@@ -345,14 +456,18 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
 <button type="button" class="secondary" data-add-row="payment">+ Add another payment</button><p class="help">The totals above include new entries. Click Save client to save them.</p>
 </section>
     </details>
+    </fieldset>
 </div>
 
 <aside class="emp-side">
-    <section class="emp-card emp-photo-card">
-        <label class="emp-photo cl-logo"><input type="file" id="client_logo" name="client_logo" accept="image/png,image/jpeg,image/webp" data-cl-logo><?php if (!empty($record['logo_path'])): ?><img src="client-logo.php?id=<?= (int)$record['id'] ?>" alt="Current logo" data-cl-logo-img><?php else: ?><img alt="" hidden data-cl-logo-img><span class="emp-photo-icon" data-cl-logo-icon>🖼</span><?php endif; ?></label>
-        <strong>Client logo</strong><small>PNG, JPG or WebP, transparent background</small>
-        <button type="button" class="emp-btn emp-btn-outline emp-btn-sm" data-cl-logo-btn>Upload logo</button>
-    </section>
+    <div data-normal-logo>
+        <div class="emp-card emp-photo-card" data-client-logo-upload>
+            <label class="emp-photo cl-logo"><input type="file" id="client_logo" name="client_logo" accept="image/png,image/jpeg,image/webp" aria-label="Client logo" data-cl-logo><?php if (!empty($record['logo_path'])): ?><img src="client-logo.php?id=<?= (int)$record['id'] ?>" alt="Current logo" data-cl-logo-img><?php else: ?><img alt="" hidden data-cl-logo-img><span class="emp-photo-icon" data-cl-logo-icon>🖼</span><?php endif; ?></label>
+            <div class="cl-logo-info"><strong>Client logo</strong><small>PNG, JPG or WebP, transparent background</small></div>
+            <button type="button" class="emp-btn emp-btn-outline emp-btn-sm" data-cl-logo-btn>Upload logo</button>
+        </div>
+    </div>
+    <fieldset class="cl-normal-fields" data-normal-only<?= $websiteCategory?' hidden disabled':'' ?>>
     <section class="emp-card cl-status-card">
         <p class="emp-label">Client status</p>
         <div class="cl-segment" role="radiogroup" aria-label="Client status"><?php foreach (CLIENT_STATUSES as $k=>$l): ?><label><input type="radio" name="client_status" value="<?= $k ?>" <?= $clientStatus===$k?'checked':'' ?>><span><?= h($l) ?></span></label><?php endforeach; ?></div>
@@ -360,11 +475,16 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     <section class="emp-idcard cl-card-preview" aria-label="Client card preview">
         <small class="emp-idcard-label">Client card preview</small>
         <div class="emp-idcard-person"><span class="cl-preview-initials" data-cl-out="initials"><?= h($clientInitials ?: '—') ?></span><div><strong data-cl-out="name"><?= h($clientName ?: 'Client name') ?></strong><small><span data-cl-out="industry"><?= h($value('industry') ?: 'Industry') ?></span> · <span data-cl-out="city"><?= h($value('city') ?: 'City') ?></span></small></div></div>
-        <div class="cl-preview-tags" data-cl-out="services"><?php foreach ($selectedServices as $key) if (isset(CLIENT_SERVICES[$key])) echo '<span>'.h(CLIENT_SERVICES[$key]).'</span>'; ?></div>
+        <div class="cl-preview-tags" data-cl-out="services">
+            <?php foreach ($websiteCategory?CLIENT_DEVELOPMENT_SERVICES:CLIENT_SERVICES as $key=>$label): ?>
+                <?php if (in_array($key,$websiteCategory?$developmentSelection:$selectedServices,true)): ?><span><?= h($label) ?></span><?php endif; ?>
+            <?php endforeach; ?>
+        </div>
     </section>
+    </fieldset>
     <section class="emp-card emp-actions">
         <button class="emp-btn emp-btn-gold" type="submit"><?= $record?'Save changes':'Save client' ?></button>
-        <button class="emp-btn emp-btn-dark" type="submit" name="after" value="project" data-project-only<?= $clientPurpose==='quotation'?' hidden':'' ?>>Save &amp; create project</button>
+        <button class="emp-btn emp-btn-dark" type="submit" name="after" value="project" data-normal-only data-project-only<?= $websiteCategory || $clientPurpose==='quotation'?' hidden disabled':'' ?>>Save &amp; create project</button>
         <a class="emp-btn emp-btn-outline" href="add-client.php">Cancel</a>
     </section>
 </aside>
@@ -373,22 +493,99 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
 <script>
 (function () {
     var form = document.querySelector('[data-cl-form]'); if (!form) return;
-    var purpose = form.querySelector('[data-client-purpose]'), projectSections = form.querySelectorAll('[data-project-only]');
-    var originalRequired = new Map();
-    projectSections.forEach(function (section) { section.querySelectorAll('[required]').forEach(function (control) { originalRequired.set(control, true); }); });
-    function updatePurpose() {
-        var isProject = purpose.value === 'project';
-        projectSections.forEach(function (section) {
-            section.hidden = !isProject;
-            section.querySelectorAll('input,select,textarea').forEach(function (control) {
-                if (originalRequired.has(control)) control.required = isProject;
-            });
+    var purpose = form.querySelector('[data-client-purpose]');
+    var normalSections = form.querySelectorAll('[data-normal-only]');
+    var projectRequired = form.querySelectorAll('[data-project-only] [required]');
+    var category = form.elements.client_category;
+    var logoUpload = form.querySelector('[data-client-logo-upload]');
+    var websiteLogo = form.querySelector('[data-website-logo]');
+    var normalLogo = form.querySelector('[data-normal-logo]');
+    var serviceSection = form.querySelector('[data-client-services]');
+    var billing = form.querySelector('[data-client-billing]');
+    var paymentTotal = form.elements.payment_total;
+    var autoBilling = <?= !$record && !$isPost?'true':'false' ?>;
+    var normalSection = form.querySelector('[data-normal-services]');
+    var developmentSection = form.querySelector('[data-development-services]');
+    var normalBoxes = Array.from(normalSection.querySelectorAll('input[type="checkbox"]'));
+    var developmentBoxes = Array.from(developmentSection.querySelectorAll('input[type="checkbox"]'));
+    var presets = <?= json_encode($developmentPresets, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?>;
+    var websiteType = form.elements.website_page_type;
+    var lastWebsiteType = websiteType.value;
+    var pageCount = form.elements['development_details[website][page_count]'];
+    var initialized = new Set(developmentBoxes.filter(function (box) { return box.checked; }));
+    var paymentHistoryRequested = <?= $paymentHistoryRequested?'true':'false' ?>;
+    function updatePaymentHistory() {
+        var history = document.getElementById('saved-payments');
+        if (history) history.hidden = category.value === 'website' && !paymentHistoryRequested && location.hash !== '#saved-payments';
+    }
+    function developmentFields(box) {
+        return document.getElementById(box.getAttribute('aria-controls'));
+    }
+    function loadPreset(box, clear) {
+        var key = box.value === 'website' ? websiteType.value : box.value;
+        var preset = presets[key];
+        if (!preset && !clear) return;
+        developmentFields(box).querySelectorAll('[data-preset-field]').forEach(function (field) {
+            field.value = preset?.[field.dataset.presetField] ?? '';
         });
-        if (mDay && mTime) {
-            mTime.required = isProject && mDay.value !== '';
-            if (mTime.required && !mTime.value) mTime.value = '11:00';
+    }
+    function updateDevelopmentBilling() {
+        if (!autoBilling) return;
+        var cents = 0;
+        if (category.value === 'website') {
+            developmentSection.querySelectorAll('[data-preset-field="rate"]:enabled').forEach(function (field) {
+                cents += Math.round((Number(field.value) || 0) * 100);
+            });
         }
-        needOne();
+        var total = cents <= 999999999999 ? (cents / 100).toFixed(2) : '';
+        if (paymentTotal.value !== total) {
+            paymentTotal.value = total;
+            paymentTotal.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+    }
+    function updateServices() {
+        var isWebsite = category.value === 'website';
+        var isProject = purpose.value === 'project';
+        form.dataset.clientCategory = category.value;
+        var logoContainer = isWebsite ? websiteLogo : normalLogo;
+        if (logoUpload.parentElement !== logoContainer) logoContainer.appendChild(logoUpload);
+        normalSections.forEach(function (section) {
+            section.hidden = isWebsite || (!isProject && section.hasAttribute('data-project-only'));
+            section.disabled = isWebsite || (section.tagName === 'BUTTON' && section.hidden);
+        });
+        projectRequired.forEach(function (control) { control.required = !isWebsite && isProject; });
+        meetingNeedsTime();
+        updatePaymentHistory();
+        serviceSection.hidden = billing.hidden = !isWebsite && !isProject;
+        form.querySelector('[data-client-login]').hidden = billing.hidden;
+        form.elements.starting_date.required = isProject;
+        paymentTotal.required = !billing.hidden;
+        normalSection.hidden = isWebsite || !isProject;
+        developmentSection.hidden = !isWebsite;
+
+        normalBoxes.forEach(function (box) { box.disabled = isWebsite; });
+        normalBoxes[0].setCustomValidity(!normalSection.hidden && !normalBoxes.some(function (box) { return box.checked; }) ? 'Select at least one service.' : '');
+
+        developmentBoxes.forEach(function (box) {
+            box.disabled = !isWebsite;
+            var fields = developmentFields(box);
+            fields.hidden = fields.disabled = !isWebsite || !box.checked;
+            if (fields.disabled || initialized.has(box)) return;
+            if (box.value === 'website' && !websiteType.value) {
+                var savedTypes = Array.from(websiteType.options).filter(function (option) { return presets[option.value]; });
+                if (savedTypes.length === 1) websiteType.value = savedTypes[0].value;
+                lastWebsiteType = websiteType.value;
+            }
+            loadPreset(box, false);
+            initialized.add(box);
+        });
+        var singlePage = websiteType.value === 'single_page';
+        pageCount.readOnly = singlePage;
+        pageCount.min = websiteType.value === 'multiple_page' ? '2' : '1';
+        pageCount.max = singlePage ? '1' : '4294967295';
+        if (singlePage) pageCount.value = '1';
+        developmentBoxes[0].setCustomValidity(isWebsite && !developmentBoxes.some(function (box) { return box.checked; }) ? 'Select Website, Mobile App or Software.' : '');
+        updateDevelopmentBilling();
     }
     var ph = {name: 'Client name', industry: 'Industry', city: 'City'};
     function out(k) { return form.querySelector('[data-cl-out="' + k + '"]'); }
@@ -399,19 +596,30 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
             if (k === 'name') out('initials').textContent = v.split(/\s+/).filter(Boolean).slice(0, 2).map(function (p) { return p.charAt(0).toUpperCase(); }).join('') || '—';
         });
         var tags = out('services'); tags.textContent = '';
-        form.querySelectorAll('[data-cl-services] input:checked').forEach(function (cb) { var s = document.createElement('span'); s.textContent = cb.nextElementSibling.textContent; tags.appendChild(s); });
+        var source = category.value === 'website' ? developmentSection : normalSection;
+        source.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) { var s = document.createElement('span'); s.textContent = cb.nextElementSibling.textContent; tags.appendChild(s); });
     }
-    form.addEventListener('input', update); form.addEventListener('change', update);
-    // Services: at least one must be chosen
-    var boxes = form.querySelectorAll('[data-cl-services] input');
-    function needOne() { var any = Array.prototype.some.call(boxes, function (b) { return b.checked; }); boxes[0].setCustomValidity(purpose.value !== 'project' || any ? '' : 'Select at least one service.'); }
-    boxes.forEach(function (b) { b.addEventListener('change', needOne); }); needOne();
+    form.addEventListener('input', function (event) {
+        if (event.target === paymentTotal) autoBilling = false;
+        if (event.target.dataset.presetField === 'rate') updateDevelopmentBilling();
+        update();
+    });
+    form.addEventListener('change', function (event) {
+        if (event.target === websiteType) {
+            loadPreset(developmentBoxes[0], lastWebsiteType !== '');
+            lastWebsiteType = websiteType.value;
+        }
+        if (['client_category', 'services[]', 'development_services[]', 'website_page_type'].includes(event.target.name)) updateServices();
+        update();
+    });
     // Monthly meeting: a time is needed once a day is chosen.
     var mDay = form.querySelector('[data-cl-meeting-day]'), mTime = form.querySelector('[data-cl-meeting-time]');
-    function meetingNeedsTime() { mTime.required = purpose.value === 'project' && mDay.value !== ''; if (mTime.required && !mTime.value) mTime.value = '11:00'; }
+    function meetingNeedsTime() { mTime.required = category.value === 'normal' && purpose.value === 'project' && mDay.value !== ''; if (mTime.required && !mTime.value) mTime.value = '11:00'; }
     var dayOf = function () { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(mDay.value); return m ? +m[3] : 0; };
-    if (mDay && mTime) { mDay.addEventListener('change', meetingNeedsTime); mTime.required = purpose.value === 'project' && mDay.value !== ''; }
-    purpose.addEventListener('change', updatePurpose); updatePurpose();
+    mDay.addEventListener('change', meetingNeedsTime);
+    purpose.addEventListener('change', updateServices); updateServices();
+    document.addEventListener('DOMContentLoaded', updatePaymentHistory);
+    window.addEventListener('hashchange', updatePaymentHistory);
     // Preview the next meeting dates, and on edit ask how long a changed date / time applies.
     var mPreview = form.querySelector('[data-cl-meeting-preview]'), mScope = form.querySelector('[data-cl-meeting-scope]');
     var monthName = function (d) { return d.toLocaleDateString('en-IN', {month: 'short', year: 'numeric'}); };
@@ -480,5 +688,5 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     logo.addEventListener('change', function () { var f = logo.files[0]; if (!f) return; img.src = URL.createObjectURL(f); img.hidden = false; if (icon) icon.hidden = true; });
 })();
 </script>
-<?php if ($record): $history=rows('SELECT * FROM client_payments WHERE client_id=? ORDER BY payment_date,id',[$id]); ?><section class="panel" id="saved-payments"><details class="simple-details" open><summary>View saved payments (<?= count($history) ?>)</summary><div class="table-scroll"><table><thead><tr><th>Date received</th><th>Amount received</th><th>Action</th></tr></thead><tbody><?php if (!$history) empty_row(3,'No payments received yet.'); foreach ($history as $payment): $editing=(int)($_GET['edit_payment']??0)===(int)$payment['id']; ?><tr><?php if ($editing): $formId='edit-payment-'.$payment['id']; ?><td><input form="<?= $formId ?>" type="date" name="payment_date" aria-label="Date received" value="<?= h($payment['payment_date']) ?>" required></td><td><input form="<?= $formId ?>" type="number" name="amount" aria-label="Amount received" min="0.01" max="9999999999.99" step="0.01" value="<?= h($payment['amount']) ?>" required></td><td><form id="<?= $formId ?>" method="post" action="admin-add-client.php?id=<?= $id ?>&edit_payment=<?= (int)$payment['id'] ?>#saved-payments"><?= csrf_field() ?><input type="hidden" name="action" value="update_payment"><input type="hidden" name="payment_id" value="<?= (int)$payment['id'] ?>"></form><button form="<?= $formId ?>" class="primary" type="submit">Save</button> <a class="button secondary" href="admin-add-client.php?id=<?= $id ?>#saved-payments">Cancel</a></td><?php else: ?><td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td><td><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&edit_payment=<?= (int)$payment['id'] ?>#saved-payments">Edit</a></td><?php endif; ?></tr><?php endforeach; ?></tbody></table></div></details></section><?php endif; ?>
+<?php if ($record): $history=rows('SELECT * FROM client_payments WHERE client_id=? ORDER BY payment_date,id',[$id]); ?><section class="panel" id="saved-payments"<?= $websiteCategory && !$paymentHistoryRequested?" hidden":"" ?>><details class="simple-details" open><summary>View saved payments (<?= count($history) ?>)</summary><div class="table-scroll"><table><thead><tr><th>Date received</th><th>Amount received</th><th>Action</th></tr></thead><tbody><?php if (!$history) empty_row(3,'No payments received yet.'); foreach ($history as $payment): $editing=(int)($_GET['edit_payment']??0)===(int)$payment['id']; ?><tr><?php if ($editing): $formId='edit-payment-'.$payment['id']; ?><td><input form="<?= $formId ?>" type="date" name="payment_date" aria-label="Date received" value="<?= h($payment['payment_date']) ?>" required></td><td><input form="<?= $formId ?>" type="number" name="amount" aria-label="Amount received" min="0.01" max="9999999999.99" step="0.01" value="<?= h($payment['amount']) ?>" required></td><td><form id="<?= $formId ?>" method="post" action="admin-add-client.php?id=<?= $id ?>&edit_payment=<?= (int)$payment['id'] ?>#saved-payments"><?= csrf_field() ?><input type="hidden" name="action" value="update_payment"><input type="hidden" name="payment_id" value="<?= (int)$payment['id'] ?>"></form><button form="<?= $formId ?>" class="primary" type="submit">Save</button> <a class="button secondary" href="admin-add-client.php?id=<?= $id ?>#saved-payments">Cancel</a></td><?php else: ?><td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td><td><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&edit_payment=<?= (int)$payment['id'] ?>#saved-payments">Edit</a></td><?php endif; ?></tr><?php endforeach; ?></tbody></table></div></details></section><?php endif; ?>
 <script src="assets/js/records.js?v=<?= filemtime(__DIR__.'/../assets/js/records.js') ?>" defer></script><?php page_end(); ?>

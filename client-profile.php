@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/includes/finance.php';
+require_once __DIR__ . '/includes/client-development.php';
 require_once __DIR__ . '/includes/monthly-meeting.php';
 
 $viewer=require_roles(['admin','manager','employee','client']);
@@ -10,6 +11,13 @@ $staff=is_staff();
 $client=one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL'.($staff?'':' AND is_active=1'),[$id]);
 if (!$client) fail(404,'Client not found.');
 if ($viewer['role']==='client' && (int)$client['user_id']!==(int)$viewer['id']) fail(403,'You can only view your own profile.');
+$developmentServices=[];
+if ($staff || $viewer['role']==='client') {
+    $developmentServices=client_development_services($client);
+    if (!$developmentServices && in_array('website',explode(',',(string)$client['services']),true)) {
+        $developmentServices['website']=['rate'=>null];
+    }
+}
 $socialLinks=rows('SELECT platform_name,url,username,password_cipher FROM client_social_links WHERE client_id=? ORDER BY id',[$id]);
 if (!$socialLinks && $client['social_media_url']) $socialLinks[]=['platform_name'=>'Social media','url'=>$client['social_media_url']];
 
@@ -47,6 +55,12 @@ page_start('Client profile','add-client.php');
         <?php if ($staff): ?><a class="button" href="admin-add-client.php?id=<?= $id ?>">Edit client</a><?php endif; ?>
     </section>
     <div class="client-profile-main">
+        <?php if ($developmentServices): ?>
+            <section class="panel" aria-labelledby="development-services-heading">
+                <h2 id="development-services-heading">Development services</h2>
+                <?php require __DIR__.'/includes/client-development-list.php'; ?>
+            </section>
+        <?php endif; ?>
 <?php if (($staff || $viewer['role']==='client') && !$client['user_id']): ?><section class="panel"><h2>Client login</h2><p>Login credentials have not been created yet.</p><?php if ($staff): ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>">Create client login</a><?php endif; ?></section><?php endif; ?>
 <?php if (($staff || $viewer['role']==='client') && $client['user_id']): $loginDetails=one('SELECT username,credential_cipher FROM users WHERE id=?',[$client['user_id']]); ?><section class="panel"><h2>Client login</h2><p>Username: <?= h($loginDetails['username']) ?></p><?php if ($viewer['role']==='admin'): ?><details><summary>Show password</summary><p><?= h(credential_decrypt($loginDetails['credential_cipher']) ?: 'Not available') ?></p></details><?php endif; ?></section><?php endif; ?>
         <section class="panel">
@@ -74,7 +88,7 @@ page_start('Client profile','add-client.php');
                         <div class="money-card <?= $key==='remaining_amount'?'highlight':'' ?>"><span><?= h($label) ?></span><strong><?= h(money_label($client[$key])) ?></strong></div>
                     <?php endforeach; ?>
                 </div>
-                <?php if ($staff): ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>#saved-payments">Manage payments</a><?php endif; ?>
+                <?php if ($staff): ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&amp;payments=1#saved-payments">Manage payments</a><?php endif; ?>
             </section>
             <section class="panel">
                 <h2>Payment history</h2>

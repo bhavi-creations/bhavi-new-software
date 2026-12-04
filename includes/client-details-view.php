@@ -1,5 +1,5 @@
 <?php
-// Client "Project details" view. Expects $client (clients row) and $socialLinks from client-profile.php.
+// Client "Project details" view. Receives $client, $socialLinks and $developmentServices from client-profile.php.
 /** "2 yrs 10 months" since the start date. */
 function cdv_partner_for(?string $date): string
 {
@@ -102,6 +102,13 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
                     <div class="pd-plan-box<?= $cdBalance>0?' is-due':'' ?>"><span>Balance</span><strong><?= h(rupees_label($cdBalance)) ?></strong><small><?= $cdBalance>0?'Still to pay':'Fully paid' ?></small></div>
                 </div>
             </section>
+
+            <?php if ($developmentServices): ?>
+                <section class="pd-card" aria-labelledby="development-services-heading">
+                    <div class="pd-card-head"><h2 id="development-services-heading">Development services</h2></div>
+                    <?php require __DIR__.'/client-development-list.php'; ?>
+                </section>
+            <?php endif; ?>
 
             <section class="pd-card">
                 <div class="pd-card-head">
