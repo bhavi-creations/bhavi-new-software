@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__.'/includes/client-portal.php';
 $client=own_client(); $month=client_month(); $reports=client_month_reports((int)$client['id'],$month); $byDate=[];
+$monthlyReview = one('SELECT review_month,score,feedback FROM client_monthly_reviews WHERE client_id=? AND review_month=?', [$client['id'], $month->format('Y-m-d')]);
 foreach ($reports as $report) $byDate[$report['report_date']][]=$report;
 $monthEnd=$month->modify('last day of this month');
 $holidays=[];
@@ -15,7 +16,8 @@ $delivered=[]; foreach ($reports as $report) if ($report['uploaded_at']) $delive
 $targets=['reel'=>['monthly_reels','Reels'],'poster'=>['monthly_posters','Posters'],'carousel'=>['monthly_carousels','Carousels']];
 
 $today=today();
-$selected=($month->format('Y-m')===date('Y-m'))?$today:($byDate?array_key_last($byDate):$month->format('Y-m-d'));
+$isCurrentMonth = $month->format('Y-m') === date('Y-m');
+$selected=$isCurrentMonth?$today:($byDate?array_key_last($byDate):$month->format('Y-m-d'));
 $thisWeekStart=(new DateTimeImmutable($today))->modify('-'.((int)date('N')-1).' days');
 $prevMonth=$month->modify('-1 month');
 $ranges=[
@@ -39,6 +41,8 @@ page_start('Work reports','client-reports.php');
             <a href="?month=<?= $month->modify('+1 month')->format('Y-m') ?>" aria-label="Next month">›</a>
         </nav>
     </header>
+
+    <?php client_review_card($monthlyReview, $month); ?>
 
     <div class="wr-targets">
         <?php foreach ($targets as $type=>[$column,$label]): $target=(int)$client[$column]; $done=$delivered[$type]??0; $pct=$target>0?min(100,round($done/$target*100)):($done>0?100:0); ?>
@@ -77,7 +81,7 @@ page_start('Work reports','client-reports.php');
                         <?php if (!$items): ?>
                             <div class="wr-empty">
                                 <span><?= icon('calendar') ?></span>
-                                <strong><?= $reports?'Nothing delivered on this day':($date<=$today?'Nothing delivered yet this month':'No work updates this month') ?></strong>
+                                <strong><?= $reports?'Nothing delivered on this day':($isCurrentMonth && $date<=$today?'Nothing delivered yet this month':'No work updates this month') ?></strong>
                                 <small>No report added for this date. Each reel, poster or carousel appears here with its details and a PDF download as soon as our team updates it.</small>
                             </div>
                         <?php endif; ?>

@@ -4,6 +4,7 @@ require_once __DIR__.'/includes/monthly-meeting.php';
 $client=own_client();
 $month=new DateTimeImmutable('first day of this month');
 $reports=client_month_reports((int)$client['id'],$month);
+$latestReview = one('SELECT review_month,score,feedback FROM client_monthly_reviews WHERE client_id=? ORDER BY review_month DESC LIMIT 1', [$client['id']]);
 
 // Content delivered this month (uploaded = delivered)
 $done=[]; foreach ($reports as $report) if ($report['uploaded_at']) $done[$report['work_type']]=($done[$report['work_type']]??0)+1;
@@ -44,6 +45,8 @@ page_start('Dashboard','client-dashboard.php');
     </section>
 
     <?= mm_countdown_card($client,true) ?>
+
+    <?php client_review_card($latestReview, $month, true); ?>
 
     <div class="cd-section-head">
         <h2>Your content · <?= h($month->format('F Y')) ?></h2>

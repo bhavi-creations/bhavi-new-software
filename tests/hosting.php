@@ -12,7 +12,7 @@ function hosting_expect(bool $condition, string $label): void
     global $checks;
     if (!$condition) throw new RuntimeException($label);
     $checks++;
-}`
+}
 
 $connectionConfig = hosting_config(dirname(__DIR__) . '/config.php');
 $checks = 0;
@@ -84,7 +84,7 @@ try {
     portal_ensure_schema($restricted, $database);
     hosting_expect((int) $restricted->query('SELECT MAX(version) FROM portal_schema_versions')->fetchColumn() === PORTAL_SCHEMA_VERSION, 'Original imported database automatically reaches the latest schema with hosting table permissions');
     hosting_expect($restricted->query("SELECT password_hash FROM users WHERE username='legacy.fixture'")->fetchColumn() === $passwordHash, 'Existing login and password hash survive migration');
-    foreach (['payslips', 'employee_documents', 'employee_salary_history', 'client_payments', 'client_social_links', 'employee_attendance_sessions', 'employee_attendance_days', 'work_assignments', 'work_assignment_attachments'] as $table) {
+    foreach (['payslips', 'employee_documents', 'employee_salary_history', 'client_payments', 'client_social_links', 'employee_attendance_sessions', 'employee_attendance_days', 'work_assignments', 'work_assignment_attachments', 'client_follow_ups', 'client_visits', 'client_monthly_reviews'] as $table) {
         hosting_expect((int) $restricted->query('SELECT COUNT(*) FROM ' . $table)->fetchColumn() === 0, 'New table is ready: ' . $table);
     }
     hosting_expect((int) $pdo->query("SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE()")->fetchColumn() === 0, 'Unavailable optional view permission does not prevent table migrations');

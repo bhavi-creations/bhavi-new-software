@@ -332,14 +332,23 @@ One more thing", 'one notification per chat, showing the latest messages');
     $f1 = tempnam(sys_get_temp_dir(), 'r1'); file_put_contents($f1, 'reel one'); $tmp[] = $f1;
     $f2 = tempnam(sys_get_temp_dir(), 'r2'); file_put_contents($f2, 'reel two'); $tmp[] = $f2;
     $r = $client->post('client-reuirement.php', ['action' => 'submit_requirement', 'tasks[0][type]' => 'reel', 'tasks[0][due_date]' => date('Y-m-d', strtotime('+2 days')), 'tasks[0][remark]' => 'Two reels', 'task_files_0[0]' => new CURLFile($f1, 'text/plain', 'reel-1.txt'), 'task_files_0[1]' => new CURLFile($f2, 'text/plain', 'reel-2.txt')]);
+    foreach ($pdo->query('SELECT file_path FROM requirement_files')->fetchAll(PDO::FETCH_COLUMN) as $path) {
+        if (preg_match('~^uploads/files/client-[a-f0-9]{32}\.txt$~D', $path)) $tmp[] = dirname(__DIR__) . '/' . $path;
+    }
     ok($r['status'] === 303 && (int) val('SELECT COUNT(*) FROM requirement_files') === 2, 'two files from two boxes saved');
 
     echo "Client request: assigned → MD told; finished → MD told; Done → client sees Completed\n";
     $reqId = (int) val("SELECT id FROM client_requirements WHERE brief LIKE '%Two reels%' ORDER BY id DESC LIMIT 1");
+    $requestDash = $admin->req('admin-dashboard.php')['body'];
+    ok(str_contains($requestDash, 'Client work requests') && str_contains($requestDash, '1 open') &&
+        str_contains($requestDash, 'Two reels') && str_contains($requestDash, 'client-reuirement.php#request-' . $reqId), 'MD dashboard shows the submitted client request and direct link');
     $mgr = new B($base); $mgr->login('mona', 'Secret123!');
     $mgr->req('client-reuirement.php');
     $r = $mgr->post('client-reuirement.php', ['action' => 'assign_requirement', 'requirement_id' => (string) $reqId, 'employee_id' => (string) $ravi, 'work_date' => date('Y-m-d'), 'priority' => 'normal', 'note' => '']);
     $taskId = (int) val('SELECT id FROM work_assignments WHERE requirement_id=?', [$reqId]);
+    foreach ($pdo->query('SELECT file_path FROM work_assignment_attachments')->fetchAll(PDO::FETCH_COLUMN) as $path) {
+        if (preg_match('~^uploads/work-assignments/[0-9]{4}/[0-9]{2}/[a-f0-9]{40}\.txt$~D', $path)) $tmp[] = dirname(__DIR__) . '/includes/' . $path;
+    }
     ok($r['status'] === 303 && $taskId > 0, 'manager assigns the client request to an employee');
     ok((int) val("SELECT COUNT(*) FROM notifications WHERE recipient_id=? AND title='Client request assigned · Kiran Foods' AND message LIKE '%Ravi Kumar%by Mona Manager%'", [$md]) === 1, 'MD told who assigned it to whom');
     $rq = $admin->req('client-reuirement.php');
@@ -358,6 +367,100 @@ One more thing", 'one notification per chat, showing the latest messages');
     ok(str_contains($crq['body'], 'Completed ✓') && str_contains($crq['body'], 'Reels uploaded to Work reports'), 'client sees Completed with the message');
     $r = $admin->post('client-reuirement.php', ['action' => 'complete_requirement', 'requirement_id' => (string) $reqId]);
     ok(str_contains($r['body'], 'already completed'), 'cannot complete twice');
+
+    echo "Client follow-ups, reviews and references\n";
+    $followUp = 'client-follow-ups.php?client=' . $kc;
+    ok(str_contains($admin->req($followUp)['body'], 'Monthly client reviews'), 'MD can open the client follow-up');
+    $r = $admin->post($followUp, [
+        'action' => 'save_requirement', 'requirement' => 'Private packaging brief',
+        'quoted_price' => '18000.50', 'client_offer' => '16500', 'services_taken' => 'Packaging design and printing',
+    ]);
+    $followUpRecord = $pdo->query('SELECT * FROM client_follow_ups WHERE client_id=' . $kc)->fetch();
+    ok(str_contains($r['headers']['location'] ?? '', '#requirement') && $followUpRecord['requirement'] === 'Private packaging brief' &&
+        $followUpRecord['quoted_price'] === '18000.50' && $followUpRecord['client_offer'] === '16500.00' &&
+        $followUpRecord['services_taken'] === 'Packaging design and printing', 'requirements, both prices and services persist');
+
+    $visitData = [
+        'action' => 'save_visit', 'requested_on' => date('Y-m-d', strtotime('-3 days')),
+        'visited_on' => date('Y-m-d', strtotime('-2 days')), 'meeting_on' => date('Y-m-d', strtotime('-2 days')),
+        'meeting_count' => '2', 'employee_id' => (string) $ravi, 'visitor_name' => 'External consultant',
+        'visit_request_key' => bin2hex(random_bytes(16)),
+    ];
+    ok($admin->post($followUp, $visitData)['status'] === 303 && $admin->post($followUp, $visitData)['status'] === 303 &&
+        (int) val('SELECT COUNT(*) FROM client_visits WHERE client_id=?', [$kc]) === 1, 'retry saves one visit');
+    $visit = $pdo->query('SELECT * FROM client_visits WHERE client_id=' . $kc)->fetch();
+    ok($visit['requested_on'] === $visitData['requested_on'] && $visit['visited_on'] === $visitData['visited_on'] &&
+        $visit['meeting_on'] === $visitData['meeting_on'] && (int) $visit['meeting_count'] === 2 &&
+        (int) $visit['employee_id'] === $ravi && $visit['visitor_name'] === 'External consultant', 'visit dates, meeting count and both visitor fields persist');
+    ok($admin->post($followUp . '&visit=' . $visit['id'], ['visit_id' => (string) $visit['id'], 'meeting_count' => '3'] + $visitData)['status'] === 303 &&
+        (int) val('SELECT meeting_count FROM client_visits WHERE id=?', [$visit['id']]) === 3, 'saved visit can be corrected');
+
+    $paidBefore = (float) val('SELECT paid_amount FROM clients WHERE id=?', [$kc]);
+    $receipt = [
+        'action' => 'save_receipt', 'amount' => '1250.50', 'payment_date' => date('Y-m-d'),
+        'initiated_on' => date('Y-m-d', strtotime('-1 day')), 'payment_method' => 'Bank transfer',
+        'payment_note' => 'Second installment initiated by the client', 'payment_request_key' => bin2hex(random_bytes(16)),
+    ];
+    ok($admin->post($followUp, $receipt)['status'] === 303 && $admin->post($followUp, $receipt)['status'] === 303 &&
+        (float) val('SELECT paid_amount FROM clients WHERE id=?', [$kc]) === $paidBefore + 1250.50, 'receipt retry does not add a second payment');
+    $paymentId = (int) val('SELECT id FROM client_payments WHERE request_key=?', [$receipt['payment_request_key']]);
+    ok(val('SELECT initiated_on FROM client_payments WHERE id=?', [$paymentId]) === $receipt['initiated_on'] &&
+        val('SELECT payment_method FROM client_payments WHERE id=?', [$paymentId]) === 'Bank transfer' &&
+        val('SELECT payment_note FROM client_payments WHERE id=?', [$paymentId]) === $receipt['payment_note'], 'payment initiation date, method and notes persist in the ledger');
+    ok($admin->post($followUp . '&payment=' . $paymentId, ['payment_id' => (string) $paymentId, 'amount' => '999999.99'] + $receipt)['status'] === 200 &&
+        val('SELECT amount FROM client_payments WHERE id=?', [$paymentId]) === '1250.50', 'overpayment is rejected without changing the saved receipt');
+    ok($admin->post('admin-add-client.php?id=' . $kc, [
+        'action' => 'update_payment', 'payment_id' => (string) $paymentId, 'amount' => '1251', 'payment_date' => $receipt['payment_date'],
+    ])['status'] === 303 && val('SELECT payment_method FROM client_payments WHERE id=?', [$paymentId]) === 'Bank transfer', 'legacy payment edit preserves initiation details');
+    $followUpPage = $admin->req($followUp)['body'];
+    ok(str_contains($followUpPage, 'First payment') && str_contains($followUpPage, 'Second payment') &&
+        str_contains($client->req('client-payments.php')['body'], '₹1,251'), 'installments share the existing client payment ledger');
+
+    $reviewMonth = date('Y-m');
+    $reviewData = ['action' => 'save_review', 'review_month' => $reviewMonth, 'score' => '91.25', 'feedback' => 'Clear updates this month'];
+    ok($admin->post($followUp, $reviewData)['status'] === 303 && $admin->post($followUp, ['score' => '95'] + $reviewData)['status'] === 303 &&
+        (int) val('SELECT COUNT(*) FROM client_monthly_reviews WHERE client_id=?', [$kc]) === 1, 'one review per client and month, with updates');
+    ok($admin->post($followUp, ['score' => '100.01'] + $reviewData)['status'] === 200 &&
+        val('SELECT score FROM client_monthly_reviews WHERE client_id=?', [$kc]) === '95.00', 'score above 100 is rejected');
+    $otherReview = $pdo->prepare("INSERT INTO client_monthly_reviews (client_id,review_month,score,feedback) VALUES (?,?,10,'Another client private feedback')");
+    $pdo->prepare("INSERT INTO clients (client_name,website_url,logo_path,created_by) VALUES ('Other Review Client','','',?)")->execute([$md]);
+    $otherReview->execute([(int) $pdo->lastInsertId(), $reviewMonth . '-01']);
+    $clientDash = $client->req('client-dashboard.php')['body'];
+    $clientReports = $client->req('client-reports.php?month=' . $reviewMonth)['body'];
+    ok(str_contains($clientDash, '95%') && str_contains($clientReports, 'Clear updates this month') &&
+        !str_contains($clientDash . $clientReports, 'Another client private feedback') &&
+        !str_contains($clientDash, 'Private packaging brief'), 'client sees only their own review');
+    ok($client->req($followUp)['status'] === 403 && $emp->req($followUp)['status'] === 403 &&
+        $mgr->req($followUp)['status'] === 403, 'follow-up management is limited to the Managing Director');
+
+    $employeeForm = 'admin-add-employee.php?id=' . $ravi;
+    $marketingFields = [
+        'employee_name' => 'Ravi Kumar', 'username' => 'ravi', 'email' => '', 'account_status' => 'active',
+        'department_id' => (string) $dept, 'designation' => 'Designer', 'joining_date' => date('Y-m-d'), 'is_marketing' => '1',
+    ];
+    ok(str_contains($admin->req($employeeForm)['body'], 'Marketing person') &&
+        $admin->post($employeeForm, $marketingFields)['status'] === 303 &&
+        (int) val('SELECT is_marketing FROM employee_profiles WHERE user_id=?', [$ravi]) === 1, 'mark a marketing employee from the employee form');
+    $pdo->prepare("INSERT INTO client_references (referrer_name,client_name,client_phone,created_by) VALUES ('Previous referrer','Legacy lead','9876543210',?)")->execute([$md]);
+    $referenceFields = $admin->req('references.php')['body'];
+    ok(str_contains($referenceFields, 'Marketing person') && str_contains($referenceFields, 'Ravi Kumar') &&
+        str_contains($referenceFields, 'Choose a client') && str_contains($referenceFields, 'Previous referrer'), 'reference form has client and marketing choices and keeps legacy entries');
+    $referralData = ['action' => 'save_reference', 'client_phone' => '9876543210'];
+    foreach ([
+        'client' => ['referrer_client_id' => (string) $kc],
+        'justdial' => [],
+        'marketing' => ['referrer_employee_id' => (string) $ravi],
+        'walk_in' => ['referrer_name' => 'Front desk visitor'],
+    ] as $source => $fieldsForSource) {
+        $r = $admin->post('references.php', ['source' => $source, 'client_name' => 'New ' . $source . ' lead'] + $fieldsForSource + $referralData);
+        ok($r['status'] === 303 && (int) val('SELECT COUNT(*) FROM client_references WHERE source=?', [$source]) === 1, "saves the $source reference");
+    }
+    ok((int) val("SELECT referrer_client_id FROM client_references WHERE source='client'") === $kc &&
+        (int) val("SELECT referrer_employee_id FROM client_references WHERE source='marketing'") === $ravi &&
+        val("SELECT referrer_name FROM client_references WHERE source='walk_in'") === 'Front desk visitor', 'reference records retain the selected or typed name');
+    ok($admin->post($employeeForm, ['is_marketing' => '0'] + $marketingFields)['status'] === 303 &&
+        str_contains($admin->req('references.php')['body'], 'No active marketing employees') &&
+        val("SELECT referrer_name FROM client_references WHERE source='marketing'") === 'Ravi Kumar', 'unchecking removes the choice and preserves the saved referral');
 
     echo "Pages load\n";
     foreach (['admin-dashboard.php', 'client-monthly-meeting.php', 'add-client.php', 'invoices.php?add=1&type=quotation'] as $page) { $p = $admin->req($page); ok($p['status'] === 200, "MD $page"); }

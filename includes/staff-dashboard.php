@@ -34,6 +34,11 @@ $dashboardLeaves=rows("SELECT l.id,l.from_date,l.to_date,l.working_days,l.reason
 $activeProjects=rows("SELECT c.id,c.client_name,COUNT(a.id) AS task_count,COALESCE(SUM(a.status='completed'),0) AS completed_count FROM clients c JOIN work_assignments a ON a.client_id=c.id AND a.deleted_at IS NULL WHERE c.is_active=1 AND c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM work_assignments open_task WHERE open_task.client_id=c.id AND open_task.deleted_at IS NULL AND open_task.status='pending') GROUP BY c.id,c.client_name ORDER BY (COUNT(a.id)-SUM(a.status='completed')) DESC,c.client_name LIMIT 3");
 $activeProjectCount=count_value("SELECT COUNT(DISTINCT a.client_id) FROM work_assignments a JOIN clients c ON c.id=a.client_id WHERE a.deleted_at IS NULL AND a.status='pending' AND c.is_active=1 AND c.deleted_at IS NULL");
 $announcements=rows("SELECT a.title,a.message,a.audience,a.created_at,sender.full_name AS sender_name FROM announcements a LEFT JOIN users sender ON sender.id=a.sender_id ORDER BY a.created_at DESC,a.id DESC LIMIT 20");
+$clientRequestScope = "FROM client_requirements r JOIN clients c ON c.id=r.client_id WHERE c.deleted_at IS NULL
+    AND r.title NOT LIKE 'Payment proof · %' AND r.title NOT LIKE 'URGENT · Payment proof · %'";
+$openClientRequests = count_value("SELECT COUNT(*) $clientRequestScope AND r.status IN ('assigned','in_progress')");
+$recentClientRequests = rows("SELECT r.id,r.client_id,r.title,r.brief,r.status,r.created_at,c.client_name $clientRequestScope
+    ORDER BY (r.status IN ('assigned','in_progress')) DESC,r.created_at DESC,r.id DESC LIMIT 8");
 $greeting=(int)date('G')<12?'Good morning':((int)date('G')<17?'Good afternoon':'Good evening');
 $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60).'h '.str_pad((string)($minutes%60),2,'0',STR_PAD_LEFT).'m'; };
 ?>
@@ -75,6 +80,30 @@ $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60
         <a class="admin-metric-card" href="manager-assigned-status.php"><span class="admin-metric-icon">▣</span><span class="admin-metric-label">Active projects</span><strong><?= $activeProjectCount ?></strong><small>Clients with unfinished tasks</small></a>
         <a class="admin-metric-card" href="manager-assigned-status.php"><span class="admin-metric-icon">✓</span><span class="admin-metric-label">Tasks completed</span><strong><?= (int)$todayWork['completed_count'] ?><small class="admin-metric-total"> / <?= (int)$todayWork['task_count'] ?></small></strong><span class="admin-metric-progress"><i style="width:<?= (int)$todayWork['task_count']?min(100,(int)round(100*(int)$todayWork['completed_count']/(int)$todayWork['task_count'])):0 ?>%"></i></span></a>
         <a class="admin-metric-card" href="admin-desk.php"><span class="admin-metric-icon">☑</span><span class="admin-metric-label">To Do</span><strong><?= count_value("SELECT COUNT(*) FROM todo_tasks WHERE user_id=? AND status='open'",[$user['id']]) ?></strong><small>Pending tasks · open your list</small></a>
+    </section>
+
+    <section class="admin-dashboard-card" id="client-requests">
+        <div class="admin-card-heading">
+            <h2>Client work requests <span class="admin-count-badge"><?= $openClientRequests ?> open</span></h2>
+            <a href="client-reuirement.php">View all requests →</a>
+        </div>
+        <?php if (!$recentClientRequests): ?><p class="admin-empty">No client work requests yet.</p><?php else: ?>
+        <div class="table-scroll"><table>
+            <thead><tr><th>Client</th><th>Request</th><th>Received</th><th>Status</th><th>Follow-up</th></tr></thead>
+            <tbody>
+            <?php foreach ($recentClientRequests as $request): ?>
+                <tr>
+                    <td><?= h($request['client_name']) ?></td>
+                    <td><a href="client-reuirement.php#request-<?= (int) $request['id'] ?>"><?= h($request['title']) ?></a>
+                        <br><small><?= h(mb_strimwidth($request['brief'], 0, 150, '…')) ?></small></td>
+                    <td><?= h(date('d M Y', strtotime($request['created_at']))) ?></td>
+                    <td><?= $request['status'] === 'assigned' ? '<span class="badge">New</span>' : status_badge($request['status']) ?></td>
+                    <td><a href="client-follow-ups.php?client=<?= (int) $request['client_id'] ?>">Open follow-up</a></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table></div>
+        <?php endif; ?>
     </section>
 
     <?= agenda_card_html(dashboard_path($user)) ?>

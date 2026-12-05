@@ -7,7 +7,7 @@ require_once __DIR__.'/employee-accounts.php';
 $user = require_roles(['admin','manager']);
 $id = (int) ($_GET['id'] ?? 0);
 if (!$id && $user['role'] !== 'admin') { fail(403,'Only an administrator can create accounts.'); }
-$record = $id ? one('SELECT u.id,u.full_name,u.email,u.username,u.role,u.avatar_path,u.account_status,ep.department_id,ep.designation,ep.joining_date,ep.manager_id,ep.role_title,ep.employee_code,ep.phone,ep.guardian_phone,ep.relieving_date,ep.benefit_pf,ep.benefit_esi,ep.benefit_other,ep.other_benefits,ep.other_benefit_amount,ep.esi_basis,ep.pf_number,ep.esi_number,ep.date_of_birth,ep.gender,ep.address,ep.work_timings,ep.shift_start,ep.shift_end,ep.shift_label,ep.shift_slots,ep.shift_hours,ep.monthly_hours,ep.employment_type FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.id=? AND u.deleted_at IS NULL',[$id]) : null;
+$record = $id ? one('SELECT u.id,u.full_name,u.email,u.username,u.role,u.avatar_path,u.account_status,ep.department_id,ep.designation,ep.is_marketing,ep.joining_date,ep.manager_id,ep.role_title,ep.employee_code,ep.phone,ep.guardian_phone,ep.relieving_date,ep.benefit_pf,ep.benefit_esi,ep.benefit_other,ep.other_benefits,ep.other_benefit_amount,ep.esi_basis,ep.pf_number,ep.esi_number,ep.date_of_birth,ep.gender,ep.address,ep.work_timings,ep.shift_start,ep.shift_end,ep.shift_label,ep.shift_slots,ep.shift_hours,ep.monthly_hours,ep.employment_type FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.id=? AND u.deleted_at IS NULL',[$id]) : null;
 if ($id && (!$record || !in_array($record['role'],['employee'],true))) { fail(403,'You cannot edit this account.'); }
 $error = null;
 const EMPLOYEE_GENDERS = ['male'=>'Male','female'=>'Female','other'=>'Other','na'=>'Prefer not to say'];
@@ -108,6 +108,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         query('UPDATE employee_profiles SET employee_code=?,phone=?,guardian_phone=?,relieving_date=?,benefit_pf=?,benefit_esi=?,benefit_other=?,other_benefits=?,other_benefit_amount=?,esi_basis=? WHERE user_id=?',array_merge([$employeeCode?:null,$phone,$guardian,$relieving],array_values($benefits),[$id]));
         query('UPDATE employee_profiles SET pf_number=?,esi_number=? WHERE user_id=?',[optional_text('pf_number',100),optional_text('esi_number',100),$id]);
         query('UPDATE employee_profiles SET date_of_birth=?,gender=?,address=?,work_timings=?,employment_type=? WHERE user_id=?',[$dateOfBirth,$gender,$address,$workTimings,$employmentType,$id]);
+        if (isset($_POST['is_marketing'])) {
+            query('UPDATE employee_profiles SET is_marketing=? WHERE user_id=?', [$_POST['is_marketing'] === '1' ? 1 : 0, $id]);
+        }
         if ($timingMode!==null && $timingMode!=='split' && $timingMode!=='hours') query('UPDATE employee_profiles SET shift_start=?,shift_end=?,shift_label=?,shift_slots=NULL,shift_hours=NULL,monthly_hours=NULL WHERE user_id=?',[$shift[0]??null,$shift[1]??null,$shift[2]??'',$id]);
         if (isset($_POST['access_role'])) {
             query('UPDATE departments SET head_user_id=NULL WHERE head_user_id=? AND id<>?',[$id,$makeHead?$department:0]);
@@ -199,6 +202,11 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
         <fieldset class="emp-choice emp-choice-inline"><legend>Employment type *</legend>
             <?php foreach (EMPLOYMENT_TYPES as $k=>$l): ?><label><input type="radio" name="employment_type" value="<?= $k ?>" <?= $employmentType===$k?'checked':'' ?>><span><?= h($l) ?></span></label><?php endforeach; ?>
         </fieldset>
+        <div class="emp-checks">
+            <input type="hidden" name="is_marketing" value="0">
+            <label><input type="checkbox" name="is_marketing" value="1" <?= (string) $value('is_marketing') === '1' ? 'checked' : '' ?>>Marketing person</label>
+        </div>
+        <p class="help">Include this employee when choosing a marketing person in References.</p>
         <div class="emp-more emp-benefits"><p class="emp-label">Benefits <small>— tick what this employee gets</small></p>
             <div class="benefit-options emp-checks"><?php foreach (['pf'=>'PF','esi'=>'ESI','other'=>'Other'] as $key=>$label): ?><label><input type="checkbox" name="benefit_<?= $key ?>" value="1" <?= ($isPost?isset($_POST['benefit_'.$key]):!empty($record['benefit_'.$key]))?'checked':'' ?>><?= $label ?></label><?php endforeach; ?></div>
             <div class="emp-grid"><?php foreach (['pf_number'=>'PF number','esi_number'=>'ESI number'] as $key=>$label): ?><label><?= $label ?><input name="<?= $key ?>" maxlength="100" value="<?= h($value($key)) ?>"></label><?php endforeach; ?></div>

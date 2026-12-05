@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 61;
+const PORTAL_SCHEMA_VERSION = 63;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -889,6 +889,49 @@ function portal_install(PDO $pdo, string $database): void
             rate DECIMAL(12,2) NOT NULL
         ) ENGINE=InnoDB");
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (61)');
+        $addColumn('client_references', 'source', 'VARCHAR(20) NULL');
+        $addColumn('client_references', 'referrer_employee_id', 'BIGINT UNSIGNED NULL, ADD CONSTRAINT fk_reference_employee FOREIGN KEY (referrer_employee_id) REFERENCES users(id) ON DELETE SET NULL');
+        $addColumn('client_payments', 'initiated_on', 'DATE NULL');
+        $addColumn('client_payments', 'payment_method', "VARCHAR(80) NOT NULL DEFAULT ''");
+        $addColumn('client_payments', 'payment_note', "VARCHAR(500) NOT NULL DEFAULT ''");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_follow_ups (
+            client_id BIGINT UNSIGNED PRIMARY KEY,
+            requirement VARCHAR(5000) NOT NULL DEFAULT '',
+            quoted_price DECIMAL(12,2) NULL,
+            client_offer DECIMAL(12,2) NULL,
+            services_taken VARCHAR(1000) NOT NULL DEFAULT '',
+            FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_visits (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            requested_on DATE NULL,
+            visited_on DATE NULL,
+            meeting_on DATE NULL,
+            meeting_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            employee_id BIGINT UNSIGNED NULL,
+            employee_name VARCHAR(150) NOT NULL DEFAULT '',
+            visitor_name VARCHAR(150) NOT NULL DEFAULT '',
+            note VARCHAR(1000) NOT NULL DEFAULT '',
+            request_key CHAR(32) NOT NULL,
+            UNIQUE KEY uq_client_visit_request (client_id,request_key),
+            FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+            FOREIGN KEY (employee_id) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_monthly_reviews (
+            client_id BIGINT UNSIGNED NOT NULL,
+            review_month DATE NOT NULL,
+            score DECIMAL(5,2) NOT NULL CHECK (score BETWEEN 0 AND 100),
+            feedback VARCHAR(1000) NOT NULL DEFAULT '',
+            updated_by BIGINT UNSIGNED NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (client_id,review_month),
+            FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+            FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (62)');
+        $addColumn('employee_profiles', 'is_marketing', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (63)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

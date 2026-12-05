@@ -19,7 +19,6 @@ if (isset($_GET['meeting_check'])) {
 $login=$record && $record['user_id']?one('SELECT username,credential_cipher FROM users WHERE id=?',[$record['user_id']]):null;
 $error=null;
 const CLIENT_INDUSTRIES=['Retail & shops','Manufacturing','Real estate','Healthcare & clinics','Education','Food & restaurants','Hotels & hospitality','Fashion & beauty','Automobile','Finance & insurance','IT & software','Construction','Events & entertainment','Other'];
-const CLIENT_SERVICES=['graphic_design'=>'Graphic design','social_media'=>'Social media management','video_editing'=>'Video editing','content_strategy'=>'Content strategy','meta_google_ads'=>'Meta & Google ads','website'=>'Website','seo_blogs'=>'SEO & blogs','gmb'=>'GMB maintenance','software_app'=>'Software / App','printing'=>'Printing','theater_ads'=>'Theater ads','photoshoot'=>'Photoshoot','podcast'=>'Podcast'];
 const CLIENT_BILLING=['monthly'=>'Monthly retainer','one_time'=>'One-time project','quarterly'=>'Quarterly'];
 const CLIENT_STATUSES=['lead'=>'Lead','active'=>'Active','on_hold'=>'On hold'];
 $managerOptions=rows("SELECT id,full_name,role FROM users WHERE role IN ('admin','manager','employee') AND account_status='active' AND deleted_at IS NULL ORDER BY full_name");
@@ -29,22 +28,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $action=$_POST['action']??'save_client';
         if ($action==='update_payment') {
             if (!$id) throw new InvalidArgumentException('Select a client before editing a payment.');
-            $paymentId=positive_id($_POST['payment_id']??null);
-            $paymentDate=date_input('payment_date');
-            $amount=decimal_money(money_cents($_POST['amount']??''));
-            if (money_cents($amount)===0) throw new InvalidArgumentException('Payment must be greater than zero.');
-            db()->beginTransaction();
-            $lockedClient=one('SELECT payment_total FROM clients WHERE id=? AND deleted_at IS NULL FOR UPDATE',[$id]);
-            $payment=one('SELECT id FROM client_payments WHERE id=? AND client_id=? FOR UPDATE',[$paymentId,$id]);
-            if (!$lockedClient || !$payment) throw new InvalidArgumentException('Client payment is no longer available.');
-            $otherPayments=(string)query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=? AND id<>?',[$id,$paymentId])->fetchColumn();
-            if (money_cents($otherPayments)+money_cents($amount)>money_cents((string)$lockedClient['payment_total'])) {
-                throw new InvalidArgumentException('Payments exceed the total payment amount.');
-            }
-            query('UPDATE client_payments SET payment_date=?,amount=? WHERE id=? AND client_id=?',[$paymentDate,$amount,$paymentId,$id]);
-            $paid=(string)query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=?',[$id])->fetchColumn();
-            query('UPDATE clients SET paid_amount=? WHERE id=?',[$paid,$id]);
-            db()->commit();
+            save_client_receipt($id, (int) $user['id'], positive_id($_POST['payment_id'] ?? null));
             flash('Saved payment updated.');
             redirect('admin-add-client.php?id='.$id.'&payments=1#saved-payments');
         }
@@ -257,7 +241,10 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
 <form method="post" enctype="multipart/form-data" class="record-form emp-page cl-page" data-cl-form data-client-category="<?= $websiteCategory?'website':'normal' ?>"><?= csrf_field() ?><input type="hidden" name="client_profile" value="1">
 <header class="emp-header">
     <div><p class="emp-crumb">Dashboard / Clients / <?= $record?'Edit':'Add' ?></p><h2 class="emp-title"><?= $record?'Edit client':'Add new client' ?></h2><p class="emp-sub">Create a client profile and assign the right team. Fields marked * are required.</p></div>
-    <a class="emp-btn emp-btn-outline" href="add-client.php">← Back to clients</a>
+    <div class="actions">
+        <?php if ($record && $user['role'] === 'admin' && empty($user['real_role'])): ?><a class="emp-btn emp-btn-outline" href="client-follow-ups.php?client=<?= $id ?>">Client follow-up</a><?php endif; ?>
+        <a class="emp-btn emp-btn-outline" href="add-client.php">← Back to clients</a>
+    </div>
 </header>
 <div class="emp-layout">
 <div class="emp-main">

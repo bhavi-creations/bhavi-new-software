@@ -15,6 +15,59 @@ function rupees_label($value): string {
 }
 function optional_text(string $key,int $max=255): string { return isset($_POST[$key])?text_input($key,$max,false):''; }
 function optional_date(string $key): ?string { return empty($_POST[$key])?null:date_input($key); }
+
+function save_client_receipt(int $clientId, int $authorId, ?int $paymentId = null): void
+{
+    $date = date_input('payment_date');
+    $amount = money_cents($_POST['amount'] ?? '');
+    if (!$amount) throw new InvalidArgumentException('Payment must be greater than zero.');
+
+    $requestKey = $_POST['payment_request_key'] ?? '';
+    if ($paymentId === null && (!is_string($requestKey) || !preg_match('/^[a-f0-9]{32}$/D', $requestKey))) {
+        throw new InvalidArgumentException('Refresh the payment form and try again.');
+    }
+
+    db()->beginTransaction();
+    try {
+        $client = one('SELECT payment_total FROM clients WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$clientId]);
+        if (!$client) throw new InvalidArgumentException('Client is no longer available.');
+        $payment = $paymentId === null ? null : one('SELECT * FROM client_payments WHERE id=? AND client_id=? FOR UPDATE', [$paymentId, $clientId]);
+        if ($paymentId !== null && !$payment) throw new InvalidArgumentException('Client payment is no longer available.');
+
+        $started = array_key_exists('initiated_on', $_POST) ? optional_date('initiated_on') : ($payment['initiated_on'] ?? null);
+        $method = array_key_exists('payment_method', $_POST) ? optional_text('payment_method', 80) : ($payment['payment_method'] ?? '');
+        $note = array_key_exists('payment_note', $_POST) ? optional_text('payment_note', 500) : ($payment['payment_note'] ?? '');
+        if ($started !== null && $started > $date) throw new InvalidArgumentException('Payment start date must be on or before the date received.');
+
+        $values = [$date, decimal_money($amount), $started, $method, $note];
+        if ($paymentId === null) {
+            $existing = one('SELECT * FROM client_payments WHERE request_key=?', [$requestKey]);
+            if ($existing) {
+                $saved = [$existing['payment_date'], $existing['amount'], $existing['initiated_on'], $existing['payment_method'], $existing['payment_note']];
+                if ((int) $existing['client_id'] !== $clientId || $saved !== $values) {
+                    throw new InvalidArgumentException('This payment form was already submitted. Refresh before adding another payment.');
+                }
+                db()->commit();
+                return;
+            }
+            query('INSERT INTO client_payments (payment_date,amount,initiated_on,payment_method,payment_note,client_id,request_key,created_by) VALUES (?,?,?,?,?,?,?,?)',
+                [...$values, $clientId, $requestKey, $authorId]);
+        } else {
+            query('UPDATE client_payments SET payment_date=?,amount=?,initiated_on=?,payment_method=?,payment_note=? WHERE id=? AND client_id=?',
+                [...$values, $paymentId, $clientId]);
+        }
+        $paid = (string) query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=?', [$clientId])->fetchColumn();
+        if (money_cents($paid) > money_cents($client['payment_total'])) {
+            throw new InvalidArgumentException('Payments exceed the total payment amount.');
+        }
+        query('UPDATE clients SET paid_amount=? WHERE id=?', [$paid, $clientId]);
+        db()->commit();
+    } catch (Throwable $error) {
+        db()->rollBack();
+        throw $error;
+    }
+}
+
 function benefit_label(array $record): string {
     $items=[]; foreach (['pf'=>'PF','esi'=>'ESI','other'=>'Other'] as $key=>$label) if (!empty($record['benefit_'.$key])) $items[]=$label;
     return implode(', ',$items)?:'None';

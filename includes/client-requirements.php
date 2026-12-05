@@ -358,7 +358,7 @@ if ($isClient) { $requirementSql.=' AND r.client_id=?'; $requirementParams[]=$cl
 elseif (!is_staff()) { $requirementSql.=' AND (r.department_id=? OR r.shared_with_all=1 OR EXISTS (SELECT 1 FROM requirement_assignments ra WHERE ra.requirement_id=r.id AND ra.employee_id=?))'; $requirementParams[]=$user['department_id']; $requirementParams[]=$user['id']; }
 elseif ($clientFilter>0) { $requirementSql.=' AND r.client_id=?'; $requirementParams[]=$clientFilter; }
 $requirements=rows($requirementSql.' ORDER BY r.created_at DESC,r.id DESC',$requirementParams);
-// Payment proofs are not work: the Managing Director / team list shows only client work requests.
+$paymentProofs = is_staff() ? array_filter($requirements, 'is_payment_proof') : [];
 if (!$isClient) $requirements=array_values(array_filter($requirements,static fn($r)=>!is_payment_proof($r)));
 $departments=departments();
 page_start($isClient?'Request work':'Client requests','client-reuirement.php'); error_message($error);
@@ -674,6 +674,41 @@ if (is_staff()) {
     };
 }
 ?>
+<?php if (is_staff() && ($paymentProofs || ($_GET['show'] ?? '') === 'payment-proofs')): ?>
+<section class="panel" id="payment-proofs">
+    <h2>Client payment proofs</h2>
+    <?php if (!$paymentProofs): ?><p class="muted">No payment proofs for this client.</p><?php endif; ?>
+    <div class="crd-days">
+        <?php foreach ($paymentProofs as $proof):
+            $proofId = (int) $proof['id'];
+            $proofFields = payment_proof_values($proof['brief']);
+            $files = rows('SELECT * FROM requirement_files WHERE requirement_id=? ORDER BY id', [$proofId]); ?>
+        <details class="crd-req" id="request-<?= $proofId ?>">
+            <summary><span class="crd-req-name"><strong><?= h($proof['client_name']) ?></strong><small><?= h(date('d M Y', strtotime($proof['created_at']))) ?></small></span><?= status_badge($proof['status']) ?></summary>
+            <article class="requirement-card is-payment-proof">
+                <p class="requirement-remark"><?= nl2br(h($proof['brief'])) ?></p>
+                <?= requirement_files_html($files, true, true) ?>
+                <?php if (in_array($proof['status'], ['assigned', 'in_progress'], true)): ?>
+                <div class="proof-box">
+                    <form method="post" class="proof-confirm">
+                        <?= csrf_field() ?><input type="hidden" name="action" value="confirm_payment"><input type="hidden" name="requirement_id" value="<?= $proofId ?>">
+                        <label>Amount received (₹)<input name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" value="<?= h($proofFields['amount']) ?>" required></label>
+                        <label>Date received<input name="payment_date" type="date" value="<?= h($proofFields['date'] ?: today()) ?>" max="<?= h(today()) ?>" required></label>
+                        <button class="proof-yes" type="submit">Confirm payment</button>
+                    </form>
+                    <form method="post" class="proof-reject">
+                        <?= csrf_field() ?><input type="hidden" name="action" value="reject_payment"><input type="hidden" name="requirement_id" value="<?= $proofId ?>">
+                        <input name="note" maxlength="1000" aria-label="Note to client" placeholder="Note to client">
+                        <button class="proof-no" type="submit">Not received</button>
+                    </form>
+                </div>
+                <?php elseif ($proof['approved_text']): ?><p><?= nl2br(h($proof['approved_text'])) ?></p><?php endif; ?>
+            </article>
+        </details>
+        <?php endforeach; ?>
+    </div>
+</section>
+<?php endif; ?>
 <?php if (!$isClient):
     // Requests grouped by the date they were sent (newest date first). Click a date → the clients who
     // sent a request that day; click a client → the full request (brief, files, assign work).
@@ -687,7 +722,10 @@ if (is_staff()) {
     <?php foreach ($crDayRequests as $requirement): $files=rows('SELECT id,requirement_id,original_file_name,file_size_bytes,file_path,mime_type,description FROM requirement_files WHERE requirement_id=? ORDER BY id',[$requirement['id']]); $isProof=is_payment_proof($requirement); ?>
     <details class="crd-req" id="request-<?= (int)$requirement['id'] ?>">
         <summary><span class="crd-req-name"><strong><?= h($requirement['client_name']) ?></strong><small><?= $isProof?'Payment proof · ':'' ?><?= h(date('g:i A',strtotime($requirement['created_at']))) ?> · <?= h($requirement['department_name']??'Department not selected') ?> · Due <?= $requirement['due_date']?h(date('d-m-Y',strtotime($requirement['due_date']))):'No deadline' ?></small></span><?= status_badge($requirement['status']) ?></summary>
-        <article class="requirement-card<?= $isProof?' is-payment-proof':'' ?>"><h4 class="crd-label">Request</h4><p class="requirement-remark"><?= nl2br(h($requirement['brief'])) ?></p><?php if ($requirement['approved_text']): ?><h4 class="crd-label">Team update</h4><p class="requirement-remark"><?= nl2br(h($requirement['approved_text'])) ?></p><?php endif; ?><?= requirement_files_html($files,true,is_staff()) ?><?php if (!$isProof && is_staff()) $crAssignBox($requirement,$files); ?></article>
+        <article class="requirement-card<?= $isProof?' is-payment-proof':'' ?>"><h4 class="crd-label">Request</h4><p class="requirement-remark"><?= nl2br(h($requirement['brief'])) ?></p><?php if ($requirement['approved_text']): ?><h4 class="crd-label">Team update</h4><p class="requirement-remark"><?= nl2br(h($requirement['approved_text'])) ?></p><?php endif; ?><?= requirement_files_html($files,true,is_staff()) ?>
+            <?php if (!$isProof && $user['role'] === 'admin' && empty($user['real_role'])): ?><p><a href="client-follow-ups.php?client=<?= (int) $requirement['client_id'] ?>">Open client follow-up</a></p><?php endif; ?>
+            <?php if (!$isProof && is_staff()) $crAssignBox($requirement,$files); ?>
+        </article>
     </details>
     <?php endforeach; ?>
     </div>

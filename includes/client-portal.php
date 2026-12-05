@@ -17,6 +17,29 @@ function client_month(): DateTimeImmutable {
 function client_month_reports(int $id, DateTimeImmutable $month): array {
     return rows('SELECT * FROM client_work_reports WHERE client_id=? AND report_date>=? AND report_date<? ORDER BY report_date,id',[$id,$month->format('Y-m-d'),$month->modify('+1 month')->format('Y-m-d')]);
 }
+function client_review_card(?array $review, DateTimeImmutable $month, bool $dashboard = false): void
+{
+    $score = $review === null ? null : rtrim(rtrim($review['score'], '0'), '.');
+    $reviewMonth = $review ? new DateTimeImmutable($review['review_month']) : $month;
+    ?>
+    <section class="client-review-card" id="monthly-review" aria-labelledby="monthly-review-heading">
+        <div class="client-review-heading">
+            <div><h2 id="monthly-review-heading">Monthly client review</h2><p><?= h($reviewMonth->format('F Y')) ?></p></div>
+            <?php if ($dashboard): ?><a href="client-reports.php?month=<?= h($reviewMonth->format('Y-m')) ?>#monthly-review">View monthly reports</a><?php endif; ?>
+        </div>
+        <?php if ($score === null): ?>
+            <p>No review recorded for this month yet.</p>
+        <?php else: ?>
+            <div class="client-review-score">
+                <strong><?= h($score) ?>%</strong>
+                <progress value="<?= h($score) ?>" max="100" aria-label="Score given by you"><?= h($score) ?>%</progress>
+                <span>out of 100%</span>
+            </div>
+            <?php if ($review['feedback'] !== ''): ?><p><?= nl2br(h($review['feedback'])) ?></p><?php endif; ?>
+        <?php endif; ?>
+    </section>
+    <?php
+}
 function client_progress(array $client,array $reports): void {
     $done=[]; foreach ($reports as $report) if ($report['uploaded_at']) $done[$report['work_type']]=($done[$report['work_type']]??0)+1;
     ?><div class="cp-progress-grid"><?php foreach (['reel'=>['monthly_reels','Reels'],'poster'=>['monthly_posters','Posters'],'carousel'=>['monthly_carousels','Carousels']] as $type=>$spec): $target=(int)$client[$spec[0]]; $count=$done[$type]??0; ?><article class="panel cp-progress"><span class="cp-eyebrow"><?= $spec[1] ?></span><p class="cp-count"><?= $count ?><small> / <?= $target ?></small></p><progress value="<?= min($count,max(1,$target)) ?>" max="<?= max(1,$target) ?>" aria-label="<?= $spec[1] ?> completed"></progress><div class="cp-progress-caption"><span><?= $count ?> completed</span><strong><?= max(0,$target-$count) ?> remaining</strong></div></article><?php endforeach; ?></div><?php

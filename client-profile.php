@@ -38,7 +38,9 @@ if ($viewer['role']==='client') {
 }
 page_start('Client profile','add-client.php');
 ?>
-<?php if ($viewer['role']!=='client'): ?><div class="toolbar"><a class="button secondary" href="add-client.php">Back to clients</a></div><?php endif; ?>
+<div class="toolbar"><a class="button secondary" href="add-client.php">Back to clients</a>
+    <?php if ($viewer['role'] === 'admin' && empty($viewer['real_role'])): ?><a class="button" href="client-follow-ups.php?client=<?= $id ?>">Client follow-up</a><?php endif; ?>
+</div>
 <?= $staff?mm_countdown_card($client,false):'' ?>
 <div class="client-profile-layout">
     <section class="panel client-profile-card">
