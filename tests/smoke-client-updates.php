@@ -850,7 +850,7 @@ One more thing", 'one notification per chat, showing the latest messages');
         str_contains($selectedProject, 'id="current-ongoing-work">Newsletter draft ready.') &&
         str_contains($projectsWithWork, 'href="'.$ongoingPath.'&amp;edit_work=1#ongoing-project"') &&
         str_contains($admin->req($ongoingPath.'&edit_work=1')['body'], '<details class="simple-details" open>') &&
-        str_contains($admin->req('client-profile.php?id='.$designId)['body'], 'AI-SEO audit &lt;in progress&gt;.') &&
+        !str_contains($admin->req('client-profile.php?id='.$designId)['body'], 'id="ongoing-project-heading"') &&
         str_contains($managerList, 'Newsletter draft ready') && !str_contains($managerList, 'name="ongoing_project"'),
         'Projects & Clients shows saved work at the top and opens the selected client’s editor from the Edit work link');
     $clientProject = ['project_client'=>(string) $kc, 'ongoing_project'=>'Kiran campaign <in progress>.'] + $ongoing;

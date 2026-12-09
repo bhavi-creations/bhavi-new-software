@@ -42,8 +42,6 @@ if ($viewer['role']==='client') {
     page_end();
     exit;
 }
-$ongoingProject = (string) $client['ongoing_project'];
-$canEditOngoingProject = $viewer['role'] === 'admin' && empty($viewer['real_role']) && $client['is_active'];
 page_start('Client profile','add-client.php');
 ?>
 <div class="toolbar"><a class="button secondary" href="add-client.php">Back to clients</a>
@@ -79,19 +77,6 @@ page_start('Client profile','add-client.php');
             </div>
             <?php extra_meeting_history($id, empty($viewer['real_role'])); ?>
         </section>
-        <?php if ($ongoingProject !== '' || $canEditOngoingProject): ?>
-            <section class="panel" aria-labelledby="ongoing-project-heading">
-                <div class="panel-heading">
-                    <h2 id="ongoing-project-heading">Ongoing project</h2>
-                    <?php if ($canEditOngoingProject): ?>
-                        <a class="button secondary" href="add-client.php?project_client=<?= $id ?>#ongoing-project"><?= $ongoingProject === '' ? '+ Add project' : 'Edit project' ?></a>
-                    <?php endif; ?>
-                </div>
-                <?php if ($ongoingProject !== ''): ?>
-                    <p class="client-project-text"><?= h($ongoingProject) ?></p>
-                <?php endif; ?>
-            </section>
-        <?php endif; ?>
         <?php client_design_details($client); ?>
         <?php if ($developmentServices): ?>
             <section class="panel" aria-labelledby="development-services-heading">
