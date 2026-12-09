@@ -63,6 +63,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $extra['printing_details']=in_array('printing',$categories,true)?json_encode(client_printing_input($_POST['printing']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):($record['printing_details']??null);
         $extra['service_guidelines']=json_encode(client_guidelines_input($_POST['guidelines']??null,$categories),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $extra['status_remark']=optional_text('status_remark',1000);
+        $extra['paid_ads']=$marketingMode?json_encode(client_paid_ads_input($_POST['paid_ads']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):($record['paid_ads']??null);
         $meetingOverride=null;
         $validSocialLinks=[];
         if (!$websiteMode) {
@@ -371,6 +372,51 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
     </section>
 
     <?php
+    $on=in_array('digital_marketing',$selectedCategories,true);
+    $adsDraft=$formPosted?(is_array($_POST['paid_ads']??null)?$_POST['paid_ads']:[]):client_paid_ads($record??[]);
+    $adsBudget=is_scalar($adsDraft['monthly_budget']??null)?(string)$adsDraft['monthly_budget']:'';
+    $adsRows=array_values(array_filter((array)($adsDraft['entries']??[]),'is_array')) ?: [['date'=>date('Y-m-d')]];
+    $adsMonths=$record && !$formPosted?client_paid_ads_months(client_paid_ads($record)):[];
+    ?>
+    <section class="emp-card cl-ads-card" data-cl-cats="digital_marketing"<?= $on?'':' hidden' ?>>
+        <h3>Paid ads</h3>
+        <p class="emp-card-sub">Set how much the client gives for paid ads every month, then add each day you ran ads — date, platform and amount.</p>
+        <fieldset class="cl-plain-fieldset" data-cl-ads data-month="<?= h(date('Y-m')) ?>" data-month-label="<?= h(date('F Y')) ?>"<?= $on?'':' disabled' ?>>
+            <div class="emp-grid">
+                <label>Monthly paid ads budget (₹)<input name="paid_ads[monthly_budget]" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. 2000" value="<?= h($adsBudget==='0.00'?'':$adsBudget) ?>" data-cl-ads-budget><small>Example: ₹2,000 every month</small></label>
+            </div>
+            <div class="cl-print-summary cl-ads-summary">
+                <div><span>Monthly budget</span><strong data-ads-out="budget">₹0</strong></div>
+                <div><span>Spent in <?= h(date('F')) ?></span><strong data-ads-out="spent">₹0</strong></div>
+                <div class="is-profit"><span>Balance for <?= h(date('F')) ?></span><strong data-ads-out="balance">₹0</strong></div>
+                <div><span>Ads run in <?= h(date('F')) ?></span><strong data-ads-out="count">0</strong></div>
+            </div>
+            <div data-cl-items="paid-ads">
+                <h4 class="cl-ads-title">Date-wise paid ads</h4>
+                <div class="cl-item-head cl-ads-row"><span>Date</span><span>Platform</span><span>Amount (₹)</span><span>Note</span><span></span></div>
+                <div data-cl-item-rows>
+                    <?php foreach ($adsRows as $i=>$row): $platform=is_string($row['platform']??null)?$row['platform']:'meta'; ?>
+                    <div class="cl-item-row cl-ads-row" data-cl-item-row>
+                        <input type="date" name="paid_ads[entries][<?= $i ?>][date]" aria-label="Date" value="<?= h(is_string($row['date']??null)?$row['date']:'') ?>" data-cl-ads-date>
+                        <select name="paid_ads[entries][<?= $i ?>][platform]" aria-label="Platform"><?php foreach (CLIENT_AD_PLATFORMS as $pk=>$pl): ?><option value="<?= h($pk) ?>"<?= $platform===$pk?' selected':'' ?>><?= h($pl) ?></option><?php endforeach; ?></select>
+                        <input type="number" name="paid_ads[entries][<?= $i ?>][amount]" min="0.01" max="9999999999.99" step="0.01" placeholder="₹ 0" aria-label="Amount" value="<?= h(is_scalar($row['amount']??null)?(string)$row['amount']:'') ?>" data-cl-ads-amount>
+                        <input name="paid_ads[entries][<?= $i ?>][note]" maxlength="255" placeholder="e.g. Diwali offer post boost" aria-label="Note" value="<?= h(is_string($row['note']??null)?$row['note']:'') ?>">
+                        <button type="button" class="emp-link-btn" data-cl-remove-row aria-label="Remove entry">✕</button>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+                <button type="button" class="emp-link-btn" data-cl-add-row>+ Add paid ad</button>
+            </div>
+            <?php if (count($adsMonths)>1 || ($adsMonths && $adsMonths[0]['spent'])): ?>
+            <div class="table-scroll cl-ads-months"><table>
+                <thead><tr><th>Month</th><th>Budget</th><th>Spent</th><th>Balance</th></tr></thead>
+                <tbody><?php foreach ($adsMonths as $m): ?><tr><td><?= h(date('F Y',strtotime($m['month'].'-01'))) ?></td><td><?= h(rupees_label($m['budget']/100)) ?></td><td><?= h(rupees_label($m['spent']/100)) ?></td><td class="<?= $m['balance']<0?'fr-neg':'fr-pos' ?>"><?= $m['balance']<0?'Over by ':'' ?><?= h(rupees_label(abs($m['balance'])/100)) ?></td></tr><?php endforeach; ?></tbody>
+            </table></div>
+            <?php endif; ?>
+        </fieldset>
+    </section>
+
+    <?php
     // Type list (the MD can grow it from Website Details, or by choosing Other here).
     $typeSelect=static function (string $service,string $name,string $current,string $placeholder) use ($serviceTypes): void {
         $list=$serviceTypes[$service]??[];
@@ -627,7 +673,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     </section>
     <section class="emp-card emp-actions">
         <button class="emp-btn emp-btn-gold" type="submit"><?= $record?'Save changes':'Save client' ?></button>
-        <button class="emp-btn emp-btn-dark" type="submit" name="after" value="project" data-normal-only data-project-only<?= $websiteCategory || $clientPurpose==='quotation'?' hidden disabled':'' ?>>Save &amp; create project</button>
+        <?php if (admin_scope_allows(admin_scope($user), 'manager-assign-work.php')): ?><button class="emp-btn emp-btn-dark" type="submit" name="after" value="project" data-normal-only data-project-only<?= $websiteCategory || $clientPurpose==='quotation'?' hidden disabled':'' ?>>Save &amp; create project</button><?php endif; ?>
         <a class="emp-btn emp-btn-outline" href="add-client.php">Cancel</a>
     </section>
 </aside>
@@ -698,6 +744,19 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         v.to_receive = v.budget - v.received; v.to_pay = v.cost - v.paid; v.profit = v.budget - v.cost;
         box.querySelectorAll('[data-out]').forEach(function (el) { el.textContent = rupees(v[el.dataset.out]); });
     }
+    // Paid ads: this month's budget, spent, balance and number of ads run.
+    function updateAds() {
+        var box = form.querySelector('[data-cl-ads]'); if (!box) return;
+        var month = box.dataset.month, budget = Number(box.querySelector('[data-cl-ads-budget]').value) || 0, spent = 0, count = 0;
+        box.querySelectorAll('[data-cl-item-row]').forEach(function (row) {
+            var d = row.querySelector('[data-cl-ads-date]').value, a = Number(row.querySelector('[data-cl-ads-amount]').value) || 0;
+            if (d.slice(0, 7) === month && a > 0) { spent += a; count++; }
+        });
+        var out = function (k) { return box.querySelector('[data-ads-out="' + k + '"]'); };
+        out('budget').textContent = rupees(budget); out('spent').textContent = rupees(spent); out('count').textContent = count;
+        out('balance').textContent = budget - spent < 0 ? 'Over by ' + rupees(spent - budget) : rupees(budget - spent);
+        out('balance').parentElement.classList.toggle('is-over', budget - spent < 0);
+    }
     // "Other" in a type list: show the box to type a new name.
     function toggleOther(select) {
         var holder = select.closest('[data-cl-item-row]') || select.closest('fieldset');
@@ -719,13 +778,15 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
                 if (f.tagName === 'SELECT') f.selectedIndex = 0; else f.value = '';
             });
             row.querySelectorAll('[data-cl-other-type]').forEach(function (o) { o.hidden = true; o.required = false; });
+            var adDate = row.querySelector('[data-cl-ads-date]');
+            if (adDate) { var t = new Date(); adDate.value = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
             list.appendChild(row);
             row.querySelector('input, select').focus();
         } else if (remove) {
             var item = remove.closest('[data-cl-item-row]');
             if (item.parentElement.querySelectorAll('[data-cl-item-row]').length > 1) item.remove();
             else item.querySelectorAll('[name]').forEach(function (f) { if (f.tagName === 'SELECT') f.selectedIndex = 0; else f.value = ''; });
-            updateTotal(); updatePrinting();
+            updateTotal(); updatePrinting(); updateAds();
         }
     });
     function updateServices() {
@@ -752,6 +813,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         catBoxes[0].setCustomValidity(list.length ? '' : 'Choose at least one client category.');
         updateTotal();
         updatePrinting();
+        updateAds();
     }
     var ph = {name: 'Client name', industry: 'Industry', city: 'City'};
     function out(k) { return form.querySelector('[data-cl-out="' + k + '"]'); }
@@ -768,6 +830,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         if (event.target === paymentTotal) autoBilling = false;
         if (event.target.hasAttribute('data-cl-amount')) updateTotal();
         if (event.target.hasAttribute('data-cl-print')) updatePrinting();
+        if (event.target.closest('[data-cl-ads]')) updateAds();
         update();
     });
     form.addEventListener('change', function (event) {

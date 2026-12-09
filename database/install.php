@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 74;
+const PORTAL_SCHEMA_VERSION = 75;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1025,6 +1025,9 @@ function portal_install(PDO $pdo, string $database): void
         $typeStmt = $pdo->prepare('INSERT IGNORE INTO client_service_types (service,name,sort_order) VALUES (?,?,?)');
         foreach ($defaultTypes as $service => $names) foreach ($names as $i => $typeName) $typeStmt->execute([$service, $typeName, $i + 1]);
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (74)');
+        // Digital marketing paid ads: monthly budget + date-wise ad spend.
+        $addColumn('clients', 'paid_ads', 'MEDIUMTEXT NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (75)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

@@ -224,6 +224,61 @@ function client_printing_summary(array $printing): array
     return ['budget' => $budget, 'received' => $received, 'to_receive' => $budget - $received, 'cost' => $cost, 'paid' => $paid, 'to_pay' => $cost - $paid, 'profit' => $budget - $cost];
 }
 
+const CLIENT_AD_PLATFORMS = [
+    'meta' => 'Meta (Facebook / Instagram)',
+    'google' => 'Google Ads',
+    'youtube' => 'YouTube',
+    'linkedin' => 'LinkedIn',
+    'other' => 'Other',
+];
+
+/** Digital marketing paid ads: monthly budget and every day ads were run (date, platform, amount, note). */
+function client_paid_ads_input($input): array
+{
+    $input = is_array($input) ? $input : [];
+    $rows = $input['entries'] ?? [];
+    if (!is_array($rows) || count($rows) > 500) throw new InvalidArgumentException('Add up to 500 paid ad entries.');
+    $entries = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) continue;
+        $date = is_string($row['date'] ?? null) ? trim($row['date']) : '';
+        $amount = $row['amount'] ?? '';
+        $platform = is_string($row['platform'] ?? null) ? $row['platform'] : '';
+        $note = client_text_value($row['note'] ?? '', 255, 'Paid ad note');
+        if ($date === '' && ($amount === '' || $amount === null) && $note === '') continue;
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if (!$parsed || $parsed->format('Y-m-d') !== $date) throw new InvalidArgumentException('Choose the date for each paid ad entry.');
+        $money = client_amount_input($amount, 'paid ads');
+        if ($money === null || money_cents($money) <= 0) throw new InvalidArgumentException('Enter the amount for each paid ad entry.');
+        if (!isset(CLIENT_AD_PLATFORMS[$platform])) $platform = 'meta';
+        $entries[] = ['date' => $date, 'platform' => $platform, 'amount' => $money, 'note' => $note];
+    }
+    usort($entries, static fn($a, $b) => strcmp($a['date'], $b['date']));
+    return ['monthly_budget' => client_amount_input($input['monthly_budget'] ?? '', 'monthly paid ads budget') ?? '0.00', 'entries' => $entries];
+}
+
+function client_paid_ads(array $client): array
+{
+    $ads = client_json($client['paid_ads'] ?? null);
+    return ['monthly_budget' => (string) ($ads['monthly_budget'] ?? '0.00'), 'entries' => array_values(array_filter((array) ($ads['entries'] ?? []), 'is_array'))];
+}
+
+/** Month-wise paid ads (newest first, this month always included): budget, spent, balance in paise. */
+function client_paid_ads_months(array $ads): array
+{
+    $budget = money_cents($ads['monthly_budget']);
+    $months = [date('Y-m') => 0];
+    foreach ($ads['entries'] as $entry) {
+        $month = substr((string) ($entry['date'] ?? ''), 0, 7);
+        if ($month === '') continue;
+        $months[$month] = ($months[$month] ?? 0) + money_cents((string) ($entry['amount'] ?? '0'));
+    }
+    krsort($months);
+    $list = [];
+    foreach ($months as $month => $spent) $list[] = ['month' => $month, 'budget' => $budget, 'spent' => $spent, 'balance' => $budget - $spent];
+    return $list;
+}
+
 function client_guidelines_input($input, array $categories): array
 {
     $input = is_array($input) ? $input : [];
@@ -297,6 +352,18 @@ function client_services_details(array $client, bool $showMoney): void
                     <div class="money-card"><span>We paid printer</span><strong><?= h(rupees_label($s['paid'] / 100)) ?></strong></div>
                     <div class="money-card highlight"><span>Profit</span><strong><?= h(rupees_label($s['profit'] / 100)) ?></strong></div>
                 </div>
+            <?php endif; ?>
+        <?php endif; ?>
+        <?php $ads = client_paid_ads($client);
+        if ($showMoney && in_array('digital_marketing', $categories, true) && (money_cents($ads['monthly_budget']) > 0 || $ads['entries'])): ?>
+            <h3>Paid ads · <?= h(rupees_label($ads['monthly_budget'])) ?> per month</h3>
+            <div class="table-scroll"><table><thead><tr><th>Month</th><th>Budget</th><th>Spent</th><th>Balance</th></tr></thead><tbody>
+                <?php foreach (client_paid_ads_months($ads) as $m): ?><tr><td><?= h(date('F Y', strtotime($m['month'] . '-01'))) ?></td><td><?= h(rupees_label($m['budget'] / 100)) ?></td><td><?= h(rupees_label($m['spent'] / 100)) ?></td><td><?= $m['balance'] < 0 ? 'Over by ' : '' ?><?= h(rupees_label(abs($m['balance']) / 100)) ?></td></tr><?php endforeach; ?>
+            </tbody></table></div>
+            <?php if ($ads['entries']): ?>
+                <div class="table-scroll"><table><thead><tr><th>Date</th><th>Platform</th><th>Amount</th><th>Note</th></tr></thead><tbody>
+                    <?php foreach (array_reverse($ads['entries']) as $entry): ?><tr><td><?= h(date('d M Y', strtotime((string) $entry['date']))) ?></td><td><?= h(CLIENT_AD_PLATFORMS[$entry['platform'] ?? ''] ?? '—') ?></td><td><?= h(rupees_label($entry['amount'] ?? 0)) ?></td><td class="wrap"><?= h($entry['note'] ?? '') ?></td></tr><?php endforeach; ?>
+                </tbody></table></div>
             <?php endif; ?>
         <?php endif; ?>
         <?php foreach (CLIENT_GUIDELINE_FIELDS as $service => $fields): if (!in_array($service, $categories, true) || empty($guidelines[$service])) continue; ?>

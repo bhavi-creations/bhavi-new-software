@@ -5803,3 +5803,11 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .ml-form .ml-full{grid-column:1/-1}
 .ml-form select,.ml-form input{width:100%;box-sizing:border-box}
 @media(max-width:600px){.ml-form{grid-template-columns:minmax(0,1fr)}}
+/* Digital marketing paid ads */
+.cl-ads-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.cl-ads-summary .is-over{border-color:#b42318;background:#fef3f2}
+.cl-ads-summary .is-over strong{color:#b42318}
+.cl-ads-title{margin:6px 0 8px;font-size:13px}
+.cl-ads-row{grid-template-columns:minmax(0,.9fr) minmax(0,1.2fr) minmax(0,.8fr) minmax(0,1.4fr) 32px}
+.cl-ads-months{margin-top:14px}
+@media(max-width:1200px){.cl-ads-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
