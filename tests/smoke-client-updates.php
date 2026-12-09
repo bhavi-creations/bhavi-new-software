@@ -830,7 +830,7 @@ One more thing", 'one notification per chat, showing the latest messages');
         str_contains($servicePage, 'Use animated logo</textarea>') && str_contains($servicePage, 'End card</textarea>'),
         'the shorter Intro and Outro labels show the saved guidelines');
     $clientListPage = $admin->req('add-client.php')['body'];
-    ok(preg_match('/My desk · To-do<\/span>(?:<em[^>]*>\d+<\/em>)?<\/a><p class="nav-section-title">Clients<\/p>/', $clientListPage) &&
+    ok(preg_match('/<span>To-do<\/span>(?:<em[^>]*>\d+<\/em>)?<\/a><p class="nav-section-title">Clients<\/p>/', $clientListPage) &&
         preg_match('~<a href="ongoing-work\.php"[^>]*>.*?<span>Ongoing Work</span></a><a href="add-client\.php"~s', $clientListPage) &&
         preg_match('~<h2 id="ongoing-work-heading">Ongoing Work</h2>.*<h1>Projects &amp; Clients</h1>~s', $clientListPage) &&
         str_contains($clientListPage, 'id="ongoing-client-search"') && str_contains($clientListPage, 'name="project_client"') &&
@@ -846,13 +846,13 @@ One more thing", 'one notification per chat, showing the latest messages');
     $managerList = $mgr->req($ongoingPath)['body'];
     $projectsWithWork = $admin->req('add-client.php')['body'];
     $selectedProject = $admin->req($ongoingPath)['body'];
-    ok(preg_match('~<section[^>]*id="ongoing-project"[^>]*>.*?<p class="client-project-text">Newsletter draft ready\.\s+AI-SEO audit &lt;in progress&gt;\.</p>.*?</section>~s', $projectsWithWork) &&
+    ok(!str_contains($projectsWithWork, 'class="client-project-saved"') &&
         str_contains($selectedProject, 'id="current-ongoing-work">Newsletter draft ready.') &&
         str_contains($projectsWithWork, 'href="'.$ongoingPath.'&amp;edit_work=1#ongoing-project"') &&
         str_contains($admin->req($ongoingPath.'&edit_work=1')['body'], '<details class="simple-details" open>') &&
         !str_contains($admin->req('client-profile.php?id='.$designId)['body'], 'id="ongoing-project-heading"') &&
         str_contains($managerList, 'Newsletter draft ready') && !str_contains($managerList, 'name="ongoing_project"'),
-        'Projects & Clients shows saved work at the top and opens the selected client’s editor from the Edit work link');
+        'Projects & Clients opens the selected client’s work and keeps the saved work list on the sidebar page');
     $clientProject = ['project_client'=>(string) $kc, 'ongoing_project'=>'Kiran campaign <in progress>.'] + $ongoing;
     ok($admin->post('add-client.php?project_client='.$kc, $clientProject)['status'] === 303 &&
         str_contains($client->req('client-details.php')['body'], 'Kiran campaign &lt;in progress&gt;.') &&
@@ -863,6 +863,7 @@ One more thing", 'one notification per chat, showing the latest messages');
     $savedWork = $admin->req($savedWorkPage)['body'];
     $selectedWork = $admin->req($savedWorkPath)['body'];
     ok(str_contains($savedWork, '<h1 id="ongoing-work-heading">Ongoing Work</h1>') &&
+        str_contains($savedWork, '<h3>Saved work</h3>') &&
         str_contains($savedWork, 'href="'.$savedWorkPath.'#ongoing-project"') &&
         str_contains($savedWork, 'class="client-project-text">Newsletter draft ready.') &&
         str_contains($savedWork, 'class="client-project-text">Kiran campaign') &&
@@ -1023,6 +1024,73 @@ One more thing", 'one notification per chat, showing the latest messages');
         !(int) val('SELECT COUNT(*) FROM client_monthly_reviews WHERE client_id=? AND review_month=?', [$otherReviewClientId,$reviewMonth.'-01']) &&
         str_contains($admin->req($allReviewsPath)['body'], $clientReview['feedback']),
         'Delete review removes the selected review and preserves other clients’ reviews');
+
+    echo "Repeat billing entries and saved industries\n";
+    $billingClient = [
+        'client_profile'=>'1', 'client_name'=>'Custom Industry Billing Client', 'website_url'=>'', 'industry'=>'Solar & storage',
+        'starting_date'=>'2026-09-01', 'package'=>'Main project', 'billing_cycle'=>'quarterly', 'billing_status'=>'received',
+        'team_notes'=>'Primary billing instructions', 'payment_total'=>'2000',
+        'login_username'=>'billing-example', 'login_password'=>'Secret123!', 'client_billing_entries'=>'1',
+        'billing_entries'=>[
+            ['starting_date'=>'2026-09-15', 'package'=>'Retainer renewal', 'billing_cycle'=>'quarterly', 'billing_status'=>'pending', 'team_notes'=>'Call to confirm'],
+            ['starting_date'=>'2026-10-01', 'package'=>'One-off design', 'billing_cycle'=>'one_time', 'billing_status'=>'other', 'team_notes'=>'Separate quote'],
+        ],
+    ];
+    ok($admin->post('admin-add-client.php', $billingClient)['status'] === 303, 'Add Client accepts a typed industry and multiple billing entries');
+    $billingId = (int) val('SELECT id FROM clients WHERE user_id=(SELECT id FROM users WHERE username=?)', ['billing-example']);
+    $billingEdit = 'admin-add-client.php?id='.$billingId;
+    $storedEntries = json_decode((string) val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]), true, 512, JSON_THROW_ON_ERROR);
+    $billingPage = $admin->req($billingEdit)['body'];
+    ok($storedEntries[0]['billing_status'] === 'pending' && $storedEntries[0]['starting_date'] === '2026-09-15' &&
+        $storedEntries[0]['team_notes'] === 'Call to confirm' && $storedEntries[1]['billing_status'] === 'other' &&
+        $storedEntries[1]['package'] === 'One-off design' && $storedEntries[1]['billing_cycle'] === 'one_time' &&
+        val('SELECT billing_status FROM clients WHERE id=?', [$billingId]) === 'received' &&
+        val('SELECT paid_amount FROM clients WHERE id=?', [$billingId]) === '0.00' &&
+        str_contains($billingPage, 'name="billing_entries[1][starting_date]" type="date" value="2026-10-01"') &&
+        str_contains($billingPage, '<option value="other" selected>Other</option>') &&
+        !str_contains($billingPage, '<legend>Billing cycle</legend>') && !str_contains($billingPage, 'name="billing_cycle"') &&
+        !str_contains($billingPage, 'Project / invoice name') && !str_contains($billingPage, 'name="package"') &&
+        str_contains($billingPage, 'type="hidden" name="billing_entries[1][billing_cycle]" value="one_time"') &&
+        str_contains($billingPage, 'type="hidden" name="billing_entries[1][package]" value="One-off design"'),
+        'billing status reopens with prior entry details retained');
+    $billingBrowser = new B($base); $billingBrowser->login('billing-example', 'Secret123!');
+    ok(str_contains($admin->req('admin-add-client.php')['body'], '<option value="Solar &amp; storage"></option>') &&
+        str_contains($admin->req('client-profile.php?id='.$billingId)['body'], '<dt>Industry</dt><dd>Solar &amp; storage</dd>') &&
+        str_contains($billingBrowser->req('client-details.php')['body'], 'class="pd-industry">Solar &amp; storage</p>'),
+        'saved industry is suggested on Add Client and appears on both profile views');
+    $billingClient['login_password'] = '';
+    $invalidBilling = $billingClient;
+    $invalidBilling['billing_entries'][0]['billing_status'] = 'invalid';
+    ok($admin->post($billingEdit, $invalidBilling)['status'] === 200 &&
+        json_decode((string) val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]), true) === $storedEntries,
+        'invalid billing status leaves saved entries intact');
+    $olderBillingForm = array_diff_key($billingClient, array_flip(['industry', 'billing_status', 'client_billing_entries', 'billing_entries', 'billing_cycle', 'package']));
+    ok($admin->post($billingEdit, $olderBillingForm)['status'] === 303 &&
+        val('SELECT industry FROM clients WHERE id=?', [$billingId]) === 'Solar & storage' &&
+        val('SELECT billing_status FROM clients WHERE id=?', [$billingId]) === 'received' &&
+        val('SELECT billing_cycle FROM clients WHERE id=?', [$billingId]) === 'quarterly' &&
+        val('SELECT package FROM clients WHERE id=?', [$billingId]) === 'Main project' &&
+        json_decode((string) val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]), true) === $storedEntries,
+        'submitting the older client form preserves the saved industry and billing entries');
+    unset($billingClient['billing_entries']);
+    ok($admin->post($billingEdit, $billingClient)['status'] === 303 &&
+        val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]) === null &&
+        val('SELECT package FROM clients WHERE id=?', [$billingId]) === 'Main project',
+        'removing all extra entries keeps the main billing details');
+
+    echo "Managing Director password change\n";
+    $directorDashboard = $admin->req('admin-dashboard.php')['body'];
+    ok(preg_match('~<a href="change-password\.php"[^>]*><svg[^>]*>.*?</svg><span>Change password</span></a>~s', $directorDashboard) === 1 &&
+        $admin->req('change-password.php')['status'] === 200, 'Managing Director sidebar opens Change password');
+    $directorPassword = 'Director-Updated-123!';
+    $changedPassword = $admin->post('change-password.php', ['current_password'=>'Secret123!',
+        'new_password'=>$directorPassword, 'confirm_password'=>$directorPassword]);
+    ok($changedPassword['status'] === 303 && $changedPassword['headers']['location'] === 'change-password.php' &&
+        password_verify($directorPassword, val('SELECT password_hash FROM users WHERE id=?', [$md])) &&
+        str_contains($admin->req('change-password.php')['body'], 'Password updated.'),
+        'Managing Director can change their password and continue using the portal');
+    $directorLogin = new B($base);
+    $directorLogin->login('md', $directorPassword);
 
     echo "Pages load\n";
     foreach (['admin-dashboard.php', 'client-monthly-meeting.php', 'add-client.php', 'invoices.php?add=1&type=quotation'] as $page) { $p = $admin->req($page); ok($p['status'] === 200, "MD $page"); }

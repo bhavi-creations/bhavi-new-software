@@ -6,6 +6,7 @@ require_once __DIR__.'/monthly-meeting.php';
 require_once __DIR__.'/meeting-agenda.php';
 require_once __DIR__.'/client-intake.php';
 require_once __DIR__.'/client-design.php';
+require_once __DIR__.'/client-billing.php';
 $user=require_roles(['admin','manager']);
 $id=(int)($_GET['id'] ?? 0);
 $record=$id?one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL',[$id]):null;
@@ -20,8 +21,6 @@ if (isset($_GET['meeting_check'])) {
 }
 $login=$record && $record['user_id']?one('SELECT username,credential_cipher FROM users WHERE id=?',[$record['user_id']]):null;
 $error=null;
-const CLIENT_INDUSTRIES=['Retail & shops','Manufacturing','Real estate','Healthcare & clinics','Education','Food & restaurants','Hotels & hospitality','Fashion & beauty','Automobile','Finance & insurance','IT & software','Construction','Events & entertainment','Other'];
-const CLIENT_BILLING=['monthly'=>'Monthly retainer','one_time'=>'One-time project','quarterly'=>'Quarterly'];
 const CLIENT_STATUSES=['lead'=>'Lead','active'=>'Active','on_hold'=>'On hold'];
 $managerOptions=rows("SELECT id,full_name,role FROM users WHERE role IN ('admin','manager','employee') AND account_status='active' AND deleted_at IS NULL ORDER BY full_name");
 if ($_SERVER['REQUEST_METHOD']==='POST') {
@@ -47,7 +46,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         if (!is_string($loginPassword) || ($loginPassword!=='' && (strlen($loginPassword)<8 || strlen($loginPassword)>72))) throw new InvalidArgumentException('Client password must have 8-72 characters.');
         if ($loginName!=='' && !preg_match('/^[A-Za-z0-9._ -]{3,100}$/D',$loginName)) throw new InvalidArgumentException('Client username must have 3-100 letters, numbers, spaces, dots, underscores or hyphens.');
         if (($loginName!=='' && empty($record['user_id']) && $loginPassword==='') || ($loginPassword!=='' && $loginName==='') || (!empty($record['user_id']) && $loginName==='')) throw new InvalidArgumentException('Enter the client login username and password. Existing logins require a username.');
-        $extra=['phone'=>optional_text('phone',30),'starting_date'=>optional_date('starting_date'),'package'=>optional_text('package')];
+        $extra=['phone'=>optional_text('phone',30),'starting_date'=>optional_date('starting_date')];
+        if (array_key_exists('package', $_POST)) $extra['package'] = optional_text('package');
         foreach (CLIENT_DESIGN_FIELDS as $key=>[$label,$limit]) {
             if (isset($_POST[$key])) $extra[$key]=optional_text($key,$limit);
         }
@@ -126,8 +126,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $extra['meeting_place']=optional_text('meeting_place',2048);
         }
         if (isset($_POST['client_profile'])) {
-            $industry=optional_text('industry',60);
-            if ($industry!=='' && !in_array($industry,CLIENT_INDUSTRIES,true)) throw new InvalidArgumentException('Select a valid industry.');
+            $industry = array_key_exists('industry', $_POST) ? optional_text('industry',60) : ($record['industry'] ?? '');
             $clientEmail=optional_text('email',254);
             if ($clientEmail!=='' && !filter_var($clientEmail,FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('Enter a valid client email address.');
             if (!$websiteMode) {
@@ -138,8 +137,17 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             // Account manager / lead department are no longer on the form: keep what was saved unless a value is posted.
             $accountManager=isset($_POST['account_manager_id'])?null:($record['account_manager_id']??null); if (($_POST['account_manager_id']??'')!=='') { $accountManager=positive_id($_POST['account_manager_id']); if (!in_array($accountManager,array_map('intval',array_column($managerOptions,'id')),true)) throw new InvalidArgumentException('Choose a valid account manager.'); }
             $leadDepartment=isset($_POST['lead_department_id'])?null:($record['lead_department_id']??null); if (($_POST['lead_department_id']??'')!=='') { $leadDepartment=positive_id($_POST['lead_department_id']); if (!one('SELECT id FROM departments WHERE id=? AND is_active=1',[$leadDepartment])) throw new InvalidArgumentException('Choose a valid lead department.'); }
-            $billing=is_string($_POST['billing_cycle']??null)&&isset(CLIENT_BILLING[$_POST['billing_cycle']])?$_POST['billing_cycle']:'monthly';
-            $extra+=['client_purpose'=>$clientPurpose,'industry'=>$industry,'contact_person'=>optional_text('contact_person',150),'contact_designation'=>optional_text('contact_designation',150),'whatsapp'=>optional_text('whatsapp',30),'email'=>$clientEmail,'city'=>optional_text('city',100),'gst_number'=>optional_text('gst_number',30),'address'=>optional_text('address',500),'account_manager_id'=>$accountManager,'lead_department_id'=>$leadDepartment,'billing_cycle'=>$billing,'team_notes'=>optional_text('team_notes',5000)];
+            $extra+=['client_purpose'=>$clientPurpose,'industry'=>$industry,'contact_person'=>optional_text('contact_person',150),'contact_designation'=>optional_text('contact_designation',150),'whatsapp'=>optional_text('whatsapp',30),'email'=>$clientEmail,'city'=>optional_text('city',100),'gst_number'=>optional_text('gst_number',30),'address'=>optional_text('address',500),'account_manager_id'=>$accountManager,'lead_department_id'=>$leadDepartment,'team_notes'=>optional_text('team_notes',5000)];
+            if (is_string($_POST['billing_cycle'] ?? null) && isset(CLIENT_BILLING[$_POST['billing_cycle']])) {
+                $extra['billing_cycle'] = $_POST['billing_cycle'];
+            }
+        }
+        if (array_key_exists('billing_status', $_POST)) {
+            $extra['billing_status'] = client_billing_status($_POST['billing_status']);
+        }
+        if (isset($_POST['client_billing_entries'])) {
+            $entries = client_billing_entries_input($_POST['billing_entries'] ?? []);
+            $extra['billing_entries'] = $entries ? json_encode($entries, JSON_THROW_ON_ERROR) : null;
         }
         $total=money_cents($_POST['payment_total']??($record['payment_total']??'0'));
         $extra['payment_total']=decimal_money($total);
@@ -246,7 +254,17 @@ $websitePageType=$postedCategory===null?($savedDevelopment['website']['page_type
 $selectedServices=$isPost && !$websiteCategory && isset($_POST['client_profile'])?(array)($_POST['services']??[]):explode(',',(string)($record['services']??''));
 $clientStatus=(string)$value('client_status','active'); if (!isset(CLIENT_STATUSES[$clientStatus])) $clientStatus='active';
 $clientPurpose=(string)$value('client_purpose','project'); if (!in_array($clientPurpose,['project','quotation'],true)) $clientPurpose='project';
-$billingCycle=(string)$value('billing_cycle','monthly');
+$mainBilling = [
+    'starting_date'=>$value('starting_date'), 'billing_status'=>$value('billing_status'),
+    'team_notes'=>$value('team_notes'),
+];
+$billingDraft = isset($_POST['client_billing_entries'])
+    ? ($_POST['billing_entries'] ?? [])
+    : json_decode($record['billing_entries'] ?? '', true);
+$billingEntries = is_array($billingDraft) ? array_values(array_filter($billingDraft, 'is_array')) : [];
+$industries = rows("SELECT DISTINCT TRIM(industry) AS industry FROM clients WHERE deleted_at IS NULL AND TRIM(industry)<>'' ORDER BY industry");
+$industryValue = $value('industry');
+$industryValue = is_string($industryValue) ? $industryValue : '';
 $clientName=(string)$value('client_name');
 $clientInitials=''; foreach (array_slice(preg_split('/\s+/',trim($clientName)) ?: [],0,2) as $part) $clientInitials.=mb_strtoupper(mb_substr($part,0,1));
 $departmentsList=departments();
@@ -291,7 +309,8 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <div class="emp-grid">
             <label>Business / brand name *<input id="client_name" name="client_name" value="<?= h($clientName) ?>" maxlength="150" placeholder="e.g. Santhi PVC &amp; HDPE Pipes" required data-cl-src="name"></label>
             <label>Adding this client for *<select name="client_purpose" data-client-purpose><option value="project" <?= $clientPurpose==='project'?'selected':'' ?>>Project</option><option value="quotation" <?= $clientPurpose==='quotation'?'selected':'' ?>>For quotation</option></select></label>
-            <label>Industry *<select name="industry" required data-cl-src="industry"><option value="">Select industry</option><?php foreach (CLIENT_INDUSTRIES as $industry): ?><option value="<?= h($industry) ?>" <?= (string)$value('industry')===$industry?'selected':'' ?>><?= h($industry) ?></option><?php endforeach; ?></select></label>
+            <label>Industry *<input name="industry" list="client-industries" maxlength="60" required value="<?= h($industryValue) ?>" placeholder="Enter or select an industry" data-cl-src="industry"></label>
+            <datalist id="client-industries"><?php foreach ($industries as $industry): ?><option value="<?= h($industry['industry']) ?>"></option><?php endforeach; ?></datalist>
             <label>Contact person *<input name="contact_person" maxlength="150" value="<?= h($value('contact_person')) ?>" placeholder="Full name" required></label>
             <label>Designation<input name="contact_designation" maxlength="150" value="<?= h($value('contact_designation')) ?>" placeholder="e.g. Owner, Marketing Head"></label>
             <label>Phone *<input id="phone" name="phone" type="tel" maxlength="30" value="<?= h($value('phone')) ?>" placeholder="98765 43210" required></label>
@@ -401,14 +420,15 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
     </section>
 
     <section class="emp-card" data-client-billing<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
-        <div class="emp-grid">
-            <label>Project / invoice name<input id="package" name="package" maxlength="255" value="<?= h($value('package')) ?>" placeholder="e.g. Website design"><small>Used as the default project or item name when you create this client's invoice or quotation.</small></label>
-            <label>Start date<input id="starting_date" name="starting_date" type="date" value="<?= h($value('starting_date')) ?>"<?= $clientPurpose==='project'?' required':'' ?>></label>
-        </div>
-        <fieldset class="emp-choice emp-choice-inline"><legend>Billing cycle</legend>
-            <?php foreach (CLIENT_BILLING as $k=>$l): ?><label><input type="radio" name="billing_cycle" value="<?= $k ?>" <?= $billingCycle===$k?'checked':'' ?>><span><?= h($l) ?></span></label><?php endforeach; ?>
+        <?php render_client_billing_fields($mainBilling, '', $clientPurpose === 'project'); ?>
+        <fieldset class="cl-billing-extras" data-billing-extras<?= !$websiteCategory && $clientPurpose==='quotation'?' disabled':'' ?>>
+            <div data-billing-entries>
+                <?php foreach ($billingEntries as $index=>$entry) render_client_billing_fields($entry, 'billing_entries['.$index.']'); ?>
+            </div>
+            <input type="hidden" name="client_billing_entries" value="1">
+            <template data-billing-entry-template><?php render_client_billing_fields([], 'billing_entries[__index__]'); ?></template>
+            <button type="button" class="emp-link-btn" data-add-billing-entry>+ Add another billing entry</button>
         </fieldset>
-        <label class="cl-notes">Notes for the team<textarea name="team_notes" maxlength="5000" rows="3" placeholder="Brand guidelines, preferred colours, posting schedule, special instructions…"><?= h($value('team_notes')) ?></textarea></label>
     </section>
 
     <section class="emp-card" data-client-login<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>>
@@ -528,7 +548,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     </section>
     <section class="emp-idcard cl-card-preview" aria-label="Client card preview">
         <small class="emp-idcard-label">Client card preview</small>
-        <div class="emp-idcard-person"><span class="cl-preview-initials" data-cl-out="initials"><?= h($clientInitials ?: '—') ?></span><div><strong data-cl-out="name"><?= h($clientName ?: 'Client name') ?></strong><small><span data-cl-out="industry"><?= h($value('industry') ?: 'Industry') ?></span> · <span data-cl-out="city"><?= h($value('city') ?: 'City') ?></span></small></div></div>
+        <div class="emp-idcard-person"><span class="cl-preview-initials" data-cl-out="initials"><?= h($clientInitials ?: '—') ?></span><div><strong data-cl-out="name"><?= h($clientName ?: 'Client name') ?></strong><small><span data-cl-out="industry"><?= h($industryValue ?: 'Industry') ?></span> · <span data-cl-out="city"><?= h($value('city') ?: 'City') ?></span></small></div></div>
         <div class="cl-preview-tags" data-cl-out="services">
             <?php foreach ($websiteCategory?CLIENT_DEVELOPMENT_SERVICES:CLIENT_SERVICES as $key=>$label): ?>
                 <?php if (in_array($key,$websiteCategory?$developmentSelection:$selectedServices,true)): ?><span><?= h($label) ?></span><?php endif; ?>
@@ -556,6 +576,23 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     var normalLogo = form.querySelector('[data-normal-logo]');
     var serviceSection = form.querySelector('[data-client-services]');
     var billing = form.querySelector('[data-client-billing]');
+    var billingExtras = billing.querySelector('[data-billing-extras]');
+    var billingEntries = billing.querySelector('[data-billing-entries]');
+    var billingTemplate = billing.querySelector('[data-billing-entry-template]');
+    var nextBillingIndex = billingEntries.children.length;
+    billing.querySelector('[data-add-billing-entry]').addEventListener('click', function () {
+        var row = billingTemplate.content.firstElementChild.cloneNode(true);
+        row.querySelectorAll('[name]').forEach(function (field) {
+            field.name = field.name.replace('__index__', nextBillingIndex);
+        });
+        nextBillingIndex++;
+        billingEntries.appendChild(row);
+        row.querySelector('input').focus();
+    });
+    billingEntries.addEventListener('click', function (event) {
+        var remove = event.target.closest('[data-remove-billing-entry]');
+        if (remove) remove.closest('[data-billing-entry]').remove();
+    });
     var paymentTotal = form.elements.payment_total;
     var leadSource = form.elements.lead_source;
     function updateLeadSource() {
@@ -622,6 +659,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         meetingNeedsTime();
         updatePaymentHistory();
         serviceSection.hidden = billing.hidden = !isWebsite && !isProject;
+        billingExtras.disabled = billing.hidden;
         form.querySelector('[data-client-login]').hidden = billing.hidden;
         form.elements.starting_date.required = isProject;
         paymentTotal.required = !billing.hidden;

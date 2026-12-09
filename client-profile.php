@@ -53,6 +53,7 @@ page_start('Client profile','add-client.php');
         <h2><?= h($client['client_name']) ?></h2>
         <?php if ($client['logo_path']): ?><img class="client-profile-photo" src="client-logo.php?id=<?= $id ?>" alt="<?= h($client['client_name']) ?> logo"><?php endif; ?>
         <dl class="details-list">
+            <?php if ($client['industry'] !== ''): ?><dt>Industry</dt><dd><?= h($client['industry']) ?></dd><?php endif; ?>
             <?php foreach (['client_type'=>'Type of client','phone'=>'Phone number','starting_date'=>'Starting date','ending_date'=>'Ending date','created_at'=>'Added on'] as $key=>$label): ?>
                 <dt><?= h($label) ?></dt><dd><?= h($client[$key]?:'—') ?></dd>
             <?php endforeach; ?>

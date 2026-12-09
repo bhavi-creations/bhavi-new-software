@@ -115,7 +115,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
         $adminNav = [
             '' => [
                 ['href' => $dashboard, 'label' => 'Dashboard', 'icon' => 'dashboard'],
-                ['href' => 'admin-desk.php', 'label' => 'My desk · To-do', 'icon' => 'check', 'badge' => $deskDue, 'match' => ['admin-desk.php', 'admin-todo.php']],
+                ['href' => 'admin-desk.php', 'label' => 'To-do', 'icon' => 'check', 'badge' => $deskDue, 'match' => ['admin-desk.php', 'admin-todo.php']],
             ],
             'Clients' => [
                 ['href' => 'ongoing-work.php', 'label' => 'Ongoing Work', 'icon' => 'tasks'],
@@ -164,7 +164,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
             'Settings & Tools' => [
                 ['href' => 'tools.php', 'label' => 'Tools / Apps', 'icon' => 'key'],
                 ['href' => 'references.php', 'label' => 'References', 'icon' => 'people'],
-                ['href' => 'change-password.php', 'label' => 'Settings', 'icon' => 'settings'],
+                ['href' => 'change-password.php', 'label' => 'Change password', 'icon' => 'lock'],
             ],
         ];
     }

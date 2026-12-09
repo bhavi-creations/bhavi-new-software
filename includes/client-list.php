@@ -99,7 +99,7 @@ if ($canManageProjects):
                 </form>
             </details>
         </div>
-    <?php else:
+    <?php elseif ($ongoingWorkOnly):
         $savedWork = array_filter($clients, static fn(array $client): bool => (string) $client['ongoing_project'] !== '');
     ?>
         <div class="client-project-saved">

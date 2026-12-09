@@ -78,6 +78,7 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
                     <span class="pd-logo" aria-hidden="true"><?= h($cdInitials) ?><?php if ($client['logo_path']): ?><img src="client-logo.php?id=<?= (int)$client['id'] ?>" alt="" onerror="this.remove()"><?php endif; ?></span>
                     <div>
                         <p class="pd-client-name"><?= h($cdName) ?></p>
+                        <?php if ($client['industry'] !== ''): ?><p class="pd-industry"><?= h($client['industry']) ?></p><?php endif; ?>
                         <span class="pd-status is-<?= h($cdStatusKey) ?>"><?= h($cdStatusLabel) ?></span>
                     </div>
                 </div>
