@@ -2357,7 +2357,7 @@ body[data-role="admin"] .portal-content.admin-dashboard-shell{max-width:1500px;b
 .cl-notes{margin-top:16px}
 .cl-billing-date-status {
     display:grid;
-    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-columns:repeat(3,minmax(0,1fr));
     gap:14px 16px;
 }
 .cl-billing-date-status > label,

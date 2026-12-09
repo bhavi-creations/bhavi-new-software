@@ -160,7 +160,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $entries = client_billing_entries_input($_POST['billing_entries'] ?? []);
             $extra['billing_entries'] = $entries ? json_encode($entries, JSON_THROW_ON_ERROR) : null;
         }
-        $total=money_cents($_POST['payment_total']??($record['payment_total']??'0'));
+        $total=money_cents($_POST['payment_total']??$_POST['payment_total_quote']??($record['payment_total']??'0'));
         $extra['payment_total']=decimal_money($total);
         $payments=$websiteMode?[]:($_POST['payments']??[]); $newPayments=[];
         if (!is_array($payments) || count($payments)>100) throw new InvalidArgumentException('Add up to 100 payments at a time.');
@@ -236,7 +236,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
         }
         if (isset($_POST['client_intake'])) client_save_intake($id,$name,$extra['phone'],(int) $user['id']);
-        foreach (['intro','outro'] as $type) client_upload_design_video($id,(int) $user['id'],$type,$savedDesignFiles);
+        if (array_intersect(['branding', 'digital_marketing'], $categories)) {
+            foreach (['intro','outro'] as $type) client_upload_design_video($id,(int) $user['id'],$type,$savedDesignFiles);
+        }
         db()->commit();
         flash('Client saved.'.(($_POST['after']??'')==='project'?' Now assign the first task for this client.':'')); redirect(($_POST['after']??'')==='project'?'manager-assign-work.php':'add-client.php');
     } catch (Throwable $e) {
@@ -272,7 +274,7 @@ $clientPurpose=(string)$value('client_purpose','project'); if (!in_array($client
 $billingHidden=$clientPurpose==='quotation' && $selectedCategories===['digital_marketing'];
 $mainBilling = [
     'starting_date'=>$value('starting_date'), 'billing_status'=>$value('billing_status'),
-    'team_notes'=>$value('team_notes'),
+    'amount'=>$value('payment_total_quote',$value('payment_total','0.00')), 'team_notes'=>$value('team_notes'),
 ];
 $billingDraft = isset($_POST['client_billing_entries'])
     ? ($_POST['billing_entries'] ?? [])
@@ -351,7 +353,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
             <label data-client-lead-source="reference"<?= $leadSource==='reference'?'':' hidden' ?>>Reference name<input name="referrer_name" maxlength="150" value="<?= h(is_string($referenceName)?$referenceName:'') ?>"></label>
             <label data-client-lead-source="marketing"<?= $leadSource==='marketing'?'':' hidden' ?>>Marketing person<select name="referrer_employee_id"><option value=""><?= $marketingTeam?'Choose a marketing employee':'No marketing employees available' ?></option><?= options($marketingTeam,'full_name',$value('referrer_employee_id',$savedReference['referrer_employee_id']??'')) ?></select></label>
             <label>Quoted package price (₹)<input type="number" name="quoted_price" min="0" max="9999999999.99" step="0.01" value="<?= h($value('quoted_price',$savedQuote['quoted_price']??'')) ?>"></label>
-            <label>Client agreed package price (₹)<input id="payment_total" name="payment_total" type="number" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($value('payment_total','0.00')) ?>"<?= $websiteCategory || $clientPurpose==='project'?' required':'' ?>></label>
+            <label data-client-quote-price<?= $billingHidden?'':' hidden' ?>>Client agreed package price (₹)<input type="number" name="payment_total_quote" min="0" max="9999999999.99" step="0.01" value="<?= h($value('payment_total_quote',$value('payment_total','0.00'))) ?>"<?= $billingHidden?'':' disabled' ?>></label>
             <label>Date client asked us to come<input type="date" name="intake_requested_on" value="<?= h($value('intake_requested_on',$initialVisit['requested_on']??'')) ?>"></label>
             <label>Date we visited<input type="date" name="intake_visited_on" value="<?= h($value('intake_visited_on',$initialVisit['visited_on']??'')) ?>"></label>
             <label>Who went to the meeting?<select name="intake_employee_id"><option value="">Choose a team member</option>
@@ -522,7 +524,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </fieldset>
     </section>
     <?php endforeach; ?>
-    <section class="emp-card" id="design-guidelines" data-cl-cats="branding digital_marketing printing other"<?= array_intersect(['branding','digital_marketing','printing','other'],$selectedCategories)?'':' hidden' ?>>
+    <section class="emp-card" id="design-guidelines" data-cl-cats="branding digital_marketing"<?= array_intersect(['branding','digital_marketing'],$selectedCategories)?'':' hidden' ?>>
         <h3>Design guidelines</h3>
         <p class="emp-card-sub">Employees can view these guidelines and download the brand files.</p>
         <div class="emp-grid">
@@ -704,6 +706,8 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         if (remove) remove.closest('[data-billing-entry]').remove();
     });
     var paymentTotal = form.elements.payment_total;
+    var quotePrice = form.querySelector('[data-client-quote-price]');
+    var quoteAmount = quotePrice.querySelector('input');
     var leadSource = form.elements.lead_source;
     function updateLeadSource() {
         form.querySelectorAll('[data-client-lead-source]').forEach(function (field) {
@@ -734,7 +738,11 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         var cents = 0;
         form.querySelectorAll('[data-cl-amount]:enabled').forEach(function (field) { cents += Math.round((Number(field.value) || 0) * 100); });
         var total = cents <= 999999999999 ? (cents / 100).toFixed(2) : '';
-        if (paymentTotal.value !== total) { paymentTotal.value = total; paymentTotal.dispatchEvent(new Event('change', {bubbles: true})); }
+        if (paymentTotal.value !== total) {
+            paymentTotal.value = total;
+            quoteAmount.value = total;
+            paymentTotal.dispatchEvent(new Event('change', {bubbles: true}));
+        }
     }
     // Printing: client paid / still to receive / we paid / still to pay / profit.
     function updatePrinting() {
@@ -803,7 +811,15 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         projectRequired.forEach(function (control) { control.required = marketing && isProject; });
         meetingNeedsTime();
         updatePaymentHistory();
+        var wasBillingHidden = billing.hidden;
         billing.hidden = !isProject && list.length === 1 && marketing;
+        if (wasBillingHidden !== billing.hidden) {
+            if (billing.hidden) quoteAmount.value = paymentTotal.value;
+            else paymentTotal.value = quoteAmount.value;
+        }
+        quotePrice.hidden = !billing.hidden;
+        quoteAmount.disabled = !billing.hidden;
+        paymentTotal.disabled = billing.hidden;
         billingExtras.disabled = billing.hidden;
         form.querySelector('[data-client-login]').hidden = billing.hidden;
         form.elements.starting_date.required = isProject;
@@ -827,7 +843,9 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         catBoxes.filter(function (b) { return b.checked; }).forEach(function (cb) { var s = document.createElement('span'); s.textContent = cb.nextElementSibling.textContent; tags.appendChild(s); });
     }
     form.addEventListener('input', function (event) {
-        if (event.target === paymentTotal) autoBilling = false;
+        if (event.target === paymentTotal || event.target === quoteAmount) autoBilling = false;
+        if (event.target === paymentTotal) quoteAmount.value = paymentTotal.value;
+        if (event.target === quoteAmount) paymentTotal.value = quoteAmount.value;
         if (event.target.hasAttribute('data-cl-amount')) updateTotal();
         if (event.target.hasAttribute('data-cl-print')) updatePrinting();
         if (event.target.closest('[data-cl-ads]')) updateAds();

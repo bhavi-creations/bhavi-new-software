@@ -3,6 +3,7 @@ require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/includes/finance.php';
 require_once __DIR__ . '/includes/client-development.php';
 require_once __DIR__ . '/includes/client-services.php';
+require_once __DIR__ . '/includes/client-billing.php';
 require_once __DIR__ . '/includes/monthly-meeting.php';
 require_once __DIR__ . '/includes/client-design.php';
 require_once __DIR__ . '/includes/client-extra-meeting-history.php';
@@ -25,16 +26,6 @@ if ($staff || $viewer['role']==='client') {
         $developmentServices['website']=['rate'=>null];
     }
 }
-$socialLinks=rows('SELECT platform_name,url,username,password_cipher FROM client_social_links WHERE client_id=? ORDER BY id',[$id]);
-if (!$socialLinks && $client['social_media_url']) $socialLinks[]=['platform_name'=>'Social media','url'=>$client['social_media_url']];
-
-function client_profile_link(string $url): void
-{
-    if ($url==='') { echo '—'; return; }
-    if (!in_array(strtolower((string)parse_url($url,PHP_URL_SCHEME)),['http','https'],true)) { echo h($url); return; }
-    ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer"><?= h($url) ?></a><?php
-}
-
 if ($viewer['role']==='client') {
     // Clients get their own read-only "Project details" view.
     $socialLinks=rows('SELECT id,platform_name,url,username,password_cipher FROM client_social_links WHERE client_id=? ORDER BY id',[$id]);
@@ -89,23 +80,38 @@ page_start('Client profile','add-client.php');
         <?php endif; ?>
 <?php if (($staff || $viewer['role']==='client') && !$client['user_id']): ?><section class="panel"><h2>Client login</h2><p>Login credentials have not been created yet.</p><?php if ($staff): ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>">Create client login</a><?php endif; ?></section><?php endif; ?>
 <?php if (($staff || $viewer['role']==='client') && $client['user_id']): $loginDetails=one('SELECT username,credential_cipher FROM users WHERE id=?',[$client['user_id']]); ?><section class="panel"><h2>Client login</h2><p>Username: <?= h($loginDetails['username']) ?></p><?php if ($viewer['role']==='admin'): ?><details><summary>Show password</summary><p><?= h(credential_decrypt($loginDetails['credential_cipher']) ?: 'Not available') ?></p></details><?php endif; ?></section><?php endif; ?>
-        <section class="panel">
-            <h2>Monthly work</h2>
-            <div class="money-summary">
-                <?php foreach (['monthly_reels'=>'Reels','monthly_posters'=>'Posters','monthly_carousels'=>'Carousels','monthly_blogs'=>'Blogs'] as $key=>$label): ?>
-                    <div class="money-card"><span><?= h($label) ?></span><strong><?= h($client[$key]) ?></strong></div>
-                <?php endforeach; ?>
-            </div>
-            <p><strong>Remark:</strong> <?= nl2br(h($client['monthly_work_remark']?:'No remark')) ?></p>
-        </section>
-        <section class="panel">
-            <h2>Website &amp; social links</h2>
-            <dl class="details-list">
-                <dt>Website</dt><dd><?php client_profile_link($client['website_url']); ?></dd>
-                <dt>Google Business Profile</dt><dd><?php client_profile_link($client['gmb_url']); ?></dd>
-                <?php foreach ($socialLinks as $link): ?><dt><?= h($link['platform_name']) ?></dt><dd><?php client_profile_link($link['url']); ?><?php if ($staff || $viewer['role']==='client'): ?><p>Username: <?= h($link['username']??'') ?></p><details><summary>Show password</summary><p><?= h(credential_decrypt($link['password_cipher']??null) ?: 'Not set') ?></p></details><?php endif; ?></dd><?php endforeach; ?>
-            </dl>
-        </section>
+        <?php if ($staff):
+            $billingRows = [[
+                'starting_date' => $client['starting_date'] ?? '',
+                'billing_status' => $client['billing_status'] ?? '',
+                'amount' => $client['payment_total'] ?? '',
+            ]];
+            $savedBillingRows = json_decode((string) ($client['billing_entries'] ?? ''), true);
+            if (is_array($savedBillingRows)) {
+                foreach ($savedBillingRows as $billingRow) if (is_array($billingRow)) $billingRows[] = $billingRow;
+            }
+        ?>
+            <section class="panel">
+                <h2>Billing</h2>
+                <div class="table-scroll"><table>
+                    <thead><tr><th>Date</th><th>Billing status</th><th>Amount</th></tr></thead>
+                    <tbody>
+                        <?php foreach ($billingRows as $billingRow): ?>
+                            <?php
+                            $billingDate = is_string($billingRow['starting_date'] ?? null) && $billingRow['starting_date'] !== '' ? $billingRow['starting_date'] : '—';
+                            $billingStatus = is_string($billingRow['billing_status'] ?? null) ? (CLIENT_BILLING_STATUSES[$billingRow['billing_status']] ?? '—') : '—';
+                            $billingAmount = is_scalar($billingRow['amount'] ?? null) && (string) $billingRow['amount'] !== '' ? money_label((string) $billingRow['amount']) : '—';
+                            ?>
+                            <tr>
+                                <td><?= h($billingDate) ?></td>
+                                <td><?= h($billingStatus) ?></td>
+                                <td><?= h($billingAmount) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table></div>
+            </section>
+        <?php endif; ?>
         <?php if ($staff): ?>
             <section class="panel">
                 <h2>Client payments</h2>

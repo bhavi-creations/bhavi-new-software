@@ -611,7 +611,8 @@ One more thing", 'one notification per chat, showing the latest messages');
         str_contains($clientIntake, date('j M Y', strtotime($intake['intake_visited_on']))) &&
         str_contains($clientIntake, '<dd>₹35,000</dd>') && str_contains($clientIntake, '<dd>₹28,000.50</dd>') &&
         str_contains($directorIntake, '<dd>Kiran Foods</dd>') && str_contains($directorIntake, 'Lead handoff &lt;internal&gt;') &&
-        str_contains($clientIntake, 'Lead handoff &lt;internal&gt;') && !str_contains($clientIntake, 'Private-only team note'),
+        str_contains($clientIntake, 'Lead handoff &lt;internal&gt;') && !str_contains($clientIntake, 'Private-only team note') &&
+        !str_contains($directorIntake, '<h2>Monthly work</h2>') && !str_contains($directorIntake, '<h2>Website &amp; social links</h2>'),
         'Add Client’s lead source, referral, meeting attendees, dates, prices and lead notes are visible in both profiles');
     $otherIntake = $client->req('client-details.php?id='.$designId)['body'];
     ok(!str_contains($otherIntake, '<dd>₹35,000</dd>') && !str_contains($otherIntake, 'Lead handoff'),
@@ -1032,8 +1033,8 @@ One more thing", 'one notification per chat, showing the latest messages');
         'team_notes'=>'Primary billing instructions', 'payment_total'=>'2000', 'client_status'=>'paused',
         'login_username'=>'billing-example', 'login_password'=>'Secret123!', 'client_billing_entries'=>'1',
         'billing_entries'=>[
-            ['starting_date'=>'2026-09-15', 'package'=>'Retainer renewal', 'billing_cycle'=>'quarterly', 'billing_status'=>'pending', 'team_notes'=>'Call to confirm'],
-            ['starting_date'=>'2026-10-01', 'package'=>'One-off design', 'billing_cycle'=>'one_time', 'billing_status'=>'other', 'team_notes'=>'Separate quote'],
+            ['starting_date'=>'2026-09-15', 'package'=>'Retainer renewal', 'billing_cycle'=>'quarterly', 'billing_status'=>'pending', 'amount'=>'1500', 'team_notes'=>'Call to confirm'],
+            ['starting_date'=>'2026-10-01', 'package'=>'One-off design', 'billing_cycle'=>'one_time', 'billing_status'=>'other', 'amount'=>'750.50', 'team_notes'=>'Separate quote'],
         ],
     ];
     ok($admin->post('admin-add-client.php', $billingClient)['status'] === 303, 'Add Client accepts a typed industry and multiple billing entries');
@@ -1043,10 +1044,13 @@ One more thing", 'one notification per chat, showing the latest messages');
     $billingPage = $admin->req($billingEdit)['body'];
     ok($storedEntries[0]['billing_status'] === 'pending' && $storedEntries[0]['starting_date'] === '2026-09-15' &&
         $storedEntries[0]['team_notes'] === 'Call to confirm' && $storedEntries[1]['billing_status'] === 'other' &&
+        $storedEntries[0]['amount'] === '1500.00' && $storedEntries[1]['amount'] === '750.50' &&
         $storedEntries[1]['package'] === 'One-off design' && $storedEntries[1]['billing_cycle'] === 'one_time' &&
         val('SELECT billing_status FROM clients WHERE id=?', [$billingId]) === 'received' &&
         val('SELECT paid_amount FROM clients WHERE id=?', [$billingId]) === '0.00' &&
         str_contains($billingPage, 'name="billing_entries[1][starting_date]" type="date" value="2026-10-01"') &&
+        str_contains($billingPage, 'name="billing_entries[1][amount]"') &&
+        str_contains($billingPage, 'id="payment_total"') &&
         str_contains($billingPage, '<option value="other" selected>Other</option>') &&
         !str_contains($billingPage, '<legend>Billing cycle</legend>') && !str_contains($billingPage, 'name="billing_cycle"') &&
         !str_contains($billingPage, 'Project / invoice name') && !str_contains($billingPage, 'name="package"') &&
@@ -1064,18 +1068,23 @@ One more thing", 'one notification per chat, showing the latest messages');
         str_contains($clientDirectory, 'data-client-id="'.$billingId.'" data-status="paused"') &&
         str_contains($clientDirectory, 'class="badge client-status is-paused">Paused</span>'),
         'Paused saves in Add Client and appears in the directory status');
-    ok(preg_match('~<div class="client-list-controls">.*?<select id="client-list-client".*?<select id="client-list-status".*?<a class="button" href="admin-add-client\.php">\+ Add client</a>~s', $clientDirectory) === 1 &&
+    ok(preg_match('~<div class="client-list-controls">.*?<select id="client-list-client".*?<select id="client-list-category".*?<option value="branding">Branding</option>.*?<option value="digital_marketing">Digital Marketing</option>.*?<option value="website">Website</option>.*?<option value="mobile_app">App</option>.*?<option value="software">Software</option>.*?<option value="printing">Printing</option>.*?<option value="other">Other</option>.*?<select id="client-list-status".*?<a class="button" href="admin-add-client\.php">\+ Add client</a>~s', $clientDirectory) === 1 &&
         str_contains($clientDirectory, '<option value="active" selected>Active</option>') &&
         str_contains($clientDirectory, '<option value="on_hold">On hold</option>') &&
         str_contains($clientDirectory, '<option value="paused">Paused</option>') &&
         !str_contains($clientDirectory, 'id="clientSearch"'),
-        'the client and status dropdowns share the Add client row with Active selected');
+        'the client, category and status dropdowns share the Add client row with Active selected');
     $billingClient['login_password'] = '';
     $invalidBilling = $billingClient;
     $invalidBilling['billing_entries'][0]['billing_status'] = 'invalid';
     ok($admin->post($billingEdit, $invalidBilling)['status'] === 200 &&
         json_decode((string) val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]), true) === $storedEntries,
         'invalid billing status leaves saved entries intact');
+    $invalidBillingAmount = $billingClient;
+    $invalidBillingAmount['billing_entries'][0]['amount'] = 'not-an-amount';
+    ok($admin->post($billingEdit, $invalidBillingAmount)['status'] === 200 &&
+        json_decode((string) val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]), true) === $storedEntries,
+        'invalid billing amount leaves saved entries intact');
     $olderBillingForm = array_diff_key($billingClient, array_flip(['industry', 'billing_status', 'client_billing_entries', 'billing_entries', 'billing_cycle', 'package', 'client_status']));
     ok($admin->post($billingEdit, $olderBillingForm)['status'] === 303 &&
         val('SELECT industry FROM clients WHERE id=?', [$billingId]) === 'Solar & storage' &&

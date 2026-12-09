@@ -192,6 +192,15 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
             </select>
         </div>
         <div class="field">
+            <label for="client-list-category">Category</label>
+            <select id="client-list-category" aria-controls="clientTable">
+                <option value="">All categories</option>
+                <?php foreach (CLIENT_CATEGORIES as $key=>$label): ?>
+                    <option value="<?= h($key) ?>"><?= h($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="field">
             <label for="client-list-status">Status</label>
             <select id="client-list-status" aria-controls="clientTable">
                 <?php foreach (CLIENT_STATUSES as $key=>$label): ?>
@@ -215,10 +224,11 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
             <tbody>
                 <?php if (!$clients) empty_row(is_staff() ? 7 : 5); foreach ($clients as $client):
                     $clientId = (int) $client['id'];
+                    $clientCategoryKeys = client_categories($client);
                     $ongoingProject = (string) $client['ongoing_project'];
                     [$clStatusKey,$clStatusLabel] = client_status_info($client);
                 ?>
-                <tr data-client-id="<?= $clientId ?>" data-status="<?= h($clStatusKey) ?>">
+                <tr data-client-id="<?= $clientId ?>" data-status="<?= h($clStatusKey) ?>" data-categories="<?= h(implode(',', $clientCategoryKeys)) ?>">
                     <td><?php if ($client['logo_path']): ?><img class="client-logo" src="client-logo.php?id=<?= $clientId ?>" alt="<?= h($client['client_name']) ?> logo"><?php else: ?>—<?php endif; ?></td>
                     <td class="cl-list-name"><strong><?= h($client['client_name']) ?></strong><?php if ($client['website_url']): ?><a href="<?= h($client['website_url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($client['website_url']) ?></a><?php endif; ?><?php if (client_package_name($client) !== '' && is_staff()): ?><small><?= h($client['package']) ?></small><?php endif; ?></td>
                     <td><span class="cs-chips cl-list-cats"><?php foreach (client_categories($client) as $categoryKey): ?><span><?= h(CLIENT_CATEGORIES[$categoryKey]) ?></span><?php endforeach; ?></span></td>
@@ -252,6 +262,7 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
 <script>
 (() => {
     const client = document.getElementById('client-list-client');
+    const category = document.getElementById('client-list-category');
     const status = document.getElementById('client-list-status');
     const table = document.getElementById('clientTable');
     const count = document.getElementById('client-list-count');
@@ -263,6 +274,7 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
         let visible = 0;
         rows.forEach(row => {
             const matches = (!client.value || row.dataset.clientId === client.value) &&
+                (!category.value || row.dataset.categories.split(',').includes(category.value)) &&
                 (!status.value || row.dataset.status === status.value);
             row.hidden = !matches;
             if (matches) visible++;
@@ -280,6 +292,7 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
         if (status.value && client.value && selectedClientStatus() !== status.value) client.value = '';
         filterClients();
     });
+    category.addEventListener('change', filterClients);
     filterClients();
 })();
 </script>

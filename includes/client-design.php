@@ -38,6 +38,7 @@ function client_design_assets(int $clientId): array
 
 function client_design_details(array $client): void
 {
+    if (!array_intersect(['branding', 'digital_marketing'], client_categories($client))) return;
     $assets = client_design_assets((int) $client['id']);
     ?>
     <section class="panel">
