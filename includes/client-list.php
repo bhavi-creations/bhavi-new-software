@@ -178,12 +178,29 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
 <?php if ($canManageProjects): ?><div class="page-heading"><h1>Projects &amp; Clients</h1></div><?php endif; ?>
 <div class="toolbar">
     <p class="muted">Client details are shared with your team.</p>
-    <?php if (is_staff()): ?><a class="button" href="admin-add-client.php">+ Add client</a><?php endif; ?>
 </div>
 <section class="panel">
-    <div class="client-search">
-        <input type="search" id="clientSearch" placeholder="Search clients by name, website, status or package..." aria-label="Search clients" autocomplete="off">
-        <span class="muted" id="clientSearchCount"></span>
+    <div class="client-list-controls">
+        <div class="field">
+            <label for="client-list-client">Client</label>
+            <select id="client-list-client" aria-controls="clientTable">
+                <option value="">All clients</option>
+                <?php foreach ($clients as $client): ?>
+                    <option value="<?= (int) $client['id'] ?>" data-status="<?= h(client_status_info($client)[0]) ?>"><?= h($client['client_name']) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="field">
+            <label for="client-list-status">Status</label>
+            <select id="client-list-status" aria-controls="clientTable">
+                <?php foreach (CLIENT_STATUSES as $key=>$label): ?>
+                    <option value="<?= h($key) ?>"<?= $key === 'active' ? ' selected' : '' ?>><?= h($label) ?></option>
+                <?php endforeach; ?>
+                <option value="">All statuses</option>
+            </select>
+        </div>
+        <?php if (is_staff()): ?><a class="button" href="admin-add-client.php">+ Add client</a><?php endif; ?>
+        <span class="muted" id="client-list-count" role="status"></span>
     </div>
     <div class="table-scroll client-table-scroll">
         <table id="clientTable">
@@ -200,7 +217,7 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
                     $ongoingProject = (string) $client['ongoing_project'];
                     [$clStatusKey,$clStatusLabel] = client_status_info($client);
                 ?>
-                <tr>
+                <tr data-client-id="<?= $clientId ?>" data-status="<?= h($clStatusKey) ?>">
                     <td><?php if ($client['logo_path']): ?><img class="client-logo" src="client-logo.php?id=<?= $clientId ?>" alt="<?= h($client['client_name']) ?> logo"><?php else: ?>—<?php endif; ?></td>
                     <td><?= h($client['client_name']) ?></td>
                     <td><span class="badge client-status is-<?= h($clStatusKey) ?>"><?= h($clStatusLabel) ?></span></td>
@@ -229,28 +246,43 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
                     </div></td>
                 </tr>
                 <?php endforeach; ?>
-                <tr class="client-no-match" hidden><td colspan="<?= is_staff() ? 10 : 5 ?>" class="empty">No clients match your search.</td></tr>
+                <tr class="client-no-match" hidden><td colspan="<?= is_staff() ? 10 : 5 ?>" class="empty">No clients match the selected filters.</td></tr>
             </tbody>
         </table>
     </div>
 </section>
 <script>
 (() => {
-    const search = document.getElementById('clientSearch');
+    const client = document.getElementById('client-list-client');
+    const status = document.getElementById('client-list-status');
     const table = document.getElementById('clientTable');
-    const count = document.getElementById('clientSearchCount');
+    const count = document.getElementById('client-list-count');
     const noMatch = table.querySelector('.client-no-match');
-    const rows = Array.from(table.tBodies[0].rows).filter(row => row !== noMatch && !row.querySelector('td.empty'));
-    search.addEventListener('input', () => {
-        const query = search.value.trim().toLowerCase();
+    const rows = table.tBodies[0].querySelectorAll('[data-client-id]');
+    const selectedClientStatus = () => client.selectedOptions[0]?.dataset.status;
+
+    function filterClients() {
         let visible = 0;
         rows.forEach(row => {
-            row.hidden = !row.textContent.toLowerCase().includes(query);
-            if (!row.hidden) visible++;
+            const matches = (!client.value || row.dataset.clientId === client.value) &&
+                (!status.value || row.dataset.status === status.value);
+            row.hidden = !matches;
+            if (matches) visible++;
         });
         noMatch.hidden = visible > 0 || !rows.length;
-        count.textContent = query ? visible + ' of ' + rows.length + ' clients' : '';
+        count.textContent = rows.length ? visible + (visible === 1 ? ' client' : ' clients') : '';
+    }
+
+    client.addEventListener('change', () => {
+        const pickedStatus = selectedClientStatus();
+        if (status.value && pickedStatus) status.value = pickedStatus;
+        filterClients();
     });
+    status.addEventListener('change', () => {
+        if (status.value && client.value && selectedClientStatus() !== status.value) client.value = '';
+        filterClients();
+    });
+    filterClients();
 })();
 </script>
 <?php foreach ($clients as $client) {

@@ -116,13 +116,14 @@ function employees(): array
 {
     return rows("SELECT u.id,u.full_name,u.email,u.username,u.account_status,u.avatar_path,u.created_at,ep.role_title,ep.designation,ep.joining_date,ep.department_id,d.name AS department_name,d.code AS department_code FROM users u JOIN employee_profiles ep ON ep.user_id=u.id JOIN departments d ON d.id=ep.department_id WHERE u.role='employee' AND u.deleted_at IS NULL ORDER BY u.full_name");
 }
-/** Client status as picked in the client form: ['active','Active'], ['lead','Lead'], ['on_hold','On hold'] or ['inactive','Inactive']. */
+const CLIENT_STATUSES = ['active' => 'Active', 'on_hold' => 'On hold', 'paused' => 'Paused', 'lead' => 'Lead'];
+
+/** Client project status, with Inactive reserved for an unavailable client account. */
 function client_status_info(array $client): array
 {
     if (array_key_exists('is_active', $client) && !(int) $client['is_active']) return ['inactive', 'Inactive'];
     $key = (string) ($client['client_status'] ?? 'active');
-    $labels = ['lead' => 'Lead', 'active' => 'Active', 'on_hold' => 'On hold'];
-    return isset($labels[$key]) ? [$key, $labels[$key]] : ['active', 'Active'];
+    return isset(CLIENT_STATUSES[$key]) ? [$key, CLIENT_STATUSES[$key]] : ['active', 'Active'];
 }
 /**
  * Package name safe to show to a client: '' when the Package field holds an amount (e.g. "200000", "₹50,000"),

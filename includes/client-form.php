@@ -21,7 +21,6 @@ if (isset($_GET['meeting_check'])) {
 }
 $login=$record && $record['user_id']?one('SELECT username,credential_cipher FROM users WHERE id=?',[$record['user_id']]):null;
 $error=null;
-const CLIENT_STATUSES=['lead'=>'Lead','active'=>'Active','on_hold'=>'On hold'];
 $managerOptions=rows("SELECT id,full_name,role FROM users WHERE role IN ('admin','manager','employee') AND account_status='active' AND deleted_at IS NULL ORDER BY full_name");
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     check_csrf(); $savedFile=null; $savedDesignFiles=[];
@@ -132,8 +131,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             if (!$websiteMode) {
                 $services=$_POST['services']??[];
                 $extra['services']=implode(',',array_intersect(array_keys(CLIENT_SERVICES),is_array($services)?array_filter($services,'is_string'):[]));
-                $extra['client_status']=is_string($_POST['client_status']??null)&&isset(CLIENT_STATUSES[$_POST['client_status']])?$_POST['client_status']:'active';
             }
+            $postedStatus = $_POST['client_status'] ?? null;
+            if (is_string($postedStatus) && isset(CLIENT_STATUSES[$postedStatus])) $extra['client_status'] = $postedStatus;
             // Account manager / lead department are no longer on the form: keep what was saved unless a value is posted.
             $accountManager=isset($_POST['account_manager_id'])?null:($record['account_manager_id']??null); if (($_POST['account_manager_id']??'')!=='') { $accountManager=positive_id($_POST['account_manager_id']); if (!in_array($accountManager,array_map('intval',array_column($managerOptions,'id')),true)) throw new InvalidArgumentException('Choose a valid account manager.'); }
             $leadDepartment=isset($_POST['lead_department_id'])?null:($record['lead_department_id']??null); if (($_POST['lead_department_id']??'')!=='') { $leadDepartment=positive_id($_POST['lead_department_id']); if (!one('SELECT id FROM departments WHERE id=? AND is_active=1',[$leadDepartment])) throw new InvalidArgumentException('Choose a valid lead department.'); }
@@ -252,7 +252,7 @@ $developmentValue=static function (string $key,string $field) use ($developmentD
 $developmentPresets=client_development_presets();
 $websitePageType=$postedCategory===null?($savedDevelopment['website']['page_type']??''):($_POST['website_page_type']??'');
 $selectedServices=$isPost && !$websiteCategory && isset($_POST['client_profile'])?(array)($_POST['services']??[]):explode(',',(string)($record['services']??''));
-$clientStatus=(string)$value('client_status','active'); if (!isset(CLIENT_STATUSES[$clientStatus])) $clientStatus='active';
+$clientStatus=$value('client_status','active'); if (!is_string($clientStatus) || !isset(CLIENT_STATUSES[$clientStatus])) $clientStatus='active';
 $clientPurpose=(string)$value('client_purpose','project'); if (!in_array($clientPurpose,['project','quotation'],true)) $clientPurpose='project';
 $mainBilling = [
     'starting_date'=>$value('starting_date'), 'billing_status'=>$value('billing_status'),
@@ -541,11 +541,11 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
             <button type="button" class="emp-btn emp-btn-outline emp-btn-sm" data-cl-logo-btn>Upload logo</button>
         </div>
     </div>
-    <fieldset class="cl-normal-fields" data-normal-only<?= $websiteCategory?' hidden disabled':'' ?>>
     <section class="emp-card cl-status-card">
         <p class="emp-label">Client status</p>
         <div class="cl-segment" role="radiogroup" aria-label="Client status"><?php foreach (CLIENT_STATUSES as $k=>$l): ?><label><input type="radio" name="client_status" value="<?= $k ?>" <?= $clientStatus===$k?'checked':'' ?>><span><?= h($l) ?></span></label><?php endforeach; ?></div>
     </section>
+    <fieldset class="cl-normal-fields" data-normal-only<?= $websiteCategory?' hidden disabled':'' ?>>
     <section class="emp-idcard cl-card-preview" aria-label="Client card preview">
         <small class="emp-idcard-label">Client card preview</small>
         <div class="emp-idcard-person"><span class="cl-preview-initials" data-cl-out="initials"><?= h($clientInitials ?: '—') ?></span><div><strong data-cl-out="name"><?= h($clientName ?: 'Client name') ?></strong><small><span data-cl-out="industry"><?= h($industryValue ?: 'Industry') ?></span> · <span data-cl-out="city"><?= h($value('city') ?: 'City') ?></span></small></div></div>

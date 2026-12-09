@@ -1029,7 +1029,7 @@ One more thing", 'one notification per chat, showing the latest messages');
     $billingClient = [
         'client_profile'=>'1', 'client_name'=>'Custom Industry Billing Client', 'website_url'=>'', 'industry'=>'Solar & storage',
         'starting_date'=>'2026-09-01', 'package'=>'Main project', 'billing_cycle'=>'quarterly', 'billing_status'=>'received',
-        'team_notes'=>'Primary billing instructions', 'payment_total'=>'2000',
+        'team_notes'=>'Primary billing instructions', 'payment_total'=>'2000', 'client_status'=>'paused',
         'login_username'=>'billing-example', 'login_password'=>'Secret123!', 'client_billing_entries'=>'1',
         'billing_entries'=>[
             ['starting_date'=>'2026-09-15', 'package'=>'Retainer renewal', 'billing_cycle'=>'quarterly', 'billing_status'=>'pending', 'team_notes'=>'Call to confirm'],
@@ -1058,16 +1058,29 @@ One more thing", 'one notification per chat, showing the latest messages');
         str_contains($admin->req('client-profile.php?id='.$billingId)['body'], '<dt>Industry</dt><dd>Solar &amp; storage</dd>') &&
         str_contains($billingBrowser->req('client-details.php')['body'], 'class="pd-industry">Solar &amp; storage</p>'),
         'saved industry is suggested on Add Client and appears on both profile views');
+    $clientDirectory = $admin->req('add-client.php')['body'];
+    ok(val('SELECT client_status FROM clients WHERE id=?', [$billingId]) === 'paused' &&
+        str_contains($billingPage, 'name="client_status" value="paused" checked') &&
+        str_contains($clientDirectory, 'data-client-id="'.$billingId.'" data-status="paused"') &&
+        str_contains($clientDirectory, 'class="badge client-status is-paused">Paused</span>'),
+        'Paused saves in Add Client and appears in the directory status');
+    ok(preg_match('~<div class="client-list-controls">.*?<select id="client-list-client".*?<select id="client-list-status".*?<a class="button" href="admin-add-client\.php">\+ Add client</a>~s', $clientDirectory) === 1 &&
+        str_contains($clientDirectory, '<option value="active" selected>Active</option>') &&
+        str_contains($clientDirectory, '<option value="on_hold">On hold</option>') &&
+        str_contains($clientDirectory, '<option value="paused">Paused</option>') &&
+        !str_contains($clientDirectory, 'id="clientSearch"'),
+        'the client and status dropdowns share the Add client row with Active selected');
     $billingClient['login_password'] = '';
     $invalidBilling = $billingClient;
     $invalidBilling['billing_entries'][0]['billing_status'] = 'invalid';
     ok($admin->post($billingEdit, $invalidBilling)['status'] === 200 &&
         json_decode((string) val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]), true) === $storedEntries,
         'invalid billing status leaves saved entries intact');
-    $olderBillingForm = array_diff_key($billingClient, array_flip(['industry', 'billing_status', 'client_billing_entries', 'billing_entries', 'billing_cycle', 'package']));
+    $olderBillingForm = array_diff_key($billingClient, array_flip(['industry', 'billing_status', 'client_billing_entries', 'billing_entries', 'billing_cycle', 'package', 'client_status']));
     ok($admin->post($billingEdit, $olderBillingForm)['status'] === 303 &&
         val('SELECT industry FROM clients WHERE id=?', [$billingId]) === 'Solar & storage' &&
         val('SELECT billing_status FROM clients WHERE id=?', [$billingId]) === 'received' &&
+        val('SELECT client_status FROM clients WHERE id=?', [$billingId]) === 'paused' &&
         val('SELECT billing_cycle FROM clients WHERE id=?', [$billingId]) === 'quarterly' &&
         val('SELECT package FROM clients WHERE id=?', [$billingId]) === 'Main project' &&
         json_decode((string) val('SELECT billing_entries FROM clients WHERE id=?', [$billingId]), true) === $storedEntries,

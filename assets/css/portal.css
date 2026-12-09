@@ -2401,6 +2401,7 @@ body[data-role="admin"] .portal-content.admin-dashboard-shell{max-width:1500px;b
 .cl-page [data-website-logo] .emp-photo{width:64px;height:64px;margin:0}
 .cl-status-card{display:grid;gap:10px}
 .cl-segment{display:grid;grid-template-columns:repeat(3,1fr);padding:4px;border-radius:12px;background:#edf2fb}
+.cl-status-card .cl-segment{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cl-segment label{display:block!important}
 .cl-segment input{position:absolute;opacity:0;pointer-events:none}
 .cl-segment span{display:block;padding:9px 6px;border-radius:9px;color:var(--emp-muted);font-size:12.5px;font-weight:600;text-align:center;cursor:pointer}
@@ -4481,6 +4482,7 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
 .client-status.is-active{background:#e4f2e9;color:#07563f}
 .client-status.is-lead{background:#e7efff;color:#1e40af}
 .client-status.is-on_hold{background:#fff1dc;color:#9a5b00}
+.client-status.is-paused{background:#eeeafa;color:#62448a}
 .client-status.is-inactive{background:#eef0f3;color:#5b6474}
 
 /* ===== My desk (admin) - everything lives inside .to-do-section ===== */
@@ -4869,10 +4871,12 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
     max-width: 240px;
 }
 
-/* Clients list: search + always-visible horizontal scrollbar */
-.client-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
-.client-search input{flex:1;min-width:220px;max-width:460px;padding:10px 14px;border:1px solid #d7deea;border-radius:10px;font:inherit;background:#fff}
-.client-search input:focus{outline:none;border-color:#1659ad;box-shadow:0 0 0 3px rgba(22,89,173,.15)}
+/* Client directory filters and table */
+.client-list-controls{display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.client-list-controls .field{flex:0 1 160px;min-width:0}
+.client-list-controls .field:first-child{flex:1 1 200px;max-width:400px}
+.client-list-controls .button{margin-top:0}
+.client-list-controls [role="status"]{align-self:center;font-size:13px}
 .client-table-scroll{max-height:calc(100vh - 220px);overflow:auto}
 .client-table-scroll thead th{position:sticky;top:0;z-index:2}
 .client-table-scroll tr[hidden]{display:none}
