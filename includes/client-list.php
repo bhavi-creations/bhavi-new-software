@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/layout.php';
 require_once __DIR__.'/finance.php';
+require_once __DIR__.'/client-services.php';
 $user = require_roles();
 $ongoingWorkOnly = $ongoingWorkOnly ?? false;
 $canManageProjects = $user['role'] === 'admin' && empty($user['real_role']);
@@ -205,23 +206,23 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
     <div class="table-scroll client-table-scroll">
         <table id="clientTable">
             <thead><tr>
-                <th>Logo</th><th>Client name</th><th>Status</th><th>Website</th>
+                <th>Logo</th><th>Client name</th><th>Category</th><th>Status</th>
                 <?php if (is_staff()): ?>
-                    <th>Ongoing Work</th><th>Remaining</th><th>Package</th><th>Total payment</th><th>Paid</th>
+                    <th>Ongoing Work</th><th>Billing</th>
                 <?php endif; ?>
                 <th>Actions</th>
             </tr></thead>
             <tbody>
-                <?php if (!$clients) empty_row(is_staff() ? 10 : 5); foreach ($clients as $client):
+                <?php if (!$clients) empty_row(is_staff() ? 7 : 5); foreach ($clients as $client):
                     $clientId = (int) $client['id'];
                     $ongoingProject = (string) $client['ongoing_project'];
                     [$clStatusKey,$clStatusLabel] = client_status_info($client);
                 ?>
                 <tr data-client-id="<?= $clientId ?>" data-status="<?= h($clStatusKey) ?>">
                     <td><?php if ($client['logo_path']): ?><img class="client-logo" src="client-logo.php?id=<?= $clientId ?>" alt="<?= h($client['client_name']) ?> logo"><?php else: ?>—<?php endif; ?></td>
-                    <td><?= h($client['client_name']) ?></td>
-                    <td><span class="badge client-status is-<?= h($clStatusKey) ?>"><?= h($clStatusLabel) ?></span></td>
-                    <td><?php if ($client['website_url']): ?><a href="<?= h($client['website_url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($client['website_url']) ?></a><?php else: ?>—<?php endif; ?></td>
+                    <td class="cl-list-name"><strong><?= h($client['client_name']) ?></strong><?php if ($client['website_url']): ?><a href="<?= h($client['website_url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($client['website_url']) ?></a><?php endif; ?><?php if (client_package_name($client) !== '' && is_staff()): ?><small><?= h($client['package']) ?></small><?php endif; ?></td>
+                    <td><span class="cs-chips cl-list-cats"><?php foreach (client_categories($client) as $categoryKey): ?><span><?= h(CLIENT_CATEGORIES[$categoryKey]) ?></span><?php endforeach; ?></span></td>
+                    <td><span class="badge client-status is-<?= h($clStatusKey) ?>"><?= h($clStatusLabel) ?></span><?php if (is_staff() && !empty($client['status_remark'])): ?><small class="cl-list-remark"><?= h($client['status_remark']) ?></small><?php endif; ?></td>
                     <?php if (is_staff()): ?>
                         <td>
                             <?php if ($ongoingProject !== ''): ?>
@@ -231,10 +232,7 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
                                 <a href="add-client.php?project_client=<?= $clientId ?><?= $ongoingProject === '' ? '' : '&amp;edit_work=1' ?>#ongoing-project" aria-label="<?= $ongoingProject === '' ? 'Add work for ' : 'Edit work for ' ?><?= h($client['client_name']) ?>"><?= $ongoingProject === '' ? '+ Add work' : 'Edit work' ?></a>
                             <?php endif; ?>
                         </td>
-                        <td><?= h(money_label($client['remaining_amount'])) ?></td>
-                        <td><?= h($client['package']) ?></td>
-                        <td><?= h(money_label($client['payment_total'])) ?></td>
-                        <td><?= h(money_label($client['paid_amount'])) ?></td>
+                        <td><dl class="cl-list-billing"><dt>Total</dt><dd><?= h(rupees_label($client['payment_total'])) ?></dd><dt>Paid</dt><dd><?= h(rupees_label($client['paid_amount'])) ?></dd><dt>Remaining</dt><dd class="is-due"><?= h(rupees_label($client['remaining_amount'])) ?></dd></dl></td>
                     <?php endif; ?>
                     <td><div class="actions">
                         <a class="button secondary" href="client-profile.php?id=<?= $clientId ?>">Profile</a>
@@ -246,7 +244,7 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
                     </div></td>
                 </tr>
                 <?php endforeach; ?>
-                <tr class="client-no-match" hidden><td colspan="<?= is_staff() ? 10 : 5 ?>" class="empty">No clients match the selected filters.</td></tr>
+                <tr class="client-no-match" hidden><td colspan="<?= is_staff() ? 7 : 5 ?>" class="empty">No clients match the selected filters.</td></tr>
             </tbody>
         </table>
     </div>

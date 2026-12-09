@@ -2,6 +2,7 @@
 require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/includes/finance.php';
 require_once __DIR__ . '/includes/client-development.php';
+require_once __DIR__ . '/includes/client-services.php';
 require_once __DIR__ . '/includes/monthly-meeting.php';
 require_once __DIR__ . '/includes/client-design.php';
 require_once __DIR__ . '/includes/client-extra-meeting-history.php';
@@ -79,6 +80,7 @@ page_start('Client profile','add-client.php');
             <?php extra_meeting_history($id, empty($viewer['real_role'])); ?>
         </section>
         <?php client_design_details($client); ?>
+        <?php if ($staff) client_services_details($client, $viewer['role'] === 'admin' || $viewer['role'] === 'manager'); ?>
         <?php if ($developmentServices): ?>
             <section class="panel" aria-labelledby="development-services-heading">
                 <h2 id="development-services-heading">Development services</h2>

@@ -4,7 +4,9 @@ require_once __DIR__ . '/includes/layout.php';
 $user = require_roles(['admin']);
 if (!empty($user['real_role'])) fail(403, 'Only the Managing Director can give access.');
 $error = null;
-$features = page_access_features();
+$adminScope = admin_scope($user);
+// A limited MD login (Login 1 / Login 2) can give only the pages it can open itself.
+$features = array_filter(page_access_features(), static fn($f) => admin_scope_allows($adminScope, $f[1]));
 $people = rows("SELECT u.id,u.full_name,d.name AS department_name,ep.designation FROM users u JOIN employee_profiles ep ON ep.user_id=u.id LEFT JOIN departments d ON d.id=ep.department_id WHERE u.role='employee' AND u.account_status='active' AND u.deleted_at IS NULL ORDER BY u.full_name");
 $peopleIds = array_map('intval', array_column($people, 'id'));
 
@@ -15,7 +17,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!in_array($employee, $peopleIds, true)) throw new InvalidArgumentException('Choose an active employee.');
         $picked = array_values(array_intersect(is_array($_POST['features'] ?? null) ? $_POST['features'] : [], array_keys($features)));
         db()->beginTransaction();
-        query('DELETE FROM employee_page_access WHERE user_id=?', [$employee]);
+        $keys = array_keys($features);
+        query('DELETE FROM employee_page_access WHERE user_id=? AND feature IN (' . implode(',', array_fill(0, count($keys), '?')) . ')', array_merge([$employee], $keys));
         foreach ($picked as $key) query('INSERT INTO employee_page_access (user_id,feature,granted_by) VALUES (?,?,?)', [$employee, $key, $user['id']]);
         db()->commit();
         $name = (string) (one('SELECT full_name FROM users WHERE id=?', [$employee])['full_name'] ?? 'Employee');

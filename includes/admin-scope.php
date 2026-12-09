@@ -1,0 +1,94 @@
+<?php
+// Two Managing Director logins:
+//   Login 1 ("records") — only Employee details, Client details, Payments and the Profit & loss report.
+//   Login 2 ("work")    — all the other Managing Director work (tasks, reports, attendance, chat, …).
+// The original Managing Director account stays "full" and sees everything, including the MD logins page.
+
+const ADMIN_SCOPES = [
+    'full' => 'Full access',
+    'records' => 'Login 1 · Employees, clients & payments',
+    'work' => 'Login 2 · Work',
+];
+
+/** Pages that belong only to Login 1 (employee details, client details, payments). */
+function admin_records_pages(): array
+{
+    return [
+        // Employee details
+        'admin-employees.php', 'admin-add-employee.php', 'employee-profile.php', 'download-employee-document.php',
+        // Client details
+        'add-client.php', 'admin-add-client.php', 'client-profile.php', 'download-all-logos.php',
+        // Client payments
+        'client-follow-ups.php', 'client-payment-image.php',
+        // Profit & loss report: only Login 1 (not Login 2)
+        'finance-report.php',
+    ];
+}
+
+/** Pages every Managing Director login can open (account, notifications, pictures used in lists). */
+function admin_common_pages(): array
+{
+    return [
+        'index.php', 'login.php', 'authenticate.php', 'logout.php', 'change-password.php',
+        'notifications-poll.php', 'notifications-mark-read.php', 'notification-open.php', 'manager-notification.php',
+        'wish-seen.php', 'employee-photo.php', 'client-logo.php', 'download-asset.php',
+    ];
+}
+
+/** Pages only the full Managing Director account can open. */
+function admin_full_only_pages(): array
+{
+    return ['md-logins.php', 'setup.php'];
+}
+
+/** Scope of a signed-in admin: full, records or work. Employees using a given page are not limited here. */
+function admin_scope(?array $user): string
+{
+    if (!$user || ($user['role'] ?? '') !== 'admin' || !empty($user['real_role'])) return 'full';
+    $scope = (string) ($user['admin_scope'] ?? 'full');
+    return isset(ADMIN_SCOPES[$scope]) ? $scope : 'full';
+}
+
+function admin_scope_allows(string $scope, string $script): bool
+{
+    $script = basename(strtok($script, '?#') ?: '');
+    if ($scope === 'full' || $script === '') return true;
+    if (in_array($script, admin_full_only_pages(), true)) return false;
+    if (in_array($script, admin_common_pages(), true)) return true;
+    $records = in_array($script, admin_records_pages(), true);
+    return $scope === 'records' ? $records : !$records;
+}
+
+/** First page after sign-in for a limited Managing Director login. */
+function admin_scope_home(string $scope): ?string
+{
+    return $scope === 'records' ? 'finance-report.php' : null;
+}
+
+/** Sidebar sections with only the links this login can open (empty sections and repeats removed). */
+function admin_scope_filter_nav(array $nav, string $scope): array
+{
+    if ($scope === 'full') return $nav;
+    $seen = [];
+    $keep = static function (array $item) use ($scope, &$seen): bool {
+        $href = (string) ($item['href'] ?? '');
+        $path = strtok($href, '?#') ?: '';
+        if (!admin_scope_allows($scope, $path) || isset($seen[$path])) return false;
+        $seen[$path] = true;
+        return true;
+    };
+    $out = [];
+    foreach ($nav as $section => $items) {
+        $list = [];
+        foreach ($items as $item) {
+            if (isset($item['children'])) {
+                $item['children'] = array_values(array_filter($item['children'], $keep));
+                if ($item['children']) $list[] = $item;
+            } elseif ($keep($item)) {
+                $list[] = $item;
+            }
+        }
+        if ($list) $out[$section] = $list;
+    }
+    return $out;
+}

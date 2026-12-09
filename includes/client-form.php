@@ -7,6 +7,7 @@ require_once __DIR__.'/meeting-agenda.php';
 require_once __DIR__.'/client-intake.php';
 require_once __DIR__.'/client-design.php';
 require_once __DIR__.'/client-billing.php';
+require_once __DIR__.'/client-services.php';
 $user=require_roles(['admin','manager']);
 $id=(int)($_GET['id'] ?? 0);
 $record=$id?one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL',[$id]):null;
@@ -33,9 +34,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             redirect('admin-add-client.php?id='.$id.'&payments=1#saved-payments');
         }
         if ($action!=='save_client') throw new InvalidArgumentException('Invalid action.');
-        $category=$_POST['client_category']??null;
-        if ($category!==null && !in_array($category,['normal','website'],true)) throw new InvalidArgumentException('Choose Normal or Website as the client category.');
-        $websiteMode=$category==='website';
+        // Client categories: Digital Marketing keeps the old "Normal" client fields (services, meetings, social media…).
+        $categories=client_categories_input($_POST['client_categories']??null);
+        $marketingMode=in_array('digital_marketing',$categories,true);
+        $websiteMode=!$marketingMode;
+        $category='chosen';
         $clientPurpose=$_POST['client_purpose']??'project';
         if (!is_string($clientPurpose) || !in_array($clientPurpose,['project','quotation'],true)) throw new InvalidArgumentException('Choose Project or For quotation.');
         $name=text_input('client_name',150);
@@ -50,9 +53,16 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         foreach (CLIENT_DESIGN_FIELDS as $key=>[$label,$limit]) {
             if (isset($_POST[$key])) $extra[$key]=optional_text($key,$limit);
         }
-        if ($category!==null) {
-            $extra['development_services']=$websiteMode?json_encode(client_development_input($_POST),JSON_THROW_ON_ERROR):null;
-        }
+        $developmentInput=client_development_category_input($categories,$_POST);
+        $extra['development_services']=$developmentInput?json_encode($developmentInput,JSON_THROW_ON_ERROR):null;
+        $itemsInput=['branding'=>in_array('branding',$categories,true)?client_line_items_input($_POST['branding_items']??null,'branding'):[],
+            'other'=>in_array('other',$categories,true)?client_line_items_input($_POST['other_items']??null,'other'):[]];
+        if (in_array('other',$categories,true) && !$itemsInput['other']) throw new InvalidArgumentException('Add at least one item for Other (e.g. Logo, price and remark).');
+        $extra['client_categories']=implode(',',$categories);
+        $extra['service_items']=json_encode($itemsInput,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $extra['printing_details']=in_array('printing',$categories,true)?json_encode(client_printing_input($_POST['printing']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):($record['printing_details']??null);
+        $extra['service_guidelines']=json_encode(client_guidelines_input($_POST['guidelines']??null,$categories),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $extra['status_remark']=optional_text('status_remark',1000);
         $meetingOverride=null;
         $validSocialLinks=[];
         if (!$websiteMode) {
@@ -128,10 +138,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $industry = array_key_exists('industry', $_POST) ? optional_text('industry',60) : ($record['industry'] ?? '');
             $clientEmail=optional_text('email',254);
             if ($clientEmail!=='' && !filter_var($clientEmail,FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('Enter a valid client email address.');
-            if (!$websiteMode) {
-                $services=$_POST['services']??[];
-                $extra['services']=implode(',',array_intersect(array_keys(CLIENT_SERVICES),is_array($services)?array_filter($services,'is_string'):[]));
-            }
+            // Services list: Digital Marketing services ticked on the form + Website / App / Software / Printing from the categories.
+            $services=$marketingMode && is_array($_POST['services']??null)?array_filter($_POST['services'],'is_string'):[];
+            foreach (CLIENT_CATEGORY_SERVICE_TAGS as $categoryKey=>$tag) if (in_array($categoryKey,$categories,true)) $services[]=$tag;
+            $extra['services']=implode(',',array_intersect(array_keys(CLIENT_SERVICES),$services));
             $postedStatus = $_POST['client_status'] ?? null;
             if (is_string($postedStatus) && isset(CLIENT_STATUSES[$postedStatus])) $extra['client_status'] = $postedStatus;
             // Account manager / lead department are no longer on the form: keep what was saved unless a value is posted.
@@ -239,21 +249,26 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 $value=static fn($key,$fallback='')=>$_POST[$key]??$record[$key]??$fallback;
 $isPost=$_SERVER['REQUEST_METHOD']==='POST';
 $savedDevelopment=client_development_services($record??[]);
-$postedCategory=$_POST['client_category']??null;
-$websiteCategory=($postedCategory??($savedDevelopment?'website':'normal'))==='website';
+// Categories and their details: from the form after a failed save, else from the saved client.
+$formPosted=$isPost && isset($_POST['client_profile']);
+$selectedCategories=$formPosted?array_values(array_intersect(array_keys(CLIENT_CATEGORIES),array_filter((array)($_POST['client_categories']??[]),'is_string'))):client_categories($record??[]);
+$websiteCategory=!in_array('digital_marketing',$selectedCategories,true);
 $paymentHistoryRequested=isset($_GET['payments']) || isset($_GET['edit_payment']);
-$developmentSelection=$postedCategory===null?array_keys($savedDevelopment):(array)($_POST['development_services']??[]);
-$developmentRates=$postedCategory===null?array_map(static fn($service)=>$service['rate'],$savedDevelopment):(array)($_POST['development_rates']??[]);
-$developmentDetails=$postedCategory===null?$savedDevelopment:(array)($_POST['development_details']??[]);
-$developmentValue=static function (string $key,string $field) use ($developmentDetails): string {
-    $value=$developmentDetails[$key][$field]??'';
+$serviceTypes=client_service_types();
+$developmentDraft=$formPosted?(array)($_POST['development']??[]):$savedDevelopment;
+$developmentValue=static function (string $key,string $field) use ($developmentDraft): string {
+    $value=$developmentDraft[$key][$field]??'';
     return is_scalar($value)?(string)$value:'';
 };
-$developmentPresets=client_development_presets();
-$websitePageType=$postedCategory===null?($savedDevelopment['website']['page_type']??''):($_POST['website_page_type']??'');
-$selectedServices=$isPost && !$websiteCategory && isset($_POST['client_profile'])?(array)($_POST['services']??[]):explode(',',(string)($record['services']??''));
+$savedItems=client_service_items($record??[]);
+$itemDraft=static fn(string $group): array=>array_values(array_filter($formPosted?(array)($_POST[$group.'_items']??[]):$savedItems[$group],'is_array'));
+$printingDraft=$formPosted?(is_array($_POST['printing']??null)?$_POST['printing']+['received'=>[],'paid'=>[]]:['received'=>[],'paid'=>[]]):client_printing($record??[]);
+$guidelineDraft=$formPosted?(array)($_POST['guidelines']??[]):client_guidelines($record??[]);
+$selectedServices=$formPosted?(array)($_POST['services']??[]):explode(',',(string)($record['services']??''));
+$marketingServices=array_diff_key(CLIENT_SERVICES,array_flip(array_values(CLIENT_CATEGORY_SERVICE_TAGS)));
 $clientStatus=$value('client_status','active'); if (!is_string($clientStatus) || !isset(CLIENT_STATUSES[$clientStatus])) $clientStatus='active';
 $clientPurpose=(string)$value('client_purpose','project'); if (!in_array($clientPurpose,['project','quotation'],true)) $clientPurpose='project';
+$billingHidden=$clientPurpose==='quotation' && $selectedCategories===['digital_marketing'];
 $mainBilling = [
     'starting_date'=>$value('starting_date'), 'billing_status'=>$value('billing_status'),
     'team_notes'=>$value('team_notes'),
@@ -288,7 +303,7 @@ $leadSource=$value('lead_source',$savedReference['source']??'');
 $referenceName=$value('referrer_name',($savedReference['source']??'')==='reference'?$savedReference['referrer_name']:'');
 page_start($record?'Edit client':'Add client','add-client.php'); error_message($error);
 ?>
-<form method="post" enctype="multipart/form-data" class="record-form emp-page cl-page" data-cl-form data-client-category="<?= $websiteCategory?'website':'normal' ?>"><?= csrf_field() ?><input type="hidden" name="client_profile" value="1">
+<form method="post" enctype="multipart/form-data" class="record-form emp-page cl-page" data-cl-form data-client-category="normal"><?= csrf_field() ?><input type="hidden" name="client_profile" value="1">
 <header class="emp-header">
     <div><p class="emp-crumb">Dashboard / Clients / <?= $record?'Edit':'Add' ?></p><h2 class="emp-title"><?= $record?'Edit client':'Add new client' ?></h2><p class="emp-sub">Create a client profile and assign the right team. Fields marked * are required.</p></div>
     <div class="actions">
@@ -299,10 +314,12 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
 <div class="emp-layout">
 <div class="emp-main">
     <section class="emp-card">
-        <fieldset class="emp-choice emp-choice-inline cl-client-category">
-            <legend>Client category</legend>
-            <label><input type="radio" name="client_category" value="normal" <?= !$websiteCategory?'checked':'' ?>><span>Normal</span></label>
-            <label><input type="radio" name="client_category" value="website" <?= $websiteCategory?'checked':'' ?>><span>Website</span></label>
+        <fieldset class="cl-client-category">
+            <legend>Client category *</legend>
+            <p class="emp-card-sub">Choose what the client needs — you can pick more than one. Only the matching details and guidelines are shown below.</p>
+            <div class="cl-services cl-category-chips">
+                <?php foreach (CLIENT_CATEGORIES as $key=>$label): ?><label><input type="checkbox" name="client_categories[]" value="<?= h($key) ?>" <?= in_array($key,$selectedCategories,true)?'checked':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
+            </div>
         </fieldset>
     </section>
     <section class="emp-card"><h3>Business details</h3><p class="emp-card-sub">Who the client is and how to reach them</p>
@@ -344,7 +361,122 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
             <label class="emp-full">Lead notes<textarea name="lead_note" rows="2" maxlength="500"><?= h($value('lead_note',$savedReference['note']??'')) ?></textarea></label>
         </div>
     </section>
-    <section class="emp-card" id="design-guidelines">
+    <section class="emp-card" data-client-services data-cl-cats="digital_marketing"<?= in_array('digital_marketing',$selectedCategories,true)?'':' hidden' ?>>
+        <div data-normal-services>
+            <h3>Digital marketing services *</h3><p class="emp-card-sub">Select everything this client has signed up for</p>
+            <div class="cl-services">
+                <?php foreach ($marketingServices as $key=>$label): ?><label><input type="checkbox" name="services[]" value="<?= h($key) ?>" <?= in_array($key,$selectedServices,true)?'checked':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
+            </div>
+        </div>
+    </section>
+
+    <?php
+    // Type list (the MD can grow it from Website Details, or by choosing Other here).
+    $typeSelect=static function (string $service,string $name,string $current,string $placeholder) use ($serviceTypes): void {
+        $list=$serviceTypes[$service]??[];
+        $isOther=$current===CLIENT_OTHER_TYPE;
+        ?><select name="<?= h($name) ?>" data-cl-type><option value=""><?= h($placeholder) ?></option><?php
+        foreach ($list as $typeName): ?><option value="<?= h($typeName) ?>"<?= $current===$typeName?' selected':'' ?>><?= h($typeName) ?></option><?php endforeach;
+        if ($current!=='' && !$isOther && !in_array($current,$list,true)): ?><option value="<?= h($current) ?>" selected><?= h($current) ?></option><?php endif; ?>
+        <option value="<?= CLIENT_OTHER_TYPE ?>"<?= $isOther?' selected':'' ?>>Other (type a new one)</option></select><?php
+    };
+    foreach (CLIENT_DEVELOPMENT_SERVICES as $key=>$serviceLabel):
+        $label=CLIENT_CATEGORIES[$key];
+        $on=in_array($key,$selectedCategories,true);
+        $currentType=$developmentValue($key,'type');
+        if ($currentType==='' && !$formPosted && isset($savedDevelopment[$key])) $currentType=client_development_type_label($key,$savedDevelopment[$key]);
+        $rateValue=$developmentValue($key,'rate');
+        ?>
+    <section class="emp-card cl-dev-card" data-cl-cats="<?= h($key) ?>"<?= $on?'':' hidden' ?>>
+        <h3><?= h($label) ?> details *</h3>
+        <p class="emp-card-sub">Choose the <?= h(strtolower($label)) ?> type, then enter the amount and what the client wants.</p>
+        <fieldset class="emp-grid cl-plain-fieldset"<?= $on?'':' disabled' ?>>
+            <label><?= h($label) ?> type *<?php $typeSelect($key,'development['.$key.'][type]',$currentType,'Select '.strtolower($label).' type'); ?></label>
+            <label data-cl-other-type<?= $currentType===CLIENT_OTHER_TYPE?'':' hidden' ?>>New <?= h(strtolower($label)) ?> type name *<input name="development[<?= h($key) ?>][other_type]" maxlength="100" value="<?= h($developmentValue($key,'other_type')) ?>" placeholder="It will be added to the list"></label>
+            <label>Amount (₹)<input name="development[<?= h($key) ?>][rate]" type="number" min="0" max="9999999999.99" step="0.01" value="<?= h($rateValue) ?>" data-cl-amount placeholder="₹ 0"></label>
+            <label class="emp-full">Description<textarea name="development[<?= h($key) ?>][description]" maxlength="2000" rows="3" placeholder="<?= $key==='website'?'Pages, features, references…':($key==='software'?'Modules, users, reports…':'Screens, features, platform…') ?>"><?= h($developmentValue($key,'description')) ?></textarea></label>
+        </fieldset>
+    </section>
+    <?php endforeach; ?>
+
+    <?php foreach (['branding'=>'Branding items','other'=>'Other items'] as $group=>$title): $on=in_array($group,$selectedCategories,true); $groupRows=$itemDraft($group) ?: [[]]; ?>
+    <section class="emp-card cl-items-card" data-cl-cats="<?= h($group) ?>"<?= $on?'':' hidden' ?>>
+        <h3><?= h($title) ?><?= $group==='other'?' *':'' ?></h3>
+        <p class="emp-card-sub"><?= $group==='branding'?'Pick what the client needs (logo, visiting cards…), with price and remark.':'Type anything else the client needs — for example “Logo” — with price and remark.' ?></p>
+        <fieldset class="cl-plain-fieldset" data-cl-items="<?= h($group) ?>"<?= $on?'':' disabled' ?>>
+            <div class="cl-item-head"><span>Item</span><span>Price (₹)</span><span>Remark</span><span></span></div>
+            <div data-cl-item-rows>
+                <?php foreach ($groupRows as $i=>$row): $itemValue=is_string($row['item']??null)?$row['item']:''; ?>
+                <div class="cl-item-row" data-cl-item-row>
+                    <?php if ($group==='branding'): ?>
+                        <div class="cl-item-name"><?php $typeSelect('branding','branding_items['.$i.'][item]',$itemValue,'Select item'); ?>
+                            <input name="branding_items[<?= $i ?>][other_item]" maxlength="100" placeholder="New item name" aria-label="New branding item name" value="<?= h(is_string($row['other_item']??null)?$row['other_item']:'') ?>" data-cl-other-type<?= $itemValue===CLIENT_OTHER_TYPE?'':' hidden' ?>></div>
+                    <?php else: ?>
+                        <input name="other_items[<?= $i ?>][item]" maxlength="150" placeholder="e.g. Logo" aria-label="Item" value="<?= h($itemValue) ?>">
+                    <?php endif; ?>
+                    <input name="<?= $group ?>_items[<?= $i ?>][price]" type="number" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" aria-label="Price" value="<?= h(is_scalar($row['price']??null)?(string)$row['price']:'') ?>" data-cl-amount>
+                    <input name="<?= $group ?>_items[<?= $i ?>][remark]" maxlength="1000" placeholder="Remark" aria-label="Remark" value="<?= h(is_string($row['remark']??null)?$row['remark']:'') ?>">
+                    <button type="button" class="emp-link-btn" data-cl-remove-row aria-label="Remove item">✕</button>
+                </div>
+                <?php endforeach; ?>
+            </div>
+            <button type="button" class="emp-link-btn" data-cl-add-row>+ Add item</button>
+        </fieldset>
+    </section>
+    <?php endforeach; ?>
+
+    <?php $on=in_array('printing',$selectedCategories,true); $pv=static fn(string $k): string=>is_scalar($printingDraft[$k]??null)?(string)$printingDraft[$k]:''; ?>
+    <section class="emp-card cl-printing-card" data-cl-cats="printing"<?= $on?'':' hidden' ?>>
+        <h3>Printing</h3>
+        <p class="emp-card-sub">What the client is printing, the total budget, what we pay the printer, and every payment date-wise.</p>
+        <fieldset class="cl-plain-fieldset" data-cl-printing<?= $on?'':' disabled' ?>>
+            <div class="emp-grid">
+                <label class="emp-full">What to print<textarea name="printing[work]" rows="2" maxlength="2000" placeholder="e.g. 1000 visiting cards, 2 flex banners 6×3 ft"><?= h($pv('work')) ?></textarea></label>
+                <label>Printer / vendor name<input name="printing[vendor]" maxlength="150" value="<?= h($pv('vendor')) ?>"></label>
+                <span></span>
+                <label>Total budget — client pays (₹)<input name="printing[budget]" type="number" min="0" max="9999999999.99" step="0.01" value="<?= h($pv('budget')==='0.00'?'':$pv('budget')) ?>" placeholder="₹ 0" data-cl-print="budget" data-cl-amount></label>
+                <label>Our cost — we pay the printer (₹)<input name="printing[cost]" type="number" min="0" max="9999999999.99" step="0.01" value="<?= h($pv('cost')==='0.00'?'':$pv('cost')) ?>" placeholder="₹ 0" data-cl-print="cost"></label>
+            </div>
+            <div class="cl-print-summary" data-cl-print-summary>
+                <div><span>Client paid</span><strong data-out="received">₹0</strong></div>
+                <div><span>Still to receive</span><strong data-out="to_receive">₹0</strong></div>
+                <div><span>We paid printer</span><strong data-out="paid">₹0</strong></div>
+                <div><span>Still to pay</span><strong data-out="to_pay">₹0</strong></div>
+                <div class="is-profit"><span>Profit</span><strong data-out="profit">₹0</strong></div>
+            </div>
+            <div class="cl-print-lists">
+                <?php foreach (['received'=>'Money received from client','paid'=>'Money we paid the printer'] as $list=>$listTitle): $listRows=array_values(array_filter((array)($printingDraft[$list]??[]),'is_array')) ?: [[]]; ?>
+                <div class="cl-print-list" data-cl-items="print-<?= $list ?>">
+                    <h4><?= h($listTitle) ?></h4>
+                    <div data-cl-item-rows>
+                        <?php foreach ($listRows as $i=>$row): ?>
+                        <div class="cl-item-row cl-money-row" data-cl-item-row>
+                            <input type="date" name="printing[<?= $list ?>][<?= $i ?>][date]" aria-label="Date" value="<?= h(is_string($row['date']??null)?$row['date']:'') ?>">
+                            <input type="number" name="printing[<?= $list ?>][<?= $i ?>][amount]" min="0.01" max="9999999999.99" step="0.01" placeholder="₹ 0" aria-label="Amount" value="<?= h(is_scalar($row['amount']??null)?(string)$row['amount']:'') ?>" data-cl-print="<?= $list ?>">
+                            <input name="printing[<?= $list ?>][<?= $i ?>][note]" maxlength="255" placeholder="Note (cash, UPI…)" aria-label="Note" value="<?= h(is_string($row['note']??null)?$row['note']:'') ?>">
+                            <button type="button" class="emp-link-btn" data-cl-remove-row aria-label="Remove entry">✕</button>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <button type="button" class="emp-link-btn" data-cl-add-row>+ Add payment</button>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </fieldset>
+    </section>
+
+    <?php foreach (CLIENT_GUIDELINE_FIELDS as $service=>$fields): ?>
+    <section class="emp-card" id="<?= h($service) ?>-guidelines" data-cl-cats="<?= h($service) ?>"<?= in_array($service,$selectedCategories,true)?'':' hidden' ?>>
+        <h3><?= h(CLIENT_CATEGORIES[$service]) ?> guidelines</h3>
+        <p class="emp-card-sub">What the team needs to know to build this <?= h(strtolower(CLIENT_CATEGORIES[$service])) ?>.</p>
+        <fieldset class="emp-grid cl-plain-fieldset"<?= in_array($service,$selectedCategories,true)?'':' disabled' ?>>
+            <?php foreach ($fields as $key=>[$label,$limit]): $gv=$guidelineDraft[$service][$key]??''; ?>
+                <label<?= $key==='notes'?' class="emp-full"':'' ?>><?= h($label) ?><textarea name="guidelines[<?= h($service) ?>][<?= h($key) ?>]" rows="2" maxlength="<?= $limit ?>"><?= h(is_string($gv)?$gv:'') ?></textarea></label>
+            <?php endforeach; ?>
+        </fieldset>
+    </section>
+    <?php endforeach; ?>
+    <section class="emp-card" id="design-guidelines" data-cl-cats="branding digital_marketing printing other"<?= array_intersect(['branding','digital_marketing','printing','other'],$selectedCategories)?'':' hidden' ?>>
         <h3>Design guidelines</h3>
         <p class="emp-card-sub">Employees can view these guidelines and download the brand files.</p>
         <div class="emp-grid">
@@ -359,69 +491,9 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </div>
     </section>
 
-    <section class="emp-card" data-client-services<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>>
-        <div data-normal-services<?= $websiteCategory || $clientPurpose==='quotation'?' hidden':'' ?>>
-            <h3>Services required *</h3><p class="emp-card-sub">Select everything this client has signed up for</p>
-            <div class="cl-services">
-                <?php foreach (CLIENT_SERVICES as $key=>$label): ?><label><input type="checkbox" name="services[]" value="<?= h($key) ?>" <?= in_array($key,$selectedServices,true)?'checked':'' ?> <?= $websiteCategory?'disabled':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
-            </div>
-        </div>
-        <div data-development-services<?= $websiteCategory?'':' hidden' ?>>
-            <h3>Website Details *</h3><p class="emp-card-sub">Select services to load the saved details for this client.</p>
-            <div class="cl-services">
-                <?php foreach (CLIENT_DEVELOPMENT_SERVICES as $key=>$label): ?>
-                    <label>
-                        <input type="checkbox" name="development_services[]" value="<?= $key ?>" aria-controls="development-fields-<?= $key ?>" <?= in_array($key,$developmentSelection,true)?'checked':'' ?> <?= $websiteCategory?'':'disabled' ?>><span><?= h($label) ?></span>
-                        <?php foreach ($key==='website'?CLIENT_WEBSITE_PAGE_TYPES:[$key=>''] as $presetKey=>$presetLabel):
-                            $preset=$developmentPresets[$presetKey]??null;
-                            if (!$preset) continue;
-                            $summary=array_filter([
-                                $presetLabel,
-                                isset($preset['page_count'])?$preset['page_count'].((int)$preset['page_count']===1?' page':' pages'):'',
-                                $preset['name'],
-                                CLIENT_APP_PLATFORMS[$preset['platform']]??'',
-                                rupees_label($preset['rate']),
-                            ]);
-                            ?>
-                            <small class="cl-preset-rate"><?= h(implode(' · ',$summary)) ?></small>
-                        <?php endforeach; ?>
-                    </label>
-                <?php endforeach; ?>
-            </div>
-            <?php foreach (CLIENT_DEVELOPMENT_SERVICES as $key=>$label):
-                $showFields=$websiteCategory && in_array($key,$developmentSelection,true);
-                $rate=$developmentRates[$key]??'';
-                ?>
-                <fieldset class="emp-grid cl-development-fields" id="development-fields-<?= $key ?>" <?= $showFields?'':'hidden disabled' ?>>
-                    <?php if ($key==='website'): ?>
-                        <label>Website type *<select name="website_page_type" required>
-                            <option value="">Select website type</option>
-                            <?php foreach (CLIENT_WEBSITE_PAGE_TYPES as $pageKey=>$pageLabel): ?>
-                                <option value="<?= $pageKey ?>" <?= $websitePageType===$pageKey?'selected':'' ?>><?= h($pageLabel) ?></option>
-                            <?php endforeach; ?>
-                        </select></label>
-                        <label>Number of pages<input name="development_details[website][page_count]" data-preset-field="page_count" type="number" min="<?= $websitePageType==='multiple_page'?'2':'1' ?>" max="<?= $websitePageType==='single_page'?'1':'4294967295' ?>" step="1" value="<?= h($websitePageType==='single_page'?'1':$developmentValue('website','page_count')) ?>"<?= $websitePageType==='single_page'?' readonly':'' ?>></label>
-                    <?php else: ?>
-                        <label><?= $key==='software'?'Software name':'App name' ?><input name="development_details[<?= $key ?>][name]" data-preset-field="name" maxlength="150" value="<?= h($developmentValue($key,'name')) ?>"></label>
-                    <?php endif; ?>
-                    <?php if ($key==='mobile_app'): ?>
-                        <label>Platform<select name="development_details[mobile_app][platform]" data-preset-field="platform">
-                            <option value="">Select platform</option>
-                            <?php foreach (CLIENT_APP_PLATFORMS as $platform=>$platformLabel): ?>
-                                <option value="<?= $platform ?>"<?= $developmentValue($key,'platform')===$platform?' selected':'' ?>><?= h($platformLabel) ?></option>
-                            <?php endforeach; ?>
-                        </select></label>
-                    <?php endif; ?>
-                    <label><?= h($label) ?> rate (₹)<input name="development_rates[<?= $key ?>]" data-preset-field="rate" type="number" min="0" max="9999999999.99" step="0.01" value="<?= h(is_scalar($rate)?$rate:'') ?>"></label>
-                    <label class="emp-full"><?= $key==='website'?'Website details':($key==='software'?'Features / modules':'Features') ?><textarea name="development_details[<?= $key ?>][description]" data-preset-field="description" maxlength="500" rows="2"><?= h($developmentValue($key,'description')) ?></textarea></label>
-                </fieldset>
-            <?php endforeach; ?>
-        </div>
-    </section>
-
-    <section class="emp-card" data-client-billing<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
+    <section class="emp-card" data-client-billing<?= $billingHidden?' hidden':'' ?>><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
         <?php render_client_billing_fields($mainBilling, '', $clientPurpose === 'project'); ?>
-        <fieldset class="cl-billing-extras" data-billing-extras<?= !$websiteCategory && $clientPurpose==='quotation'?' disabled':'' ?>>
+        <fieldset class="cl-billing-extras" data-billing-extras<?= $billingHidden?' disabled':'' ?>>
             <div data-billing-entries>
                 <?php foreach ($billingEntries as $index=>$entry) render_client_billing_fields($entry, 'billing_entries['.$index.']'); ?>
             </div>
@@ -431,7 +503,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </fieldset>
     </section>
 
-    <section class="emp-card" data-client-login<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>>
+    <section class="emp-card" data-client-login<?= $billingHidden?' hidden':'' ?>>
         <h3>Client login</h3>
         <?php if ($login && $user['role']==='admin'): ?>
             <details class="simple-details"><summary>View saved login credentials</summary><dl class="details-list"><dt>Username</dt><dd><?= h($login['username']) ?></dd><dt>Password</dt><dd><?= h(credential_decrypt($login['credential_cipher'])?:'Not recoverable. Set a new password below.') ?></dd></dl></details>
@@ -544,18 +616,15 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     <section class="emp-card cl-status-card">
         <p class="emp-label">Client status</p>
         <div class="cl-segment" role="radiogroup" aria-label="Client status"><?php foreach (CLIENT_STATUSES as $k=>$l): ?><label><input type="radio" name="client_status" value="<?= $k ?>" <?= $clientStatus===$k?'checked':'' ?>><span><?= h($l) ?></span></label><?php endforeach; ?></div>
+        <label class="cl-status-remark">Remark<textarea name="status_remark" rows="3" maxlength="1000" placeholder="e.g. Waiting for content from client"><?= h($value('status_remark')) ?></textarea></label>
     </section>
-    <fieldset class="cl-normal-fields" data-normal-only<?= $websiteCategory?' hidden disabled':'' ?>>
     <section class="emp-idcard cl-card-preview" aria-label="Client card preview">
         <small class="emp-idcard-label">Client card preview</small>
         <div class="emp-idcard-person"><span class="cl-preview-initials" data-cl-out="initials"><?= h($clientInitials ?: '—') ?></span><div><strong data-cl-out="name"><?= h($clientName ?: 'Client name') ?></strong><small><span data-cl-out="industry"><?= h($industryValue ?: 'Industry') ?></span> · <span data-cl-out="city"><?= h($value('city') ?: 'City') ?></span></small></div></div>
         <div class="cl-preview-tags" data-cl-out="services">
-            <?php foreach ($websiteCategory?CLIENT_DEVELOPMENT_SERVICES:CLIENT_SERVICES as $key=>$label): ?>
-                <?php if (in_array($key,$websiteCategory?$developmentSelection:$selectedServices,true)): ?><span><?= h($label) ?></span><?php endif; ?>
-            <?php endforeach; ?>
+            <?php foreach ($selectedCategories as $key): ?><span><?= h(CLIENT_CATEGORIES[$key]) ?></span><?php endforeach; ?>
         </div>
     </section>
-    </fieldset>
     <section class="emp-card emp-actions">
         <button class="emp-btn emp-btn-gold" type="submit"><?= $record?'Save changes':'Save client' ?></button>
         <button class="emp-btn emp-btn-dark" type="submit" name="after" value="project" data-normal-only data-project-only<?= $websiteCategory || $clientPurpose==='quotation'?' hidden disabled':'' ?>>Save &amp; create project</button>
@@ -570,11 +639,6 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     var purpose = form.querySelector('[data-client-purpose]');
     var normalSections = form.querySelectorAll('[data-normal-only]');
     var projectRequired = form.querySelectorAll('[data-project-only] [required]');
-    var category = form.elements.client_category;
-    var logoUpload = form.querySelector('[data-client-logo-upload]');
-    var websiteLogo = form.querySelector('[data-website-logo]');
-    var normalLogo = form.querySelector('[data-normal-logo]');
-    var serviceSection = form.querySelector('[data-client-services]');
     var billing = form.querySelector('[data-client-billing]');
     var billingExtras = billing.querySelector('[data-billing-extras]');
     var billingEntries = billing.querySelector('[data-billing-entries]');
@@ -606,89 +670,88 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     leadSource.addEventListener('change', updateLeadSource);
     updateLeadSource();
     var autoBilling = <?= !$record && !$isPost?'true':'false' ?>;
+    var catBoxes = Array.from(form.querySelectorAll('input[name="client_categories[]"]'));
     var normalSection = form.querySelector('[data-normal-services]');
-    var developmentSection = form.querySelector('[data-development-services]');
     var normalBoxes = Array.from(normalSection.querySelectorAll('input[type="checkbox"]'));
-    var developmentBoxes = Array.from(developmentSection.querySelectorAll('input[type="checkbox"]'));
-    var presets = <?= json_encode($developmentPresets, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?>;
-    var websiteType = form.elements.website_page_type;
-    var lastWebsiteType = websiteType.value;
-    var pageCount = form.elements['development_details[website][page_count]'];
-    var initialized = new Set(developmentBoxes.filter(function (box) { return box.checked; }));
     var paymentHistoryRequested = <?= $paymentHistoryRequested?'true':'false' ?>;
+    var category = {get value() { return has('digital_marketing') ? 'normal' : 'website'; }};
+    function cats() { return catBoxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; }); }
+    function has(c) { return catBoxes.some(function (b) { return b.checked && b.value === c; }); }
+    function rupees(n) { return (n < 0 ? '−₹' : '₹') + Math.abs(n).toLocaleString('en-IN', {maximumFractionDigits: 2}); }
     function updatePaymentHistory() {
         var history = document.getElementById('saved-payments');
-        if (history) history.hidden = category.value === 'website' && !paymentHistoryRequested && location.hash !== '#saved-payments';
+        if (history) history.hidden = !has('digital_marketing') && !paymentHistoryRequested && location.hash !== '#saved-payments';
     }
-    function developmentFields(box) {
-        return document.getElementById(box.getAttribute('aria-controls'));
-    }
-    function loadPreset(box, clear) {
-        var key = box.value === 'website' ? websiteType.value : box.value;
-        var preset = presets[key];
-        if (!preset && !clear) return;
-        developmentFields(box).querySelectorAll('[data-preset-field]').forEach(function (field) {
-            field.value = preset?.[field.dataset.presetField] ?? '';
-        });
-    }
-    function updateDevelopmentBilling() {
+    // Client agreed price (new clients): sum of every amount entered for the chosen categories.
+    function updateTotal() {
         if (!autoBilling) return;
         var cents = 0;
-        if (category.value === 'website') {
-            developmentSection.querySelectorAll('[data-preset-field="rate"]:enabled').forEach(function (field) {
-                cents += Math.round((Number(field.value) || 0) * 100);
-            });
-        }
+        form.querySelectorAll('[data-cl-amount]:enabled').forEach(function (field) { cents += Math.round((Number(field.value) || 0) * 100); });
         var total = cents <= 999999999999 ? (cents / 100).toFixed(2) : '';
-        if (paymentTotal.value !== total) {
-            paymentTotal.value = total;
-            paymentTotal.dispatchEvent(new Event('change', {bubbles: true}));
-        }
+        if (paymentTotal.value !== total) { paymentTotal.value = total; paymentTotal.dispatchEvent(new Event('change', {bubbles: true})); }
     }
+    // Printing: client paid / still to receive / we paid / still to pay / profit.
+    function updatePrinting() {
+        var box = form.querySelector('[data-cl-printing]'); if (!box) return;
+        var sum = function (k) { var t = 0; box.querySelectorAll('[data-cl-print="' + k + '"]').forEach(function (f) { t += Number(f.value) || 0; }); return t; };
+        var v = {budget: sum('budget'), cost: sum('cost'), received: sum('received'), paid: sum('paid')};
+        v.to_receive = v.budget - v.received; v.to_pay = v.cost - v.paid; v.profit = v.budget - v.cost;
+        box.querySelectorAll('[data-out]').forEach(function (el) { el.textContent = rupees(v[el.dataset.out]); });
+    }
+    // "Other" in a type list: show the box to type a new name.
+    function toggleOther(select) {
+        var holder = select.closest('[data-cl-item-row]') || select.closest('fieldset');
+        var other = holder && holder.querySelector('[data-cl-other-type]'); if (!other) return;
+        other.hidden = select.value !== '<?= CLIENT_OTHER_TYPE ?>';
+        var input = other.matches('input') ? other : other.querySelector('input');
+        input.required = !other.hidden;
+    }
+    form.querySelectorAll('.cl-dev-card [data-cl-type]').forEach(function (s) { s.required = true; });
+    form.querySelectorAll('[data-cl-type]').forEach(toggleOther);
+    var rowCounter = 1000;
+    form.addEventListener('click', function (event) {
+        var add = event.target.closest('[data-cl-add-row]'), remove = event.target.closest('[data-cl-remove-row]');
+        if (add) {
+            var list = add.closest('[data-cl-items]').querySelector('[data-cl-item-rows]');
+            var row = list.querySelector('[data-cl-item-row]').cloneNode(true), index = rowCounter++;
+            row.querySelectorAll('[name]').forEach(function (f) {
+                f.name = f.name.replace(/\[\d+\]/, '[' + index + ']');
+                if (f.tagName === 'SELECT') f.selectedIndex = 0; else f.value = '';
+            });
+            row.querySelectorAll('[data-cl-other-type]').forEach(function (o) { o.hidden = true; o.required = false; });
+            list.appendChild(row);
+            row.querySelector('input, select').focus();
+        } else if (remove) {
+            var item = remove.closest('[data-cl-item-row]');
+            if (item.parentElement.querySelectorAll('[data-cl-item-row]').length > 1) item.remove();
+            else item.querySelectorAll('[name]').forEach(function (f) { if (f.tagName === 'SELECT') f.selectedIndex = 0; else f.value = ''; });
+            updateTotal(); updatePrinting();
+        }
+    });
     function updateServices() {
-        var isWebsite = category.value === 'website';
-        var isProject = purpose.value === 'project';
-        form.dataset.clientCategory = category.value;
-        var logoContainer = isWebsite ? websiteLogo : normalLogo;
-        if (logoUpload.parentElement !== logoContainer) logoContainer.appendChild(logoUpload);
-        normalSections.forEach(function (section) {
-            section.hidden = isWebsite || (!isProject && section.hasAttribute('data-project-only'));
-            section.disabled = isWebsite || (section.tagName === 'BUTTON' && section.hidden);
+        var list = cats(), marketing = has('digital_marketing'), isProject = purpose.value === 'project';
+        form.querySelectorAll('[data-cl-cats]').forEach(function (section) {
+            var on = section.dataset.clCats.split(' ').some(has);
+            section.hidden = !on;
+            section.querySelectorAll('fieldset.cl-plain-fieldset').forEach(function (f) { f.disabled = !on; });
         });
-        projectRequired.forEach(function (control) { control.required = !isWebsite && isProject; });
+        normalSections.forEach(function (section) {
+            section.hidden = !marketing || (!isProject && section.hasAttribute('data-project-only'));
+            section.disabled = !marketing || (section.tagName === 'BUTTON' && section.hidden);
+        });
+        projectRequired.forEach(function (control) { control.required = marketing && isProject; });
         meetingNeedsTime();
         updatePaymentHistory();
-        serviceSection.hidden = billing.hidden = !isWebsite && !isProject;
+        billing.hidden = !isProject && list.length === 1 && marketing;
         billingExtras.disabled = billing.hidden;
         form.querySelector('[data-client-login]').hidden = billing.hidden;
         form.elements.starting_date.required = isProject;
         paymentTotal.required = !billing.hidden;
-        normalSection.hidden = isWebsite || !isProject;
-        developmentSection.hidden = !isWebsite;
-
-        normalBoxes.forEach(function (box) { box.disabled = isWebsite; });
-        normalBoxes[0].setCustomValidity(!normalSection.hidden && !normalBoxes.some(function (box) { return box.checked; }) ? 'Select at least one service.' : '');
-
-        developmentBoxes.forEach(function (box) {
-            box.disabled = !isWebsite;
-            var fields = developmentFields(box);
-            fields.hidden = fields.disabled = !isWebsite || !box.checked;
-            if (fields.disabled || initialized.has(box)) return;
-            if (box.value === 'website' && !websiteType.value) {
-                var savedTypes = Array.from(websiteType.options).filter(function (option) { return presets[option.value]; });
-                if (savedTypes.length === 1) websiteType.value = savedTypes[0].value;
-                lastWebsiteType = websiteType.value;
-            }
-            loadPreset(box, false);
-            initialized.add(box);
-        });
-        var singlePage = websiteType.value === 'single_page';
-        pageCount.readOnly = singlePage;
-        pageCount.min = websiteType.value === 'multiple_page' ? '2' : '1';
-        pageCount.max = singlePage ? '1' : '4294967295';
-        if (singlePage) pageCount.value = '1';
-        developmentBoxes[0].setCustomValidity(isWebsite && !developmentBoxes.some(function (box) { return box.checked; }) ? 'Select Website, Mobile App or Software.' : '');
-        updateDevelopmentBilling();
+        normalBoxes.forEach(function (box) { box.disabled = !marketing; });
+        normalBoxes[0].setCustomValidity(marketing && isProject && !normalBoxes.some(function (box) { return box.checked; }) ? 'Select at least one digital marketing service.' : '');
+        catBoxes[0].setCustomValidity(list.length ? '' : 'Choose at least one client category.');
+        updateTotal();
+        updatePrinting();
     }
     var ph = {name: 'Client name', industry: 'Industry', city: 'City'};
     function out(k) { return form.querySelector('[data-cl-out="' + k + '"]'); }
@@ -699,20 +762,17 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
             if (k === 'name') out('initials').textContent = v.split(/\s+/).filter(Boolean).slice(0, 2).map(function (p) { return p.charAt(0).toUpperCase(); }).join('') || '—';
         });
         var tags = out('services'); tags.textContent = '';
-        var source = category.value === 'website' ? developmentSection : normalSection;
-        source.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) { var s = document.createElement('span'); s.textContent = cb.nextElementSibling.textContent; tags.appendChild(s); });
+        catBoxes.filter(function (b) { return b.checked; }).forEach(function (cb) { var s = document.createElement('span'); s.textContent = cb.nextElementSibling.textContent; tags.appendChild(s); });
     }
     form.addEventListener('input', function (event) {
         if (event.target === paymentTotal) autoBilling = false;
-        if (event.target.dataset.presetField === 'rate') updateDevelopmentBilling();
+        if (event.target.hasAttribute('data-cl-amount')) updateTotal();
+        if (event.target.hasAttribute('data-cl-print')) updatePrinting();
         update();
     });
     form.addEventListener('change', function (event) {
-        if (event.target === websiteType) {
-            loadPreset(developmentBoxes[0], lastWebsiteType !== '');
-            lastWebsiteType = websiteType.value;
-        }
-        if (['client_category', 'services[]', 'development_services[]', 'website_page_type'].includes(event.target.name)) updateServices();
+        if (event.target.matches('[data-cl-type]')) toggleOther(event.target);
+        if (['client_categories[]', 'services[]'].includes(event.target.name)) updateServices();
         update();
     });
     // Monthly meeting: a time is needed once a day is chosen.

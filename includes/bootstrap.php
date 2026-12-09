@@ -5,6 +5,7 @@ require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/credentials.php';
 require_once __DIR__ . '/persistent-login.php';
 require_once __DIR__ . '/page-access.php';
+require_once __DIR__ . '/admin-scope.php';
 
 date_default_timezone_set('Asia/Kolkata');
 if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -90,6 +91,11 @@ function current_user(): ?array
             // An employee on a page the Managing Director gave them works with Managing Director rights there.
             if ($user && $user['role']==='employee' && ($feature=page_access_for_request((int)$user['id']))) { $user['real_role']='employee'; $user['access_feature']=$feature; $user['role']='admin'; }
             if (!$user) { revoke_browser_login(); unset($_SESSION['user_id'],$_SESSION['auth_selector'],$_SESSION['auth_fingerprint']); }
+            // Managing Director Login 1 / Login 2: each opens only its own pages.
+            if ($user && PHP_SAPI !== 'cli' && ($scope = admin_scope($user)) !== 'full' && !admin_scope_allows($scope, (string) ($_SERVER['SCRIPT_NAME'] ?? ''))) {
+                if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') { flash('This page is not part of your login (' . ADMIN_SCOPES[$scope] . ').', 'error'); redirect(dashboard_path($user)); }
+                fail(403, 'This page is not part of your login.');
+            }
         }
     }
     return $user;
@@ -104,6 +110,7 @@ function require_roles(array $roles = ['admin','manager','employee']): array
 function is_staff(): bool { return in_array(current_user()['role'] ?? '', ['admin','manager'], true); }
 function dashboard_path(array $user): string
 {
+    if ($user['role'] === 'admin' && ($home = admin_scope_home(admin_scope($user)))) { return $home; }
     if ($user['role'] !== 'employee') { return $user['role'] . '-dashboard.php'; }
     return [
         'website' => 'website-employee-dashboard.php', 'seo' => 'seo-employee-dashboard.php',

@@ -1,0 +1,312 @@
+<?php
+// Client categories chosen on the Add / Edit client form, and the details each one keeps:
+//   Branding          → branding items (type, price, remark) + design guidelines
+//   Digital Marketing → services, monthly work, meetings, social media (the old "Normal" client)
+//   Website / App / Software → type (from a list the MD can grow), amount, description + their own guidelines
+//   Printing          → what to print, total budget, our cost, money received and paid date-wise
+//   Other             → free items (name, price, remark)
+require_once __DIR__ . '/finance.php';
+require_once __DIR__ . '/client-development.php';
+
+const CLIENT_CATEGORIES = [
+    'branding' => 'Branding',
+    'digital_marketing' => 'Digital Marketing',
+    'website' => 'Website',
+    'mobile_app' => 'App',
+    'software' => 'Software',
+    'printing' => 'Printing',
+    'other' => 'Other',
+];
+/** Services with a "type" list the Managing Director manages (Website Details page). */
+const CLIENT_TYPE_SERVICES = ['website' => 'Website', 'mobile_app' => 'App', 'software' => 'Software', 'branding' => 'Branding'];
+const CLIENT_OTHER_TYPE = '__other';
+/** Services that also appear in the old services list, so other pages keep working. */
+const CLIENT_CATEGORY_SERVICE_TAGS = ['website' => 'website', 'mobile_app' => 'software_app', 'software' => 'software_app', 'printing' => 'printing'];
+
+const CLIENT_GUIDELINE_FIELDS = [
+    'website' => [
+        'reference_sites' => ['Reference websites (links)', 1000],
+        'pages' => ['Pages / sections needed', 2000],
+        'features' => ['Features (contact form, WhatsApp, payment gateway, login…)', 2000],
+        'content' => ['Content & images (who gives them, what is ready)', 1000],
+        'domain_hosting' => ['Domain & hosting', 1000],
+        'colors_fonts' => ['Colours, fonts & style', 1000],
+        'notes' => ['Other website guidelines', 3000],
+    ],
+    'mobile_app' => [
+        'reference_apps' => ['Reference apps (links)', 1000],
+        'platform' => ['Platform (Android / iOS / both)', 255],
+        'screens' => ['Main screens / modules', 2000],
+        'features' => ['Features (login, payments, notifications, maps…)', 2000],
+        'admin_panel' => ['Admin panel needs', 1000],
+        'store_accounts' => ['Play Store / App Store accounts', 1000],
+        'notes' => ['Other app guidelines', 3000],
+    ],
+    'software' => [
+        'users_roles' => ['Users & roles', 1000],
+        'modules' => ['Modules needed', 2000],
+        'reports' => ['Reports / outputs needed', 1000],
+        'data_migration' => ['Existing data / system to move', 1000],
+        'deployment' => ['Where it runs (online / office PC / server)', 1000],
+        'integrations' => ['Integrations (SMS, WhatsApp, Tally, payments…)', 1000],
+        'notes' => ['Other software guidelines', 3000],
+    ],
+];
+
+function client_json(?string $json): array
+{
+    $value = json_decode((string) $json, true);
+    return is_array($value) ? $value : [];
+}
+
+/** Categories of a saved client; older clients are worked out from what was saved before categories existed. */
+function client_categories(array $client): array
+{
+    $saved = array_values(array_intersect(explode(',', (string) ($client['client_categories'] ?? '')), array_keys(CLIENT_CATEGORIES)));
+    if ($saved) return $saved;
+    if (empty($client['id'])) return [];
+    $development = array_keys(client_development_services($client));
+    return $development ?: ['digital_marketing'];
+}
+
+function client_categories_input($posted): array
+{
+    $list = is_array($posted) ? array_values(array_intersect(array_keys(CLIENT_CATEGORIES), array_filter($posted, 'is_string'))) : [];
+    if (!$list) throw new InvalidArgumentException('Choose at least one client category (Branding, Digital Marketing, Website, App, Software, Printing or Other).');
+    return $list;
+}
+
+/** Type names per service, in list order: ['website' => ['Basic website', …], …]. */
+function client_service_types(): array
+{
+    $types = array_fill_keys(array_keys(CLIENT_TYPE_SERVICES), []);
+    try {
+        foreach (rows('SELECT service,name FROM client_service_types ORDER BY sort_order,name') as $row) {
+            if (isset($types[$row['service']])) $types[$row['service']][] = $row['name'];
+        }
+    } catch (Throwable $e) { /* table not created yet */ }
+    return $types;
+}
+
+/** A type picked from the list, or a new one typed after choosing "Other" (added to the list for next time). */
+function client_type_value(string $service, $choice, $otherName, bool $required, string $label): string
+{
+    $choice = is_string($choice) ? trim($choice) : '';
+    $otherName = is_string($otherName) ? trim($otherName) : '';
+    if ($choice === CLIENT_OTHER_TYPE) {
+        if ($otherName === '' || mb_strlen($otherName) > 100) throw new InvalidArgumentException('Type the ' . $label . ' name (up to 100 characters) after choosing Other.');
+        query('INSERT IGNORE INTO client_service_types (service,name,sort_order) VALUES (?,?,1000)', [$service, $otherName]);
+        return $otherName;
+    }
+    if ($choice === '') {
+        if ($required) throw new InvalidArgumentException('Choose the ' . $label . '.');
+        return '';
+    }
+    if (mb_strlen($choice) > 100) throw new InvalidArgumentException('Choose a valid ' . $label . '.');
+    return $choice;
+}
+
+function client_amount_input($value, string $label): ?string
+{
+    if ($value === null || $value === '') return null;
+    if (!is_scalar($value) || !is_numeric((string) $value) || (float) $value < 0 || (float) $value > 9999999999.99) throw new InvalidArgumentException('Enter a valid amount for ' . $label . '.');
+    return decimal_money(money_cents((string) $value));
+}
+
+function client_text_value($value, int $limit, string $label): string
+{
+    if ($value === null) return '';
+    if (!is_string($value) || mb_strlen(trim($value)) > $limit) throw new InvalidArgumentException($label . ' must be ' . $limit . ' characters or fewer.');
+    return trim($value);
+}
+
+/** Website / App / Software details: type, amount and description for each chosen one. */
+function client_development_category_input(array $categories, array $input): array
+{
+    $services = [];
+    foreach (array_keys(CLIENT_DEVELOPMENT_SERVICES) as $key) {
+        if (!in_array($key, $categories, true)) continue;
+        $row = is_array($input['development'][$key] ?? null) ? $input['development'][$key] : [];
+        $label = strtolower(CLIENT_CATEGORIES[$key]) . ' type';
+        $services[$key] = [
+            'type' => client_type_value($key, $row['type'] ?? '', $row['other_type'] ?? '', true, $label),
+            'rate' => client_amount_input($row['rate'] ?? '', CLIENT_CATEGORIES[$key]),
+            'description' => client_text_value($row['description'] ?? '', 2000, CLIENT_CATEGORIES[$key] . ' description'),
+        ];
+    }
+    return $services;
+}
+
+/** Rows of item / price / remark (Branding uses the type list, Other is typed by hand). */
+function client_line_items_input($rows, string $group): array
+{
+    if ($rows === null) return [];
+    if (!is_array($rows) || count($rows) > 100) throw new InvalidArgumentException('Add up to 100 ' . $group . ' items.');
+    $items = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) continue;
+        $price = $row['price'] ?? '';
+        $remark = client_text_value($row['remark'] ?? '', 1000, 'Remark');
+        if ($group === 'branding') {
+            $choice = $row['item'] ?? '';
+            if (($choice === '' || $choice === null) && ($price === '' || $price === null) && $remark === '') continue;
+            $name = client_type_value('branding', $choice, $row['other_item'] ?? '', true, 'branding item');
+        } else {
+            $name = client_text_value($row['item'] ?? '', 150, 'Item name');
+            if ($name === '' && ($price === '' || $price === null) && $remark === '') continue;
+            if ($name === '') throw new InvalidArgumentException('Type what the client needs for each Other item (e.g. Logo).');
+        }
+        $items[] = ['item' => $name, 'price' => client_amount_input($price, $name), 'remark' => $remark];
+    }
+    return $items;
+}
+
+function client_service_items(array $client): array
+{
+    $items = client_json($client['service_items'] ?? null);
+    return ['branding' => array_values(array_filter((array) ($items['branding'] ?? []), 'is_array')), 'other' => array_values(array_filter((array) ($items['other'] ?? []), 'is_array'))];
+}
+
+/** Date-wise money rows (date, amount, note). */
+function client_money_rows_input($rows, string $label): array
+{
+    if ($rows === null) return [];
+    if (!is_array($rows) || count($rows) > 200) throw new InvalidArgumentException('Add up to 200 ' . $label . ' entries.');
+    $list = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) continue;
+        $date = is_string($row['date'] ?? null) ? trim($row['date']) : '';
+        $amount = $row['amount'] ?? '';
+        $note = client_text_value($row['note'] ?? '', 255, 'Note');
+        if ($date === '' && ($amount === '' || $amount === null) && $note === '') continue;
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if (!$parsed || $parsed->format('Y-m-d') !== $date) throw new InvalidArgumentException('Choose a date for each ' . $label . ' entry.');
+        $money = client_amount_input($amount, $label);
+        if ($money === null || money_cents($money) <= 0) throw new InvalidArgumentException('Enter an amount for each ' . $label . ' entry.');
+        $list[] = ['date' => $date, 'amount' => $money, 'note' => $note];
+    }
+    usort($list, static fn($a, $b) => strcmp($a['date'], $b['date']));
+    return $list;
+}
+
+function client_printing_input($input): array
+{
+    $input = is_array($input) ? $input : [];
+    return [
+        'work' => client_text_value($input['work'] ?? '', 2000, 'What to print'),
+        'vendor' => client_text_value($input['vendor'] ?? '', 150, 'Printer / vendor name'),
+        'budget' => client_amount_input($input['budget'] ?? '', 'printing budget') ?? '0.00',
+        'cost' => client_amount_input($input['cost'] ?? '', 'printing cost') ?? '0.00',
+        'received' => client_money_rows_input($input['received'] ?? null, 'money received from client'),
+        'paid' => client_money_rows_input($input['paid'] ?? null, 'money we paid'),
+    ];
+}
+
+function client_printing(array $client): array
+{
+    $p = client_json($client['printing_details'] ?? null);
+    return [
+        'work' => (string) ($p['work'] ?? ''), 'vendor' => (string) ($p['vendor'] ?? ''),
+        'budget' => (string) ($p['budget'] ?? '0.00'), 'cost' => (string) ($p['cost'] ?? '0.00'),
+        'received' => array_values(array_filter((array) ($p['received'] ?? []), 'is_array')),
+        'paid' => array_values(array_filter((array) ($p['paid'] ?? []), 'is_array')),
+    ];
+}
+
+/** Printing money in paise: budget, received, still to receive, our cost, paid, still to pay, profit. */
+function client_printing_summary(array $printing): array
+{
+    $sum = static fn(array $rows): int => array_sum(array_map(static fn($r) => money_cents((string) ($r['amount'] ?? '0')), $rows));
+    $budget = money_cents((string) $printing['budget']);
+    $cost = money_cents((string) $printing['cost']);
+    $received = $sum($printing['received']);
+    $paid = $sum($printing['paid']);
+    return ['budget' => $budget, 'received' => $received, 'to_receive' => $budget - $received, 'cost' => $cost, 'paid' => $paid, 'to_pay' => $cost - $paid, 'profit' => $budget - $cost];
+}
+
+function client_guidelines_input($input, array $categories): array
+{
+    $input = is_array($input) ? $input : [];
+    $saved = [];
+    foreach (CLIENT_GUIDELINE_FIELDS as $service => $fields) {
+        if (!in_array($service, $categories, true)) continue;
+        foreach ($fields as $key => [$label, $limit]) {
+            $value = client_text_value($input[$service][$key] ?? '', $limit, $label);
+            if ($value !== '') $saved[$service][$key] = $value;
+        }
+    }
+    return $saved;
+}
+
+function client_guidelines(array $client): array
+{
+    return client_json($client['service_guidelines'] ?? null);
+}
+
+/** Label for a saved Website / App / Software entry (older entries kept Single / Multiple Page). */
+function client_development_type_label(string $key, array $service): string
+{
+    if (!empty($service['type'])) return (string) $service['type'];
+    $old = array_filter([
+        CLIENT_WEBSITE_PAGE_TYPES[$service['page_type'] ?? ''] ?? '',
+        isset($service['page_count']) ? $service['page_count'] . ((int) $service['page_count'] === 1 ? ' page' : ' pages') : '',
+        $service['name'] ?? '',
+        CLIENT_APP_PLATFORMS[$service['platform'] ?? ''] ?? '',
+    ]);
+    return implode(' · ', $old);
+}
+
+/** Total of every amount on the form: website/app/software + branding + other + printing budget (in paise). */
+function client_services_total(array $development, array $items, array $printing, array $categories): int
+{
+    $total = 0;
+    foreach ($development as $service) $total += money_cents((string) ($service['rate'] ?? '0'));
+    foreach (['branding', 'other'] as $group) if (in_array($group, $categories, true)) foreach ($items[$group] ?? [] as $item) $total += money_cents((string) ($item['price'] ?? '0'));
+    if (in_array('printing', $categories, true)) $total += money_cents((string) ($printing['budget'] ?? '0'));
+    return $total;
+}
+
+/** Read-only view of a client's categories, items, printing and guidelines (client profile and employee view). */
+function client_services_details(array $client, bool $showMoney): void
+{
+    $categories = client_categories($client);
+    $items = client_service_items($client);
+    $printing = client_printing($client);
+    $guidelines = client_guidelines($client);
+    $hasPrinting = in_array('printing', $categories, true) && ($printing['work'] !== '' || $printing['budget'] !== '0.00' || $printing['received'] || $printing['paid']);
+    if (!$categories) return;
+    ?>
+    <section class="panel cs-view">
+        <h2>Client categories</h2>
+        <p class="cs-chips"><?php foreach ($categories as $key): ?><span><?= h(CLIENT_CATEGORIES[$key]) ?></span><?php endforeach; ?></p>
+        <?php if (!empty($client['status_remark'])): ?><p><strong>Status remark:</strong> <?= nl2br(h($client['status_remark'])) ?></p><?php endif; ?>
+        <?php foreach (['branding' => 'Branding items', 'other' => 'Other items'] as $group => $title): if (!in_array($group, $categories, true) || !$items[$group]) continue; ?>
+            <h3><?= h($title) ?></h3>
+            <div class="table-scroll"><table><thead><tr><th>Item</th><?php if ($showMoney): ?><th>Price</th><?php endif; ?><th>Remark</th></tr></thead><tbody>
+                <?php foreach ($items[$group] as $item): ?><tr><td><?= h($item['item'] ?? '') ?></td><?php if ($showMoney): ?><td><?= h(($item['price'] ?? null) === null ? '—' : rupees_label($item['price'])) ?></td><?php endif; ?><td class="wrap"><?= nl2br(h($item['remark'] ?? '')) ?></td></tr><?php endforeach; ?>
+            </tbody></table></div>
+        <?php endforeach; ?>
+        <?php if ($hasPrinting): $s = client_printing_summary($printing); ?>
+            <h3>Printing</h3>
+            <?php if ($printing['work'] !== ''): ?><p><strong>What to print:</strong> <?= nl2br(h($printing['work'])) ?></p><?php endif; ?>
+            <?php if ($printing['vendor'] !== ''): ?><p><strong>Printer / vendor:</strong> <?= h($printing['vendor']) ?></p><?php endif; ?>
+            <?php if ($showMoney): ?>
+                <div class="money-summary">
+                    <div class="money-card"><span>Client budget</span><strong><?= h(rupees_label($s['budget'] / 100)) ?></strong></div>
+                    <div class="money-card"><span>Client paid</span><strong><?= h(rupees_label($s['received'] / 100)) ?></strong></div>
+                    <div class="money-card"><span>We paid printer</span><strong><?= h(rupees_label($s['paid'] / 100)) ?></strong></div>
+                    <div class="money-card highlight"><span>Profit</span><strong><?= h(rupees_label($s['profit'] / 100)) ?></strong></div>
+                </div>
+            <?php endif; ?>
+        <?php endif; ?>
+        <?php foreach (CLIENT_GUIDELINE_FIELDS as $service => $fields): if (!in_array($service, $categories, true) || empty($guidelines[$service])) continue; ?>
+            <h3><?= h(CLIENT_CATEGORIES[$service]) ?> guidelines</h3>
+            <dl class="details-list">
+                <?php foreach ($fields as $key => [$label]): if (empty($guidelines[$service][$key])) continue; ?>
+                    <dt><?= h($label) ?></dt><dd><?= nl2br(h($guidelines[$service][$key])) ?></dd>
+                <?php endforeach; ?>
+            </dl>
+        <?php endforeach; ?>
+    </section>
+    <?php
+}

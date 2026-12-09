@@ -5688,3 +5688,118 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 /* Automatic birthday wish */
 .wish-card.is-birthday{background:linear-gradient(160deg,#fffaf0 0%,#fff 55%,#f3f7ff 100%);border-top-color:#e2bf62}
 .wish-card.is-birthday h2{font-size:28px}
+
+/* Client categories (Add / Edit client): chips, per-category cards, item rows, printing money, status remark */
+.cl-client-category{min-inline-size:0;margin:0;padding:0;border:0}
+.cl-client-category legend{margin-bottom:4px;font-size:13px;font-weight:700;color:var(--emp-ink)}
+.cl-category-chips{margin-top:10px}
+.cl-category-chips span{padding:11px 18px;font-size:13.5px}
+.cl-plain-fieldset{min-inline-size:0;margin:0;padding:0;border:0}
+.cl-page [data-cl-cats][hidden],.cl-page [data-cl-other-type][hidden]{display:none!important}
+.cl-item-head,.cl-item-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.4fr) 32px;gap:10px;align-items:start}
+.cl-item-head{margin-bottom:6px;color:var(--emp-muted);font-size:12px;font-weight:600}
+.cl-item-row{margin-bottom:10px}
+.cl-item-row input,.cl-item-row select{width:100%;min-width:0}
+.cl-item-name{display:grid;gap:6px;min-width:0}
+.cl-item-row [data-cl-remove-row]{height:40px;padding:0;color:#b42318;font-size:15px}
+.cl-money-row{grid-template-columns:minmax(0,.9fr) minmax(0,.8fr) minmax(0,1.3fr) 32px}
+.cl-print-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:16px 0}
+.cl-print-summary div{display:grid;gap:4px;padding:12px;border:1px solid var(--emp-line);border-radius:12px;background:#f7f9fd}
+.cl-print-summary span{color:var(--emp-muted);font-size:11.5px;font-weight:600}
+.cl-print-summary strong{font-size:15px;color:var(--emp-ink)}
+.cl-print-summary .is-profit{border-color:#103d83;background:#eef4ff}
+.cl-print-lists{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.cl-print-list{min-width:0}
+.cl-print-list h4{margin:0 0 8px;font-size:13px}
+.cl-status-remark{display:grid;gap:6px;font-size:12.5px;font-weight:600}
+.cl-status-remark textarea{width:100%;min-width:0;resize:vertical}
+.cs-chips{display:flex;flex-wrap:wrap;gap:8px}
+.cs-chips span{padding:5px 12px;border-radius:999px;background:#eef4ff;color:#103d83;font-size:12.5px;font-weight:600}
+/* Billing card: keep fields inside the card on tablets and phones */
+.cl-billing-date-status input,.cl-billing-date-status select,.cl-notes textarea{width:100%;box-sizing:border-box}
+@media(max-width:1200px){.cl-print-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){
+  .cl-billing-date-status{grid-template-columns:minmax(0,1fr)}
+  .cl-print-lists{grid-template-columns:minmax(0,1fr)}
+  .cl-print-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cl-item-head{display:none}
+  .cl-item-row,.cl-money-row{grid-template-columns:minmax(0,1fr) 32px;padding:10px;border:1px solid var(--emp-line);border-radius:10px}
+  .cl-item-row>*:not([data-cl-remove-row]){grid-column:1}
+  .cl-item-row [data-cl-remove-row]{grid-column:2;grid-row:1}
+}
+/* Projects & Clients table: name + website + package together, categories, one Billing column */
+.cl-list-name{min-width:160px}
+.cl-list-name strong,.cl-list-name a,.cl-list-name small{display:block}
+.cl-list-name a,.cl-list-name small{margin-top:3px;font-size:12px;overflow-wrap:anywhere}
+.cl-list-name small{color:var(--muted,#64748b)}
+.cl-list-cats{gap:4px;min-width:120px}
+.cl-list-cats span{padding:3px 8px;font-size:11px}
+.cl-list-remark{display:block;max-width:180px;margin-top:4px;color:var(--muted,#64748b);font-size:11.5px;white-space:normal}
+.cl-list-billing{display:grid;grid-template-columns:auto auto;gap:2px 10px;margin:0;font-size:12.5px;white-space:nowrap}
+.cl-list-billing dt{color:var(--muted,#64748b)}
+.cl-list-billing dd{margin:0;font-weight:600;text-align:right}
+.cl-list-billing dd.is-due{color:#b42318}
+#clientTable th:first-child,#clientTable td:first-child{width:56px;max-width:72px;overflow:hidden}
+#clientTable td:first-child img{max-width:56px}
+@media(max-width:1000px){#clientTable th,#clientTable td{padding-left:10px;padding-right:10px}}
+.wd-rename{display:flex;flex:1;gap:8px;min-width:0}
+.wd-rename input{flex:1;min-width:0}
+.ot-row.is-custom:has(.wd-rename){display:flex;align-items:center;gap:8px}
+.wd-rename input{height:38px;padding:0 12px;border:1px solid #d5deec;border-radius:10px;background:#fff;font:inherit;font-size:13.5px}
+.wd-rename button{height:38px;padding:0 14px}
+.ot-row.is-custom:has(.wd-rename){padding:8px 10px}
+/* Profit & loss report */
+.fr-page{display:grid;gap:18px}
+.fr-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px}
+.fr-month label{display:grid;gap:6px;font-size:12.5px;font-weight:600}
+.fr-month input{height:40px;padding:0 12px;border:1px solid #d5deec;border-radius:10px;font:inherit}
+.fr-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.fr-card{display:grid;gap:6px;padding:18px;border:1px solid #e3e9f4;border-radius:16px;background:#fff;border-top:4px solid #94a3b8}
+.fr-card span{color:#64748b;font-size:12.5px;font-weight:600}
+.fr-card strong{font-size:24px;color:#0f1f3d}
+.fr-card small{color:#64748b;font-size:12px}
+.fr-card.is-in{border-top-color:#1769d2}
+.fr-card.is-salary{border-top-color:#d4a73b}
+.fr-card.is-out{border-top-color:#7c8aa5}
+.fr-card.is-profit{border-top-color:#15803d;background:#f0fdf4}
+.fr-card.is-profit strong{color:#15803d}
+.fr-card.is-loss{border-top-color:#b42318;background:#fef3f2}
+.fr-card.is-loss strong{color:#b42318}
+.fr-compare{margin:0;padding:14px 18px;border-radius:12px;font-weight:600}
+.fr-compare.is-up{background:#ecfdf3;color:#166534}
+.fr-compare.is-down{background:#fff4ed;color:#9a3412}
+.fr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.fr-table{margin-top:14px}
+.fr-table h3{display:flex;justify-content:space-between;margin:0 0 8px;font-size:14px}
+.fr-table ul{margin:0;padding:0;list-style:none;border:1px solid #e3e9f4;border-radius:12px}
+.fr-table li{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;border-top:1px solid #eef2f8}
+.fr-table li:first-child{border-top:0}
+.fr-table li span{display:grid;gap:2px}
+.fr-table li small{color:#64748b;font-size:11.5px}
+.fr-table li strong{white-space:nowrap}
+.fr-note{margin:14px 0 0;color:#64748b;font-size:12.5px}
+.fr-trend tr.is-current td{background:#eef4ff;font-weight:600}
+.fr-pos{color:#15803d;font-weight:600}
+.fr-neg{color:#b42318;font-weight:600}
+.fr-bar-col{min-width:180px}
+.fr-bar{display:block;height:7px;margin:2px 0;border-radius:4px}
+.fr-bar.is-in{background:#1769d2}
+.fr-bar.is-out{background:#d4a73b}
+@media(max-width:1100px){.fr-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.fr-grid,.fr-cards{grid-template-columns:minmax(0,1fr)}}
+.fr-grid .ot-card{align-content:start}
+/* Projects & Clients: client count shown as a button-style badge next to "+ Add client" */
+.client-list-controls #client-list-count{align-self:flex-end;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 18px;border:1px solid #c9d8f0;border-radius:12px;background:#eef4ff;color:#103d83;font-size:14px;font-weight:700;white-space:nowrap}
+.client-list-controls #client-list-count:empty{display:none}
+/* MD logins: "Change" opens the form below the name, full width */
+.ml-row{min-width:0;border:1px solid #f0dca8;border-radius:12px;background:#fffaf0}
+.ml-head{display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer;list-style:none}
+.ml-head::-webkit-details-marker{display:none}
+.ml-toggle{flex:0 0 auto;padding:6px 12px;border:1px solid var(--ot-line,#e3e9f4);border-radius:8px;background:#fff;color:#8a6516;font-size:11.5px;font-weight:700;white-space:nowrap}
+.ml-toggle:after{margin-left:6px;content:"▾"}
+.ml-row[open] .ml-toggle:after{content:"▴"}
+.ml-row[open] .ml-head{border-bottom:1px solid #f0dca8}
+.ml-form{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px}
+.ml-form .ml-full{grid-column:1/-1}
+.ml-form select,.ml-form input{width:100%;box-sizing:border-box}
+@media(max-width:600px){.ml-form{grid-template-columns:minmax(0,1fr)}}

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 72;
+const PORTAL_SCHEMA_VERSION = 74;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -998,6 +998,33 @@ function portal_install(PDO $pdo, string $database): void
         $addColumn('clients', 'billing_status', 'VARCHAR(20) NULL');
         $addColumn('clients', 'billing_entries', 'MEDIUMTEXT NULL');
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (72)');
+        // Managing Director logins: full (owner), records (Login 1: employees, clients, payments), work (Login 2: other work).
+        $addColumn('users', 'admin_scope', "VARCHAR(10) NOT NULL DEFAULT 'full'");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (73)');
+        // Client categories (Branding, Digital marketing, Website, App, Software, Printing, Other) and their details.
+        $addColumn('clients', 'client_categories', 'TEXT NULL');
+        $addColumn('clients', 'service_items', 'MEDIUMTEXT NULL');
+        $addColumn('clients', 'printing_details', 'MEDIUMTEXT NULL');
+        $addColumn('clients', 'service_guidelines', 'MEDIUMTEXT NULL');
+        $addColumn('clients', 'status_remark', 'TEXT NULL');
+        // Website / app / software / branding types the Managing Director picks from (and can add to).
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_service_types (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            service VARCHAR(20) NOT NULL,
+            name VARCHAR(100) NOT NULL,
+            sort_order INT NOT NULL DEFAULT 100,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_client_service_type (service,name)
+        ) ENGINE=InnoDB");
+        $defaultTypes = [
+            'website' => ['Basic website', 'Static website', 'Dynamic website', 'Business / Corporate website', 'E-commerce website', 'Portfolio website', 'Landing page', 'Blog website', 'Booking / Appointment website', 'School / Education website', 'Real estate website', 'Custom web application'],
+            'mobile_app' => ['Android app', 'iOS app', 'Android & iOS app', 'E-commerce app', 'Delivery app', 'Booking / Appointment app', 'Education app', 'Business app', 'Custom app'],
+            'software' => ['Billing / POS software', 'CRM software', 'ERP software', 'HRMS / Payroll software', 'Inventory software', 'School management software', 'Hospital / Clinic software', 'Custom software'],
+            'branding' => ['Logo design', 'Brand identity kit', 'Visiting cards', 'Letterhead', 'Brochure', 'Packaging design', 'Brand guidelines book', 'Social media kit'],
+        ];
+        $typeStmt = $pdo->prepare('INSERT IGNORE INTO client_service_types (service,name,sort_order) VALUES (?,?,?)');
+        foreach ($defaultTypes as $service => $names) foreach ($names as $i => $typeName) $typeStmt->execute([$service, $typeName, $i + 1]);
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (74)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);
