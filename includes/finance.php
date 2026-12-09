@@ -16,7 +16,53 @@ function rupees_label($value): string {
 function optional_text(string $key,int $max=255): string { return isset($_POST[$key])?text_input($key,$max,false):''; }
 function optional_date(string $key): ?string { return empty($_POST[$key])?null:date_input($key); }
 
-function save_client_receipt(int $clientId, int $authorId, ?int $paymentId = null): void
+const PAYMENT_IMAGE_TYPES = ['image/jpeg'=>'jpg', 'image/png'=>'png', 'image/webp'=>'webp', 'image/gif'=>'gif'];
+
+function payment_image_input(): ?array
+{
+    $file = $_FILES['payment_image'] ?? [];
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) return null;
+    if ($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name']) || $file['size'] <= 0 || $file['size'] > 5*1024*1024) {
+        throw new InvalidArgumentException('Choose a payment image up to 5 MB.');
+    }
+    $mime = @getimagesize($file['tmp_name'])['mime'] ?? '';
+    if (!isset(PAYMENT_IMAGE_TYPES[$mime])) throw new InvalidArgumentException('Choose a JPG, PNG, WebP or GIF payment image.');
+    $bytes = file_get_contents($file['tmp_name']);
+    if ($bytes === false || strlen($bytes) !== (int) $file['size']) throw new InvalidArgumentException('The payment image could not be read. Please upload it again.');
+    return [$mime, $bytes];
+}
+
+function payment_image_link(int $paymentId): void
+{
+    $url = 'client-payment-image.php?id='.$paymentId;
+    ?>
+    <a class="payment-image-link" href="<?= h($url) ?>" target="_blank" rel="noopener">
+        <img src="<?= h($url) ?>" alt="" loading="lazy" width="44" height="34">View image
+    </a>
+    <?php
+}
+
+/** Match the two follow-up fields to ledger entries, including receipts created before slots were saved. */
+function client_follow_up_payment_slots(array $payments): array
+{
+    $slots = $unassigned = [];
+    foreach ($payments as $payment) {
+        $slot = (int) ($payment['follow_up_slot'] ?? 0);
+        if ($slot === 1 || $slot === 2) $slots[$slot] = $payment;
+        else $unassigned[] = $payment;
+    }
+    foreach ([1, 2] as $slot) {
+        if (!isset($slots[$slot]) && $unassigned) $slots[$slot] = array_shift($unassigned);
+    }
+    return $slots;
+}
+
+function client_paid_amount(int $clientId): string
+{
+    return (string) query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=? AND deleted_at IS NULL', [$clientId])->fetchColumn();
+}
+
+function save_client_receipt(int $clientId, int $authorId, ?int $paymentId = null, ?int $followUpSlot = null): void
 {
     $date = date_input('payment_date');
     $amount = money_cents($_POST['amount'] ?? '');
@@ -26,13 +72,23 @@ function save_client_receipt(int $clientId, int $authorId, ?int $paymentId = nul
     if ($paymentId === null && (!is_string($requestKey) || !preg_match('/^[a-f0-9]{32}$/D', $requestKey))) {
         throw new InvalidArgumentException('Refresh the payment form and try again.');
     }
+    $image = payment_image_input();
 
     db()->beginTransaction();
     try {
         $client = one('SELECT payment_total FROM clients WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$clientId]);
         if (!$client) throw new InvalidArgumentException('Client is no longer available.');
-        $payment = $paymentId === null ? null : one('SELECT * FROM client_payments WHERE id=? AND client_id=? FOR UPDATE', [$paymentId, $clientId]);
+        $payment = $paymentId === null ? null : one('SELECT * FROM client_payments WHERE id=? AND client_id=? AND deleted_at IS NULL FOR UPDATE', [$paymentId, $clientId]);
         if ($paymentId !== null && !$payment) throw new InvalidArgumentException('Client payment is no longer available.');
+        if ($followUpSlot !== null) {
+            if (!in_array($followUpSlot, [1, 2], true)) throw new InvalidArgumentException('Choose the first or second payment.');
+            $entries = rows('SELECT id,request_key,follow_up_slot FROM client_payments WHERE client_id=? AND deleted_at IS NULL ORDER BY payment_date,id', [$clientId]);
+            $current = client_follow_up_payment_slots($entries)[$followUpSlot] ?? null;
+            if (($paymentId !== null && (int) ($current['id'] ?? 0) !== $paymentId)
+                || ($paymentId === null && $current && $current['request_key'] !== $requestKey)) {
+                throw new InvalidArgumentException('The payment history changed. Reload the follow-up to see the current payments.');
+            }
+        }
 
         $started = array_key_exists('initiated_on', $_POST) ? optional_date('initiated_on') : ($payment['initiated_on'] ?? null);
         $method = array_key_exists('payment_method', $_POST) ? optional_text('payment_method', 80) : ($payment['payment_method'] ?? '');
@@ -43,24 +99,57 @@ function save_client_receipt(int $clientId, int $authorId, ?int $paymentId = nul
         if ($paymentId === null) {
             $existing = one('SELECT * FROM client_payments WHERE request_key=?', [$requestKey]);
             if ($existing) {
+                if ($existing['deleted_at'] !== null) throw new InvalidArgumentException('Open a new form to record another payment.');
                 $saved = [$existing['payment_date'], $existing['amount'], $existing['initiated_on'], $existing['payment_method'], $existing['payment_note']];
                 if ((int) $existing['client_id'] !== $clientId || $saved !== $values) {
                     throw new InvalidArgumentException('This payment form was already submitted. Refresh before adding another payment.');
+                }
+                if ($image && query('SELECT SHA2(image_data,256) FROM client_payment_images WHERE payment_id=?', [$existing['id']])->fetchColumn() !== hash('sha256', $image[1])) {
+                    throw new InvalidArgumentException('This payment was already recorded. Edit it to add or change the image.');
                 }
                 db()->commit();
                 return;
             }
             query('INSERT INTO client_payments (payment_date,amount,initiated_on,payment_method,payment_note,client_id,request_key,created_by) VALUES (?,?,?,?,?,?,?,?)',
                 [...$values, $clientId, $requestKey, $authorId]);
+            $paymentId = (int) db()->lastInsertId();
         } else {
             query('UPDATE client_payments SET payment_date=?,amount=?,initiated_on=?,payment_method=?,payment_note=? WHERE id=? AND client_id=?',
                 [...$values, $paymentId, $clientId]);
         }
-        $paid = (string) query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=?', [$clientId])->fetchColumn();
+        $paid = client_paid_amount($clientId);
         if (money_cents($paid) > money_cents($client['payment_total'])) {
             throw new InvalidArgumentException('Payments exceed the total payment amount.');
         }
         query('UPDATE clients SET paid_amount=? WHERE id=?', [$paid, $clientId]);
+        if ($image) {
+            query('INSERT INTO client_payment_images (payment_id,mime_type,image_data) VALUES (?,?,?)
+                ON DUPLICATE KEY UPDATE mime_type=VALUES(mime_type),image_data=VALUES(image_data)', [$paymentId, ...$image]);
+        }
+        if ($followUpSlot !== null) query('UPDATE client_payments SET follow_up_slot=? WHERE id=?', [$followUpSlot, $paymentId]);
+        db()->commit();
+    } catch (Throwable $error) {
+        db()->rollBack();
+        throw $error;
+    }
+}
+
+function delete_client_receipt(int $clientId, int $paymentId): void
+{
+    db()->beginTransaction();
+    try {
+        $client = one('SELECT id FROM clients WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$clientId]);
+        if (!$client) throw new InvalidArgumentException('Client is no longer available.');
+        $payment = one('SELECT request_key,deleted_at FROM client_payments WHERE id=? AND client_id=? FOR UPDATE', [$paymentId, $clientId]);
+        if (!$payment) throw new InvalidArgumentException('Client payment is no longer available.');
+        if ($payment['deleted_at'] === null) {
+            query('UPDATE client_payments SET deleted_at=NOW(),follow_up_slot=NULL WHERE id=?', [$paymentId]);
+            query('UPDATE clients SET paid_amount=? WHERE id=?', [client_paid_amount($clientId), $clientId]);
+            if (preg_match('/^proof-([0-9]+)$/D', $payment['request_key'], $proof)) {
+                query("UPDATE client_requirements SET status='cancelled',approved_text='The payment record was removed.'
+                    WHERE id=? AND client_id=? AND status='completed'", [(int) $proof[1], $clientId]);
+            }
+        }
         db()->commit();
     } catch (Throwable $error) {
         db()->rollBack();

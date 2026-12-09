@@ -48,12 +48,19 @@ if ($notification['submission_id']) {
     && str_contains($title,'submitted an assigned task update')
 ) {
     $destination='manager-assigned-status.php?employee='.(int)$notification['sender_id'];
+} elseif ($user['role']==='admin' && $notification['notification_type']==='general' && str_starts_with($title,'client review ·')) {
+    $reviewClient = one('SELECT id FROM clients WHERE user_id=? AND deleted_at IS NULL', [$notification['sender_id']]);
+    $destination = 'client-follow-ups.php'.($reviewClient ? '?client='.(int) $reviewClient['id'].'&section=reviews#reviews' : '?view=clients&section=reviews');
 } elseif ($notification['notification_type']==='general' && (str_starts_with($title,'send to client now') || str_starts_with($title,'scheduled post due'))) {
     // Content schedule reminder: open the posts that are due now.
     $destination='content-schedule.php?tab=due';
+} elseif ($notification['notification_type']==='general' && str_starts_with($title,'client approved posting')) {
+    $destination='content-schedule.php?purpose=publish&tab=all';
 } elseif ($notification['notification_type']==='general' && str_starts_with($title,'content sent')) {
     // Client: a reel / post was sent to them — open their Content page.
     $destination='content-schedule.php';
+} elseif ($user['role']==='client' && $notification['notification_type']==='general' && $title==='extra meeting added') {
+    $destination='client-monthly-meeting.php#extra-meetings';
 } elseif ($notification['notification_type']==='general' && str_starts_with($title,'monthly meeting')) {
     // Monthly client meeting: change requested (staff) or approved / moved (client).
     $destination='client-monthly-meeting.php';

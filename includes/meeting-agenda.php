@@ -111,7 +111,7 @@ function agenda_card_html(string $dashboard): string
     <section class="admin-dashboard-card mtg-card" id="meetings">
         <div class="admin-card-heading">
             <div><h2>Client meetings &amp; shoots</h2><p><?= h($range) ?> · <?= $meetCount ?> meeting<?= $meetCount === 1 ? '' : 's' ?> · <?= $shootCount ?> shoot<?= $shootCount === 1 ? '' : 's' ?></p></div>
-            <span class="mtg-head-links"><a href="client-monthly-meeting.php">Monthly meetings</a> · <a href="client-meetings.php">Shoots</a></span>
+            <span class="mtg-head-links"><a href="client-monthly-meeting.php">Monthly meetings</a><?php if ($dashboard === 'admin-dashboard.php'): ?> · <a href="client-extra-meetings.php">Add extra meeting</a><?php endif; ?> · <a href="client-meetings.php">Shoots</a></span>
         </div>
 
         <?php if ($mmRequests || $shootRequests): ?>

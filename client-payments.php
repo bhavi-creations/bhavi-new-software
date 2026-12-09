@@ -2,9 +2,16 @@
 require_once __DIR__.'/includes/client-portal.php';
 require_once __DIR__.'/includes/invoice.php';
 $client=own_client();
-$payments=rows('SELECT id,payment_date,amount FROM client_payments WHERE client_id=? ORDER BY payment_date DESC,id DESC',[$client['id']]);
+$payments=rows("SELECT p.id,p.payment_date,p.amount,i.payment_id AS image_id,r.payment_proof_url,
+    (SELECT MIN(f.id) FROM requirement_files f WHERE f.requirement_id=r.id AND f.file_type='image') AS client_image_id
+    FROM client_payments p LEFT JOIN client_payment_images i ON i.payment_id=p.id
+    LEFT JOIN client_requirements r ON r.id=CASE WHEN p.request_key LIKE 'proof-%' THEN SUBSTRING(p.request_key,7) END AND r.client_id=p.client_id
+    WHERE p.client_id=? AND p.deleted_at IS NULL ORDER BY p.payment_date DESC,p.id DESC",[$client['id']]);
 // Payment proofs the client sent that the team has not closed yet.
-$proofs=rows("SELECT id,created_at,brief,status FROM client_requirements WHERE client_id=? AND status IN ('assigned','in_progress') AND (title LIKE 'Payment proof · %' OR title LIKE 'URGENT · Payment proof · %') ORDER BY created_at DESC",[$client['id']]);
+$proofs=rows("SELECT r.created_at,r.payment_proof_url,
+    (SELECT MIN(f.id) FROM requirement_files f WHERE f.requirement_id=r.id AND f.file_type='image') AS client_image_id
+    FROM client_requirements r WHERE r.client_id=? AND r.status IN ('assigned','in_progress')
+    AND (r.title LIKE 'Payment proof · %' OR r.title LIKE 'URGENT · Payment proof · %') ORDER BY r.created_at DESC",[$client['id']]);
 // Proofs the team marked as not received in the last 30 days (with their note).
 $rejectedProofs=rows("SELECT id,created_at,approved_text FROM client_requirements WHERE client_id=? AND status='cancelled' AND (title LIKE 'Payment proof · %' OR title LIKE 'URGENT · Payment proof · %') AND created_at>=NOW()-INTERVAL 30 DAY ORDER BY created_at DESC",[$client['id']]);
 // Invoices raised to this client (cancelled ones are hidden).
@@ -22,6 +29,10 @@ $howRows=array_filter([
     'Bank'=>$payInfo['bank_name']??'',
     'A/c · IFSC'=>implode(' · ',array_filter([$payInfo['account_no']??'',$payInfo['ifsc']??''])),
 ]);
+$clientProofLinks = static function (array $proof): void { ?>
+    <?php if ($proof['client_image_id']): ?><a class="pp-receipt" href="download-requirement-file.php?id=<?= (int) $proof['client_image_id'] ?>">Your uploaded image</a><?php endif; ?>
+    <?php if ($proof['payment_proof_url']): ?><a class="pp-receipt" href="<?= h($proof['payment_proof_url']) ?>" target="_blank" rel="noopener noreferrer">View proof link</a><?php endif; ?>
+<?php };
 page_start('Payments','client-payments.php');
 ?>
 <div class="pp-page">
@@ -59,7 +70,9 @@ page_start('Payments','client-payments.php');
             <?php foreach ($proofs as $proof): ?>
                 <div class="pp-item is-proof">
                     <span class="pp-date"><?php $d=new DateTimeImmutable($proof['created_at']); ?><small><?= h(strtoupper($d->format('M'))) ?></small><b><?= h($d->format('d')) ?></b><small><?= h($d->format('Y')) ?></small></span>
-                    <span class="pp-item-text"><strong>Payment proof sent</strong><small><?= icon('clock') ?> Waiting for Bhavi to confirm</small></span>
+                    <div class="pp-item-text"><strong>Payment proof sent</strong><small><?= icon('clock') ?> Waiting for Bhavi to confirm</small>
+                        <?php $clientProofLinks($proof); ?>
+                    </div>
                 </div>
             <?php endforeach; ?>
             <?php if (!$payments && !$proofs && !$rejectedProofs): ?>
@@ -68,7 +81,10 @@ page_start('Payments','client-payments.php');
             <?php foreach ($payments as $payment): $d=new DateTimeImmutable($payment['payment_date']); ?>
                 <div class="pp-item">
                     <time class="pp-date" datetime="<?= h($d->format('Y-m-d')) ?>" title="<?= h($d->format('d M Y')) ?>"><small><?= h(strtoupper($d->format('M'))) ?></small><b><?= h($d->format('d')) ?></b><small><?= h($d->format('Y')) ?></small></time>
-                    <span class="pp-item-text"><strong>Payment received</strong><small><?= icon('check') ?> Confirmed by Bhavi</small></span>
+                    <div class="pp-item-text"><strong>Payment received</strong><small><?= icon('check') ?> Confirmed by Bhavi</small>
+                        <?php if ($payment['image_id']): payment_image_link((int) $payment['id']); endif; ?>
+                        <?php $clientProofLinks($payment); ?>
+                    </div>
                     <strong class="pp-amount"><?= h(rupees_label($payment['amount'])) ?></strong>
                     <a class="pp-receipt" href="client-payment-statement.php?payment=<?= (int)$payment['id'] ?>" target="_blank" rel="noopener"><?= icon('download') ?> Receipt</a>
                 </div>
@@ -116,12 +132,20 @@ page_start('Payments','client-payments.php');
 
             <section class="pp-proof" id="pay-proof">
                 <h3>Just made a payment?</h3>
-                <p>Send us the screenshot or transaction ID and we’ll confirm it here.</p>
+                <p>Upload a screenshot or photo, share a proof link, or enter your payment details.</p>
                 <button type="button" class="pp-gold" data-pp-open>Share payment proof</button>
             </section>
         </aside>
     </div>
 </div>
+
+<dialog class="pp-dialog pp-image-preview" aria-labelledby="payment-image-title" data-pp-image-preview>
+    <div class="pp-image-preview-head">
+        <h3 id="payment-image-title">Payment image</h3>
+        <button type="button" class="icon-button pp-image-close" aria-label="Close image preview" data-close-dialog autofocus>×</button>
+    </div>
+    <img alt="Payment proof">
+</dialog>
 
 <dialog class="pp-dialog" data-pp-dialog>
     <form method="post" action="client-reuirement.php" enctype="multipart/form-data" data-pp-form>
@@ -129,33 +153,44 @@ page_start('Payments','client-payments.php');
         <input type="hidden" name="action" value="submit_requirement">
         <input type="hidden" name="return" value="payments">
         <input type="hidden" name="tasks[0][type]" value="payment">
-        <input type="hidden" name="tasks[0][due_date]" value="<?= h(today()) ?>">
+        <input type="hidden" name="tasks[0][proof_entry]" value="1">
         <h3>Share payment proof</h3>
         <div class="pp-two">
-            <label><span>Amount paid</span><input type="number" min="1" step="0.01" inputmode="decimal" data-pp-amount placeholder="<?= $balance>0?h((string)(int)$balance):'50000' ?>"></label>
-            <label><span>Paid on</span><input type="date" max="<?= h(today()) ?>" value="<?= h(today()) ?>" data-pp-date></label>
+            <label><span>Amount paid (₹)</span><input name="tasks[0][amount]" type="number" min="0.01" max="9999999999.99" step="0.01" inputmode="decimal"></label>
+            <label><span>Paid on</span><input name="tasks[0][paid_on]" type="date" max="<?= h(today()) ?>" value="<?= h(today()) ?>"></label>
         </div>
-        <label><span>Transaction ID / UTR *</span><input type="text" maxlength="120" required data-pp-txn placeholder="e.g. 4321 8765 0987"></label>
-        <label><span>Note (optional)</span><textarea rows="2" maxlength="1000" data-pp-note placeholder="Paid via GPay from Dr. Rao’s account"></textarea></label>
-        <label class="pp-file"><span>Screenshot (optional)</span><input type="file" name="task_files_0[]" accept="image/*,application/pdf"></label>
-        <textarea name="tasks[0][remark]" hidden data-pp-remark></textarea>
+        <label><span>Payment method</span><select name="tasks[0][payment_method]"><option value="">Choose a method</option><option>UPI</option><option>Bank transfer</option><option>Cash</option><option>Cheque</option><option>Card</option><option>Other</option></select></label>
+        <label><span>Transaction ID / UTR (optional)</span><input name="tasks[0][transaction_id]" maxlength="120" placeholder="e.g. 4321 8765 0987"></label>
+        <label><span>Note (optional)</span><textarea name="tasks[0][note]" rows="2" maxlength="1000"></textarea></label>
+        <label class="pp-file"><span>Screenshot, photo or PDF (optional)</span><input type="file" name="task_files_0[]" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"></label>
+        <label><span>Proof link (optional)</span><input type="url" name="tasks[0][proof_url]" maxlength="2048" placeholder="https://"></label>
         <div class="pp-dialog-actions"><button type="button" data-pp-close>Cancel</button><button type="submit" class="is-primary">Send proof</button></div>
     </form>
 </dialog>
 <script>
 (() => {
+    const preview = document.querySelector('[data-pp-image-preview]');
+    const image = preview.querySelector('img');
+    if (typeof preview.showModal === 'function') {
+        document.querySelectorAll('.pp-page .payment-image-link').forEach(link => {
+            link.setAttribute('aria-haspopup', 'dialog');
+            link.addEventListener('click', event => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                image.src = link.href;
+                preview.showModal();
+            });
+        });
+        preview.addEventListener('close', () => {
+            if (!preview.open) image.removeAttribute('src');
+        });
+    }
+
     const dialog = document.querySelector('[data-pp-dialog]');
     document.querySelector('[data-pp-open]').addEventListener('click', () => dialog.showModal());
     dialog.querySelector('[data-pp-close]').addEventListener('click', () => dialog.close());
     const form = dialog.querySelector('[data-pp-form]');
     form.addEventListener('submit', () => {
-        const v = s => form.querySelector(s).value.trim();
-        const lines = ['Payment proof'];
-        if (v('[data-pp-amount]')) lines.push('Amount: ₹' + v('[data-pp-amount]'));
-        if (v('[data-pp-date]')) lines.push('Paid on: ' + v('[data-pp-date]'));
-        lines.push('Transaction ID / UTR: ' + v('[data-pp-txn]'));
-        if (v('[data-pp-note]')) lines.push('Note: ' + v('[data-pp-note]'));
-        form.querySelector('[data-pp-remark]').value = lines.join('\n');
         const b = form.querySelector('.is-primary'); b.disabled = true; b.textContent = 'Sending…';
     });
     document.querySelectorAll('[data-pp-copy]').forEach(b => b.addEventListener('click', async () => {

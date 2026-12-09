@@ -4,6 +4,7 @@
 const SCHEDULE_TYPES = ['reel' => 'Reel', 'poster' => 'Poster', 'carousel' => 'Carousel', 'story' => 'Story', 'video' => 'Video', 'blog' => 'Blog', 'other' => 'Other'];
 const SCHEDULE_PLATFORMS = ['Instagram', 'Facebook', 'YouTube', 'LinkedIn', 'X (Twitter)', 'Google Business', 'Pinterest', 'Threads'];
 const SCHEDULE_STATUSES = ['scheduled' => 'Scheduled', 'done' => 'Sent', 'cancelled' => 'Cancelled'];
+const SCHEDULE_PURPOSES = ['send' => 'Send to client', 'publish' => 'Post after approval'];
 /** Reminder goes this many minutes before the scheduled time. */
 const SCHEDULE_REMIND_BEFORE_MIN = 10;
 
@@ -17,20 +18,30 @@ function content_schedule_send_reminders(): void
     $_SESSION['schedule_check'] = time();
     try {
         $limit = date('Y-m-d H:i:s', time() + SCHEDULE_REMIND_BEFORE_MIN * 60);
-        $due = rows("SELECT s.id,s.employee_id,s.content_type,s.title,s.platforms,s.scheduled_at,c.client_name FROM content_schedule s JOIN clients c ON c.id=s.client_id WHERE s.status='scheduled' AND s.reminded_at IS NULL AND s.deleted_at IS NULL AND s.scheduled_at<=? ORDER BY s.scheduled_at LIMIT 50", [$limit]);
+        $due = rows("SELECT s.id,s.employee_id,s.purpose,s.content_type,s.title,s.platforms,s.scheduled_at,c.client_name
+            FROM content_schedule s JOIN clients c ON c.id=s.client_id
+            WHERE c.deleted_at IS NULL AND s.status='scheduled' AND s.reminded_at IS NULL AND s.deleted_at IS NULL AND s.scheduled_at<=?
+            ORDER BY s.scheduled_at LIMIT 50", [$limit]);
         if (!$due) return;
         $admins = null;
         foreach ($due as $item) {
-            if (query('UPDATE content_schedule SET reminded_at=NOW() WHERE id=? AND reminded_at IS NULL', [$item['id']])->rowCount() !== 1) continue;
-            $title = mb_substr('Send to client now: '.(SCHEDULE_TYPES[$item['content_type']] ?? 'Post').' · '.$item['client_name'], 0, 200);
+            db()->beginTransaction();
+            $claimed = query("UPDATE content_schedule SET reminded_at=NOW()
+                WHERE id=? AND status='scheduled' AND deleted_at IS NULL AND reminded_at IS NULL AND scheduled_at=? AND employee_id <=> ?",
+                [$item['id'], $item['scheduled_at'], $item['employee_id']])->rowCount();
+            if (!$claimed) { db()->rollBack(); continue; }
+            $prefix = $item['purpose'] === 'publish' ? 'Scheduled post due' : 'Send to client now';
+            $title = mb_substr($prefix.' · '.(SCHEDULE_TYPES[$item['content_type']] ?? 'Post').' · '.$item['client_name'], 0, 200);
             $message = $item['title'].' — '.date('d M Y, h:i A', strtotime($item['scheduled_at'])).($item['platforms'] !== '' ? ' — Post on: '.$item['platforms'] : '');
             // Assigned employee gets it; with nobody assigned, the Managing Director(s) get it.
             $recipients = $item['employee_id'] ? [(int) $item['employee_id']] : ($admins ??= array_map('intval', array_column(rows("SELECT id FROM users WHERE role='admin' AND account_status='active' AND deleted_at IS NULL"), 'id')));
             foreach ($recipients as $to) {
                 query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message) VALUES (?,NULL,'general',?,?)", [$to, $title, $message]);
             }
+            db()->commit();
         }
     } catch (Throwable $e) {
+        if (db()->inTransaction()) db()->rollBack();
         error_log('Content schedule reminders: '.$e->getMessage()); // never break the page for reminders
     }
 }

@@ -6,6 +6,8 @@ $user = current_user();
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 if (!$user) { http_response_code(401); echo json_encode(['ok' => false]); exit; }
+require_once __DIR__ . '/includes/content-schedule.php';
+content_schedule_send_reminders();
 $userId = (int) $user['id'];
 $after = filter_var($_GET['after'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) ?: 0;
 $unread = count_value('SELECT COUNT(*) FROM notifications WHERE recipient_id=? AND read_at IS NULL AND created_at>=DATE_SUB(NOW(),INTERVAL 1 DAY)', [$userId]);

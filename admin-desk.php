@@ -143,9 +143,9 @@ $overdueTodos = count(array_filter($todos, static fn($t) => $t['status'] === 'op
 $deskClients = rows('SELECT id,client_name FROM clients WHERE deleted_at IS NULL ORDER BY client_name');
 
 // ---------- Money in: what clients still owe ----------
-$collect = rows("SELECT c.id,c.client_name,c.phone,c.whatsapp,c.remaining_amount,c.billing_cycle,(SELECT MAX(p.payment_date) FROM client_payments p WHERE p.client_id=c.id) AS last_paid FROM clients c WHERE c.deleted_at IS NULL AND c.remaining_amount>0 ORDER BY c.remaining_amount DESC");
+$collect = rows("SELECT c.id,c.client_name,c.phone,c.whatsapp,c.remaining_amount,c.billing_cycle,(SELECT MAX(p.payment_date) FROM client_payments p WHERE p.client_id=c.id AND p.deleted_at IS NULL) AS last_paid FROM clients c WHERE c.deleted_at IS NULL AND c.remaining_amount>0 ORDER BY c.remaining_amount DESC");
 $toCollect = (int) round(100 * array_sum(array_column($collect, 'remaining_amount')));
-$receivedMonth = (int) round(100 * (float) (one('SELECT COALESCE(SUM(amount),0) AS t FROM client_payments WHERE payment_date BETWEEN ? AND ?', [$monthStart, $monthEnd])['t'] ?? 0));
+$receivedMonth = (int) round(100 * (float) (one('SELECT COALESCE(SUM(amount),0) AS t FROM client_payments WHERE deleted_at IS NULL AND payment_date BETWEEN ? AND ?', [$monthStart, $monthEnd])['t'] ?? 0));
 
 // ---------- Money out: bills and salaries ----------
 $unpaid = rows('SELECT * FROM office_payments WHERE paid_at IS NULL ORDER BY due_date,id');
@@ -167,7 +167,7 @@ $margin = $incomeExpected > 0 ? (int) round(100 * $profit / $incomeExpected) : 0
 $chart = [];
 for ($i = 5; $i >= 0; $i--) {
     $m = date('Y-m', strtotime(date('Y-m-01') . " -$i months"));
-    $income = (float) (one("SELECT COALESCE(SUM(amount),0) AS t FROM client_payments WHERE DATE_FORMAT(payment_date,'%Y-%m')=?", [$m])['t'] ?? 0);
+    $income = (float) (one("SELECT COALESCE(SUM(amount),0) AS t FROM client_payments WHERE deleted_at IS NULL AND DATE_FORMAT(payment_date,'%Y-%m')=?", [$m])['t'] ?? 0);
     $expense = (float) (one("SELECT COALESCE(SUM(amount),0) AS t FROM office_payments WHERE paid_at IS NOT NULL AND DATE_FORMAT(paid_at,'%Y-%m')=?", [$m])['t'] ?? 0);
     if ($i === 0) { $income = $incomeExpected / 100; $expense = $expenseExpected / 100; }
     $chart[] = ['label' => date('M', strtotime($m . '-01')), 'income' => $income, 'expense' => $expense, 'current' => $i === 0];

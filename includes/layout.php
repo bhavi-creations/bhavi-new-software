@@ -65,7 +65,7 @@ function chat_unread_count(int $userId): int
         return count_value('SELECT COUNT(*) FROM chat_messages m JOIN chat_participants p ON p.conversation_id=m.conversation_id AND p.user_id=? WHERE m.id>p.last_read_message_id AND m.sender_id<>? AND m.deleted_at IS NULL', [$userId, $userId]);
     } catch (Throwable $e) { return 0; }
 }
-function page_start(string $title, string $active = ''): void
+function page_start(string $title, string $active = '', bool $showHeading = true): void
 {
     $user = require_roles(['admin','manager','employee','client']);
     if (!empty($user['real_role'])) $user['role'] = $user['real_role']; // employee using a page given by the Managing Director
@@ -117,6 +117,16 @@ function page_start(string $title, string $active = ''): void
                 ['href' => $dashboard, 'label' => 'Dashboard', 'icon' => 'dashboard'],
                 ['href' => 'admin-desk.php', 'label' => 'My desk · To-do', 'icon' => 'check', 'badge' => $deskDue, 'match' => ['admin-desk.php', 'admin-todo.php']],
             ],
+            'Clients' => [
+                ['href' => 'ongoing-work.php', 'label' => 'Ongoing Work', 'icon' => 'tasks'],
+                ['href' => 'add-client.php', 'label' => 'Projects & Clients', 'icon' => 'folder'],
+                ['href' => 'website-details.php', 'label' => 'Website Details', 'icon' => 'code'],
+                ['href' => 'client-reuirement.php', 'label' => 'Client Requests', 'icon' => 'inbox'],
+                ['href' => 'client-follow-ups.php?view=clients&section=reviews', 'label' => 'Client Payments & Reviews', 'icon' => 'tasks', 'match' => ['client-follow-ups.php']],
+                ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meetings', 'icon' => 'people', 'badge' => count_value("SELECT COUNT(*) FROM client_meeting_changes WHERE status='pending'")],
+                ['href' => 'client-extra-meetings.php', 'label' => 'Extra meetings', 'icon' => 'calendar'],
+                ['href' => 'client-meetings.php', 'label' => 'Shoots', 'icon' => 'camera', 'badge' => count_value("SELECT COUNT(*) FROM client_engagements WHERE deleted_at IS NULL AND status='scheduled' AND client_response='change_requested'"), 'match' => ['client-meetings.php', 'client-meeting-form.php', 'client-meeting-view.php']],
+            ],
             'Team & HR' => [
                 ['href' => 'departments.php', 'label' => 'Departments', 'icon' => 'briefcase'],
                 ['href' => 'admin-employees.php', 'label' => 'Employees', 'icon' => 'people'],
@@ -140,14 +150,6 @@ function page_start(string $title, string $active = ''): void
                 ]],
                 ['href' => 'content-schedule.php', 'label' => 'Content schedule', 'icon' => 'calendar', 'badge' => count_value("SELECT COUNT(*) FROM content_schedule WHERE status='scheduled' AND deleted_at IS NULL AND scheduled_at<=?", [date('Y-m-d H:i:s', time() + SCHEDULE_REMIND_BEFORE_MIN * 60)])],
                 ['href' => 'manager-monthly-design-report.php', 'label' => 'Reports & Analytics', 'icon' => 'chart'],
-            ],
-            'Clients' => [
-                ['href' => 'add-client.php', 'label' => 'Projects & Clients', 'icon' => 'folder'],
-                ['href' => 'website-details.php', 'label' => 'Website Details', 'icon' => 'code'],
-                ['href' => 'client-reuirement.php', 'label' => 'Client Requests', 'icon' => 'inbox'],
-                ['href' => 'client-follow-ups.php', 'label' => 'Client Follow-ups', 'icon' => 'tasks'],
-                ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meetings', 'icon' => 'people', 'badge' => count_value("SELECT COUNT(*) FROM client_meeting_changes WHERE status='pending'")],
-                ['href' => 'client-meetings.php', 'label' => 'Shoots', 'icon' => 'camera', 'badge' => count_value("SELECT COUNT(*) FROM client_engagements WHERE deleted_at IS NULL AND status='scheduled' AND client_response='change_requested'"), 'match' => ['client-meetings.php', 'client-meeting-form.php', 'client-meeting-view.php']],
             ],
             'Accounts' => [
                 ['href' => 'invoices.php', 'label' => 'Invoices & quotations', 'icon' => 'document', 'match' => ['invoices.php', 'bank-accounts.php', 'invoice-services.php']],
@@ -184,9 +186,10 @@ function page_start(string $title, string $active = ''): void
             ],
             'My work' => [
                 ['href' => 'employee-assigned-work.php', 'label' => 'Assigned to me', 'icon' => 'list', 'badge' => $pendingTasks],
-                ['href' => 'content-schedule.php', 'label' => 'Reels to send', 'icon' => 'calendar', 'badge' => content_schedule_due_count((int) $user['id'])],
+                ['href' => 'content-schedule.php', 'label' => 'Content schedule', 'icon' => 'calendar', 'badge' => content_schedule_due_count((int) $user['id'])],
                 ['href' => 'employee-daily-work.php', 'label' => 'Update daily work', 'icon' => 'plus'],
                 ['href' => 'employee-work-history.php', 'label' => 'Submitted work', 'icon' => 'document'],
+                ['href' => 'employee-client-details.php', 'label' => 'Client details', 'icon' => 'briefcase'],
                 ['href' => 'employee-brands-assets.php', 'label' => 'Brand assets', 'icon' => 'image'],
             ],
             'Me' => [
@@ -226,7 +229,7 @@ function page_start(string $title, string $active = ''): void
         $clientCard = [
             'initials' => strtoupper(implode('', array_map(static fn($p) => mb_substr($p, 0, 1), $clientWords))) ?: 'B',
             'name' => $clientName,
-            'plan' => client_package_name($clientRow ?? []) ?: ucfirst(str_replace('-', ' ', trim((string) ($clientRow['client_type'] ?? '')))),
+            'plan' => client_visible_package($clientRow ?? []),
             'logo' => !empty($clientRow['logo_path']) ? 'client-logo.php?id=' . (int) $clientRow['id'] : null,
         ];
         // Gold dot on Work reports when something was delivered in the last 3 days.
@@ -238,6 +241,7 @@ function page_start(string $title, string $active = ''): void
                 ['href' => 'client-details.php', 'label' => 'Project details', 'icon' => 'briefcase'],
                 ['href' => 'client-payments.php', 'label' => 'Payments', 'icon' => 'card'],
                 ['href' => 'client-reports.php', 'label' => 'Work reports', 'icon' => 'calendar', 'dot' => $newDeliveries > 0, 'dotTitle' => 'New work delivered'],
+                ['href' => 'client-review.php', 'label' => 'Review', 'icon' => 'check'],
                 ['href' => 'content-schedule.php', 'label' => 'Content', 'icon' => 'video'],
                 ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meeting', 'icon' => 'people'],
                 ['href' => 'chat.php', 'label' => 'Chat', 'icon' => 'chat', 'badge' => $chatUnread],
@@ -262,7 +266,7 @@ function page_start(string $title, string $active = ''): void
 <nav aria-label="Main navigation"><?php foreach ($nav as $href => $label): ?><a href="<?= h($href) ?>" class="<?= $active === $href || str_starts_with($active,explode('#',$href)[0]) && str_contains($href,'#') ? 'active' : '' ?>" <?= $active === $href ? 'aria-current="page"' : '' ?>><?= icon(str_contains($href,'dashboard')?'dashboard':(str_contains($href,'employee') && !str_contains($href,'work') && !str_contains($href,'brands')?'people':(str_contains($href,'notification')?'bell':(str_contains($href,'password')?'lock':(str_contains($href,'leave') || str_contains($href,'holiday')?'calendar':(str_contains($href,'client') || str_contains($href,'department')?'briefcase':'document')))))) ?><span><?= h($label) ?></span></a><?php endforeach; ?></nav><?php endif; ?>
 <form class="signout" method="post" action="logout.php"><?= csrf_field() ?><button type="submit"><?= icon('logout') ?>Sign out</button></form></aside>
 <div class="portal-main"><header class="portal-topbar"><div class="topbar-left"><button type="button" class="menu-toggle" aria-label="Toggle menu" aria-controls="portalSidebar" aria-expanded="false">☰</button><span>Bhavi <span class="muted">/ <?= h($title) ?></span></span></div><?php if ($tickerItems): $tickerParts=array_map(static fn($a)=>trim($a["title"])." — ".trim(preg_replace('/\s+/u'," ",$a["message"])),$tickerItems); $tickerText=implode(' ',$tickerParts); $tickerHtml=implode('',array_map(static fn($t)=>'<span class="ticker-item">'.h($t).'</span>',$tickerParts)); ?><a class="topbar-ticker" href="manager-notification.php" title="Open announcements" style="--ticker-duration:<?= max(15,min(90,(int)ceil((mb_strlen($tickerText)+count($tickerParts)*18)/6))) ?>s"><span class="ticker-label"><?= icon("megaphone") ?></span><span class="ticker-window"><span class="ticker-track"><span><?= $tickerHtml ?></span><span aria-hidden="true"><?= $tickerHtml ?></span></span></span></a><?php endif; ?><div class="topbar-account"><time datetime="<?= today() ?>"><?= date('d M Y') ?></time><div class="account-name"><strong><?= h($user['full_name']) ?></strong><?php if (!empty($user['department_name'])): ?><small><?= h($user['department_name']) ?></small><?php endif; ?></div><span class="badge role-badge"><?= h(role_label($user['role'])) ?></span></div></header>
-<main class="portal-content<?= $user['role']==='admin' && $title==='Managing Director dashboard'?' admin-dashboard-shell':'' ?>"><?php if (!($user['role']==='admin' && in_array($title,['Managing Director dashboard','Departments'],true)) && !in_array($title,['Add employee','Edit employee','Add client','Edit client','New assignment','Assigned work status','Employee attendance','Leave requests','Chat','Brand assets','Update daily work','My assigned work','My submitted work','Holidays','Request work','Project details','Payments','Work reports','Office timings','My attendance','My salary','Employee salary','Attendance approvals','My desk','Invoices','New invoice','Edit invoice','Content schedule','New schedule','Edit schedule','Meetings & shoots','New meeting & shoot','Edit meeting & shoot','Meeting & shoot details','Shoots','New shoot','Edit shoot','Shoot details','Monthly meetings','Monthly meeting','Quotations','New quotation','Edit quotation','Bank accounts'],true) && !str_ends_with($title,' · Attendance') && !($user['role']==='employee' && str_ends_with($title,' dashboard')) && !($user['role']==='client' && $title==='Dashboard')): ?><div class="page-heading"><h1><?= h($title) ?></h1></div><?php endif; ?>
+<main class="portal-content<?= $user['role']==='admin' && $title==='Managing Director dashboard'?' admin-dashboard-shell':'' ?>"><?php if ($showHeading && !($user['role']==='admin' && in_array($title,['Managing Director dashboard','Departments'],true)) && !in_array($title,['Add employee','Edit employee','Add client','Edit client','New assignment','Assigned work status','Employee attendance','Leave requests','Chat','Brand assets','Update daily work','My assigned work','My submitted work','Holidays','Request work','Project details','Payments','Work reports','Office timings','My attendance','My salary','Employee salary','Attendance approvals','My desk','Invoices','New invoice','Edit invoice','Content schedule','New schedule','Edit schedule','Meetings & shoots','New meeting & shoot','Edit meeting & shoot','Meeting & shoot details','Shoots','New shoot','Edit shoot','Shoot details','Monthly meetings','Monthly meeting','Quotations','New quotation','Edit quotation','Bank accounts'],true) && !str_ends_with($title,' · Attendance') && !($user['role']==='employee' && str_ends_with($title,' dashboard')) && !($user['role']==='client' && $title==='Dashboard')): ?><div class="page-heading"><h1><?= h($title) ?></h1></div><?php endif; ?>
 <?php foreach ($_SESSION['flash'] ?? [] as $message): ?><div class="alert <?= h($message['type']) ?>" role="status"><?= h($message['message']) ?></div><?php endforeach; unset($_SESSION['flash']);
 }
 function page_end(): void

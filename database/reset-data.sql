@@ -23,7 +23,9 @@ TRUNCATE TABLE daily_work_entries;
 TRUNCATE TABLE daily_work_submissions;
 TRUNCATE TABLE client_requirements;
 TRUNCATE TABLE client_follow_ups;
+TRUNCATE TABLE client_prospects;
 TRUNCATE TABLE client_visits;
+TRUNCATE TABLE client_extra_meetings;
 TRUNCATE TABLE client_monthly_reviews;
 TRUNCATE TABLE requirement_assignments;
 TRUNCATE TABLE requirement_files;
@@ -31,6 +33,7 @@ TRUNCATE TABLE client_work_reports;
 TRUNCATE TABLE todo_tasks;
 
 -- Money
+TRUNCATE TABLE client_payment_images;
 TRUNCATE TABLE client_payments;
 TRUNCATE TABLE payslips;
 TRUNCATE TABLE salary_adjustments;

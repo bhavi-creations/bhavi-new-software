@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 63;
+const PORTAL_SCHEMA_VERSION = 71;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -932,6 +932,69 @@ function portal_install(PDO $pdo, string $database): void
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (62)');
         $addColumn('employee_profiles', 'is_marketing', 'TINYINT(1) NOT NULL DEFAULT 0');
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (63)');
+        $addColumn('clients', 'design_fonts', 'TEXT NULL');
+        $addColumn('clients', 'design_colors', 'TEXT NULL');
+        $addColumn('clients', 'intro_notes', 'TEXT NULL');
+        $addColumn('clients', 'outro_notes', 'TEXT NULL');
+        $addColumn('clients', 'design_rules', 'TEXT NULL');
+        $addColumn('client_references', 'new_client_id', 'BIGINT UNSIGNED NULL, ADD UNIQUE KEY uq_reference_new_client (new_client_id), ADD FOREIGN KEY (new_client_id) REFERENCES clients(id) ON DELETE CASCADE');
+        $addColumn('client_visits', 'initial_visit', 'TINYINT NULL, ADD UNIQUE KEY uq_client_initial_visit (client_id,initial_visit)');
+        $addColumn('client_requirements', 'payment_proof_url', 'VARCHAR(2048) NULL');
+        $addColumn('content_schedule', 'purpose', "ENUM('send','publish') NOT NULL DEFAULT 'send'");
+        $addColumn('content_schedule', 'source_schedule_id', 'BIGINT UNSIGNED NULL, ADD UNIQUE KEY uq_schedule_source (source_schedule_id), ADD FOREIGN KEY (source_schedule_id) REFERENCES content_schedule(id) ON DELETE SET NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (64)');
+        $addColumn('clients', 'ongoing_project', 'TEXT NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (65)');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_extra_meetings (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            meeting_date DATE NOT NULL,
+            purpose VARCHAR(1000) NOT NULL,
+            request_key CHAR(32) NOT NULL,
+            created_by BIGINT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_extra_meeting_request (client_id,request_key),
+            INDEX idx_extra_meeting_date (client_id,meeting_date),
+            FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_payment_images (
+            payment_id BIGINT UNSIGNED PRIMARY KEY,
+            mime_type VARCHAR(32) NOT NULL,
+            image_data MEDIUMBLOB NOT NULL,
+            FOREIGN KEY (payment_id) REFERENCES client_payments(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (66)');
+        $addColumn('client_payments', 'follow_up_slot', 'TINYINT UNSIGNED NULL, ADD UNIQUE KEY uq_client_payment_follow_up (client_id,follow_up_slot)');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (67)');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_prospects (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            business_name VARCHAR(150) NOT NULL,
+            contact_person VARCHAR(150) NOT NULL DEFAULT '',
+            phone VARCHAR(30) NOT NULL DEFAULT '',
+            visited_on DATE NULL,
+            next_follow_up_on DATE NULL,
+            status ENUM('pending','on_hold','not_proceeding','confirmed') NOT NULL DEFAULT 'pending',
+            requirements TEXT NOT NULL,
+            quoted_price DECIMAL(12,2) NULL,
+            notes VARCHAR(1000) NOT NULL DEFAULT '',
+            client_id BIGINT UNSIGNED NULL,
+            created_by BIGINT UNSIGNED NOT NULL,
+            request_key CHAR(32) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_prospect_request (request_key),
+            UNIQUE KEY uq_prospect_client (client_id),
+            FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE SET NULL,
+            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE RESTRICT
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (68)');
+        $addColumn('client_extra_meetings', 'remarks', "VARCHAR(1000) NOT NULL DEFAULT ''");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (69)');
+        $addColumn('clients', 'follow_up_create_key', 'CHAR(32) NULL, ADD UNIQUE KEY uq_client_follow_up_create (follow_up_create_key)');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (70)');
+        $addColumn('client_payments', 'deleted_at', 'DATETIME NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (71)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

@@ -1,14 +1,11 @@
 <?php
 require_once __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/client-intake.php';
 $user = require_roles(['admin']);
 $error = null;
-$sources = ['client' => 'Client', 'justdial' => 'Justdial', 'marketing' => 'Marketing person', 'walk_in' => 'Walk-in'];
+$sources = CLIENT_FOLLOW_UP_LEAD_SOURCES;
 $clientList = array_column(rows('SELECT id,client_name FROM clients WHERE deleted_at IS NULL ORDER BY client_name,id'), null, 'id');
-$marketingTeam = array_column(rows("SELECT u.id,u.full_name FROM users u
-    JOIN employee_profiles ep ON ep.user_id=u.id JOIN departments d ON d.id=ep.department_id
-    WHERE u.role='employee' AND u.account_status='active' AND u.deleted_at IS NULL
-    AND (ep.is_marketing=1 OR LOWER(CONCAT_WS(' ',d.name,d.code,ep.designation,ep.role_title)) LIKE '%marketing%')
-    ORDER BY u.full_name,u.id"), null, 'id');
+$marketingTeam = array_column(client_marketing_team(), null, 'id');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     check_csrf();
@@ -32,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $referrerEmployee = positive_id($_POST['referrer_employee_id'] ?? null);
             if (!isset($marketingTeam[$referrerEmployee])) throw new InvalidArgumentException('Choose an active marketing employee.');
             $referrerName = $marketingTeam[$referrerEmployee]['full_name'];
-        } elseif ($source === 'walk_in') {
+        } elseif (in_array($source, ['walk_in','reference'], true)) {
             $referrerName = text_input('referrer_name', 150);
         }
         $clientName = text_input('client_name', 150);
@@ -77,7 +74,8 @@ error_message($error);
                 <label data-ref-source="marketing"<?= $picked === 'marketing' ? '' : ' hidden' ?>><span>Marketing employee *</span><select name="referrer_employee_id">
                     <option value=""><?= $marketingTeam ? 'Choose an employee' : 'No active marketing employees' ?></option><?= options($marketingTeam, 'full_name', $old('referrer_employee_id')) ?>
                 </select></label>
-                <label data-ref-source="walk_in"<?= $picked === 'walk_in' ? '' : ' hidden' ?>><span>Walk-in name *</span><input name="referrer_name" maxlength="150" value="<?= h($old('referrer_name')) ?>"></label>
+                <label data-ref-source="walk_in"<?= $picked === 'walk_in' ? '' : ' hidden' ?>><span>Walk-in name *</span><input name="referrer_name" maxlength="150" value="<?= h($old('referrer_name')) ?>"<?= $picked === 'walk_in' ? '' : ' disabled' ?>></label>
+                <label data-ref-source="reference"<?= $picked === 'reference' ? '' : ' hidden' ?>><span>Reference name *</span><input name="referrer_name" maxlength="150" value="<?= h($old('referrer_name')) ?>"<?= $picked === 'reference' ? '' : ' disabled' ?>></label>
                 <p class="rf-divider">New client details</p>
                 <label><span>Client name *</span><input name="client_name" maxlength="150" required value="<?= h($old('client_name')) ?>" placeholder="e.g. Sri Lakshmi Jewellers"></label>
                 <label><span>Client number *</span><input name="client_phone" maxlength="20" required inputmode="tel" value="<?= h($old('client_phone')) ?>" placeholder="e.g. 9876543210"></label>
@@ -92,9 +90,9 @@ error_message($error);
             <div class="table-scroll"><table class="rf-table"><thead><tr><th>Client</th><th>Number</th><th>Referred by</th><th>Date</th><th></th></tr></thead><tbody>
                 <?php foreach ($references as $r): $source = $r['source'] ?? ($r['referrer_client_id'] !== null ? 'client' : 'other'); ?>
                     <tr>
-                        <td><strong><?= h($r['client_name']) ?></strong><?php if ($r['note'] !== ''): ?><br><small class="muted"><?= h($r['note']) ?></small><?php endif; ?></td>
+                        <td><?php if ($r['new_client_id']): ?><a href="admin-add-client.php?id=<?= (int) $r['new_client_id'] ?>#client-intake"><?= h($r['client_name']) ?></a><?php else: ?><strong><?= h($r['client_name']) ?></strong><?php endif; ?><?php if ($r['note'] !== ''): ?><br><small class="muted"><?= h($r['note']) ?></small><?php endif; ?></td>
                         <td><a href="tel:<?= h(preg_replace('/[^0-9+]/', '', $r['client_phone'])) ?>"><?= h($r['client_phone']) ?></a></td>
-                        <td><?php if ($source !== 'justdial'): ?><?= h($r['referrer_client'] ?? $r['referrer_employee'] ?? $r['referrer_name']) ?><br><?php endif; ?><span class="rf-tag<?= $source === 'client' ? ' is-client' : '' ?>"><?= h($sources[$source] ?? 'Other') ?></span></td>
+                        <td><?php if ($r['source'] === null || in_array($source,['client','marketing','walk_in','reference'],true)): ?><?= h($r['referrer_client'] ?? $r['referrer_employee'] ?? $r['referrer_name']) ?><br><?php endif; ?><span class="rf-tag<?= $source === 'client' ? ' is-client' : '' ?>"><?= h(CLIENT_LEAD_SOURCES[$source] ?? 'Other') ?></span></td>
                         <td><?= h(date('d M Y', strtotime($r['created_at']))) ?></td>
                         <td><form method="post" data-confirm="Delete this reference?"><?= csrf_field() ?><input type="hidden" name="action" value="delete_reference"><input type="hidden" name="id" value="<?= (int) $r['id'] ?>"><button type="submit" class="icon-button danger" title="Delete" aria-label="Delete"><?= icon('delete') ?></button></form></td>
                     </tr>

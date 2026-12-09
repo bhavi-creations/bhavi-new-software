@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/finance.php';
 
-const CLIENT_SERVICES = ['graphic_design'=>'Graphic design','social_media'=>'Social media management','video_editing'=>'Video editing','content_strategy'=>'Content strategy','meta_google_ads'=>'Meta & Google ads','website'=>'Website','seo_blogs'=>'SEO & blogs','gmb'=>'GMB maintenance','software_app'=>'Software / App','printing'=>'Printing','theater_ads'=>'Theater ads','photoshoot'=>'Photoshoot','podcast'=>'Podcast'];
+const CLIENT_SERVICES = ['graphic_design'=>'Graphic design','social_media'=>'Social media management','video_editing'=>'Video editing','content_strategy'=>'Content strategy','newsletter'=>'Newsletter','meta_google_ads'=>'Meta & Google ads','website'=>'Website','seo_blogs'=>'SEO & blogs','ai_seo'=>'AI-SEO','gmb'=>'GMB maintenance','software_app'=>'Software / App','printing'=>'Printing','theater_ads'=>'Theater ads','photoshoot'=>'Photoshoot','podcast'=>'Podcast'];
 const CLIENT_DEVELOPMENT_SERVICES = ['website' => 'Website', 'mobile_app' => 'Mobile App', 'software' => 'Software'];
 const CLIENT_WEBSITE_PAGE_TYPES = ['single_page' => 'Single Page', 'multiple_page' => 'Multiple Page'];
 const CLIENT_APP_PLATFORMS = ['android' => 'Android', 'ios' => 'iOS', 'android_ios' => 'Android & iOS', 'other' => 'Other'];

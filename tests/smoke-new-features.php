@@ -83,13 +83,13 @@ try {
     echo "References\n";
     ok(str_contains($dash['body'], 'href="references.php"'), 'sidebar has References');
     $rf = $admin->req('references.php')['body'];
-    ok(str_contains($rf, '>Kiran Raju</option>') && str_contains($rf, 'value="other"'), 'Referred by lists clients + Other');
-    $r = $admin->post('references.php', ['action' => 'save_reference', 'referred_by' => $clientId0 = (int) val('SELECT id FROM clients LIMIT 1'), 'client_name' => 'Lakshmi Jewellers', 'client_phone' => '9876543210']);
+    ok(str_contains($rf, '>Kiran Raju</option>') && str_contains($rf, 'value="walk_in"'), 'Reference form lists clients and the walk-in option');
+    $r = $admin->post('references.php', ['action' => 'save_reference', 'source' => 'client', 'referrer_client_id' => $clientId0 = (int) val('SELECT id FROM clients LIMIT 1'), 'client_name' => 'Lakshmi Jewellers', 'client_phone' => '9876543210']);
     ok($r['status'] === 303 && val("SELECT referrer_client_id FROM client_references WHERE client_name='Lakshmi Jewellers'") == $clientId0, 'reference from a client saved');
-    $r = $admin->post('references.php', ['action' => 'save_reference', 'referred_by' => 'other', 'referrer_name' => 'Suresh', 'client_name' => 'Ganesh Motors', 'client_phone' => '+91 90000 11111', 'note' => 'website']);
-    ok($r['status'] === 303 && val("SELECT referrer_name FROM client_references WHERE client_name='Ganesh Motors'") === 'Suresh', 'reference from Other (typed name) saved');
-    $bad = $admin->post('references.php', ['action' => 'save_reference', 'referred_by' => 'other', 'referrer_name' => '', 'client_name' => 'X', 'client_phone' => '999999']);
-    ok(str_contains($bad['body'], 'name of the person who referred'), 'Other without a name rejected');
+    $r = $admin->post('references.php', ['action' => 'save_reference', 'source' => 'walk_in', 'referrer_name' => 'Suresh', 'client_name' => 'Ganesh Motors', 'client_phone' => '+91 90000 11111', 'note' => 'website']);
+    ok($r['status'] === 303 && val("SELECT referrer_name FROM client_references WHERE client_name='Ganesh Motors'") === 'Suresh', 'reference from a named walk-in saved');
+    $bad = $admin->post('references.php', ['action' => 'save_reference', 'source' => 'walk_in', 'referrer_name' => '', 'client_name' => 'X', 'client_phone' => '999999']);
+    ok(str_contains($bad['body'], 'valid referrer name'), 'Walk-in without a name rejected');
     $rf = $admin->req('references.php')['body'];
     ok(str_contains($rf, 'Ganesh Motors') && str_contains($rf, 'Suresh') && str_contains($rf, 'Lakshmi Jewellers'), 'saved references listed');
 
@@ -160,8 +160,8 @@ try {
     $img = $cl->req('wish-poster.php?id=' . $m[1]);
     ok($img['status'] === 200 && str_starts_with($img['headers']['content-type'] ?? '', 'image/png'), 'poster image served to recipient');
     ok($sitaB->req('wish-poster.php?id=' . $m[1])['status'] === 403, 'poster blocked for non-recipient');
-    ok(!str_contains($cd['body'], '200000') && !str_contains($cd['body'], '2,00,000'), 'client dashboard + sidebar hide the amount');
-    ok(!str_contains($cl->req('client-details.php')['body'], '200000'), 'project details hide the amount');
+    ok(str_contains($cd['body'], 'class="client-side-plan">Premium</small>') && str_contains($cd['body'], '₹2,00,000'), 'premium label and dashboard payment summary display separately');
+    ok(str_contains($cl->req('client-details.php')['body'], '₹2,00,000'), 'project details keep the formatted package amount');
     ok(str_contains($cl->req('client-payments.php')['body'], '2,00,000'), 'payments page still shows the amount');
     ok(stripos($cd['body'], 'team workspace') === false, 'no "Team workspace" for client');
     echo "Task attachment streaming\n";

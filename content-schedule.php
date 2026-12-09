@@ -1,7 +1,7 @@
 <?php
 // Content schedule: the Managing Director sets when each edited reel / poster goes out (e.g. 10 reels, one a day at 6 PM),
 // with its files / links and where to post it. The assigned employee sees it, gets a reminder just before the time and ticks it Sent.
-// Once ticked Sent, the item shows to that client here (by the day it was sent), with its images / videos playable in the page.
+// Sent content appears in the client portal and can be approved for a separate posting date.
 // Who can see an item: the Managing Director, the employee it is assigned to, and (after it is sent) the client.
 require_once __DIR__.'/includes/layout.php';
 require_once __DIR__.'/includes/content-schedule.php';
@@ -10,9 +10,9 @@ $isAdmin = $user['role'] === 'admin';
 $isClient = $user['role'] === 'client';
 $error = null;
 if ($isClient) {
-    $myClient = one('SELECT id,client_name FROM clients WHERE user_id=? AND deleted_at IS NULL ORDER BY id LIMIT 1', [$user['id']]);
+    $myClient = one('SELECT id,client_name FROM clients WHERE user_id=? AND is_active=1 AND deleted_at IS NULL ORDER BY id LIMIT 1', [$user['id']]);
     if (!$myClient) fail(403, 'Your client account is unavailable.');
-    if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'HEAD') fail(405, 'This page is read-only.');
+    if (!in_array($_SERVER['REQUEST_METHOD'], ['GET','HEAD','POST'], true)) fail(405, 'Method not allowed.');
 }
 
 /** Image / video thumbnails (click to play or view in the page), other files as chips, plus links. */
@@ -104,9 +104,30 @@ $employeeList = $isAdmin ? rows("SELECT u.id,u.full_name,d.name AS department_na
 /** "2026-11-20" + "18:00" → "2026-11-20 18:00:00", or an error naming the row. */
 function schedule_datetime(string $date, string $time, string $label): string
 {
-    $dt = DateTimeImmutable::createFromFormat('!Y-m-d H:i', trim($date).' '.substr(trim($time), 0, 5));
-    if (!$dt || $dt->format('Y-m-d') !== trim($date)) throw new InvalidArgumentException('Choose a valid date and time for '.$label.'.');
+    $value = trim($date).' '.trim($time);
+    $dt = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $value);
+    if (!$dt || $dt->format('Y-m-d H:i') !== $value) throw new InvalidArgumentException('Choose a valid date and time for '.$label.'.');
     return $dt->format('Y-m-d H:i:s');
+}
+
+function schedule_sent_item(int $id, array $user, bool $lock = false): ?array
+{
+    $item = one("SELECT s.*,c.client_name,c.user_id AS client_user_id FROM content_schedule s JOIN clients c ON c.id=s.client_id
+        WHERE s.id=? AND s.purpose='send' AND s.status='done' AND s.deleted_at IS NULL AND c.deleted_at IS NULL".($lock ? ' FOR UPDATE' : ''), [$id]);
+    if (!$item) return null;
+    return match ($user['role']) {
+        'admin' => $item,
+        'client' => (int) $item['client_user_id'] === (int) $user['id'] ? $item : null,
+        default => (int) $item['employee_id'] === (int) $user['id'] ? $item : null,
+    };
+}
+
+if (isset($_GET['publish'])) {
+    $source = schedule_sent_item((int) $_GET['publish'], $user);
+    if (!$source) fail(404, 'Sent item not found.');
+    $posting = one('SELECT id,scheduled_at,status FROM content_schedule WHERE source_schedule_id=? AND deleted_at IS NULL', [$source['id']]);
+    if (($posting['status'] ?? '') === 'done') fail(409, 'This item is already posted.');
+    $mode = 'publish';
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -127,35 +148,82 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             exit;
         }
+        if ($action === 'schedule_publish' && $mode === 'publish') {
+            $when = schedule_datetime(optional_text('publish_date', 10), optional_text('publish_time', 5), 'posting');
+            if ($when <= $now) throw new InvalidArgumentException('Choose a future posting date and time.');
+            if (($_POST['approved'] ?? '') !== '1') throw new InvalidArgumentException('Confirm approval before scheduling the post.');
+            db()->beginTransaction();
+            $sent = schedule_sent_item((int) $source['id'], $user, true);
+            if (!$sent) throw new InvalidArgumentException('Sent item is no longer available.');
+            $previous = one('SELECT id,status,deleted_at,scheduled_at FROM content_schedule WHERE source_schedule_id=? FOR UPDATE', [$sent['id']]);
+            if ($previous && !$previous['deleted_at'] && $previous['status'] === 'done') throw new InvalidArgumentException('This item is already posted.');
+            $changed = !$previous || $previous['deleted_at'] || $previous['status'] !== 'scheduled' || $previous['scheduled_at'] !== $when;
+            if ($previous && $changed) {
+                query("UPDATE content_schedule SET client_id=?,employee_id=?,content_type=?,title=?,platforms=?,media_link=?,caption=?,
+                    scheduled_at=?,status='scheduled',reminded_at=NULL,deleted_at=NULL,done_at=NULL,done_by=NULL,done_note='' WHERE id=?",
+                    [$sent['client_id'],$sent['employee_id'],$sent['content_type'],$sent['title'],$sent['platforms'],$sent['media_link'],$sent['caption'],$when,$previous['id']]);
+            } elseif (!$previous) {
+                query("INSERT INTO content_schedule (client_id,employee_id,content_type,title,platforms,media_link,caption,scheduled_at,created_by,purpose,source_schedule_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,'publish',?)",
+                    [$sent['client_id'],$sent['employee_id'],$sent['content_type'],$sent['title'],$sent['platforms'],$sent['media_link'],$sent['caption'],$when,$user['id'],$sent['id']]);
+            }
+            if ($isClient && $changed) {
+                $title = mb_substr('Client approved posting · '.$sent['client_name'], 0, 200);
+                $message = $sent['title'].' · '.date('d M Y, h:i A', strtotime($when));
+                if ($sent['employee_id']) {
+                    query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message) VALUES (?,?,'general',?,?)",
+                        [$sent['employee_id'],$user['id'],$title,$message]);
+                } else {
+                    query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message)
+                        SELECT id,?,'general',?,? FROM users WHERE role='admin' AND account_status='active' AND deleted_at IS NULL",
+                        [$user['id'],$title,$message]);
+                }
+            }
+            db()->commit();
+            flash('Approved content scheduled for posting.');
+            $tab = $when <= date('Y-m-d H:i:s', time() + SCHEDULE_REMIND_BEFORE_MIN * 60) ? 'due' : 'upcoming';
+            redirect('content-schedule.php'.($isClient ? '' : '?purpose=publish&tab='.$tab));
+        }
+        if ($isClient) fail(403, 'You do not have permission to change this schedule.');
         if ($action === 'mark_done' || $action === 'mark_scheduled') {
             $itemId = positive_id($_POST['id'] ?? null);
-            $item = one('SELECT id,employee_id FROM content_schedule WHERE id=? AND deleted_at IS NULL', [$itemId]);
+            db()->beginTransaction();
+            $item = one('SELECT id,employee_id,purpose,status FROM content_schedule WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$itemId]);
             if (!$item || (!$isAdmin && (int) $item['employee_id'] !== (int) $user['id'])) throw new InvalidArgumentException('Schedule not found.');
             if ($action === 'mark_done') {
-                $changed = query("UPDATE content_schedule SET status='done',done_at=NOW(),done_by=?,done_note=? WHERE id=? AND status<>'done'", [$user['id'], optional_text('done_note', 1000), $itemId])->rowCount();
+                if ($item['status'] === 'cancelled') throw new InvalidArgumentException('This schedule was cancelled.');
+                $changed = query("UPDATE content_schedule SET status='done',done_at=NOW(),done_by=?,done_note=? WHERE id=? AND status='scheduled'", [$user['id'], optional_text('done_note', 1000), $itemId])->rowCount();
                 // Let the client know it is ready to see on their Content page.
-                $sentItem = $changed ? one('SELECT s.title,s.content_type,s.platforms,c.user_id AS client_user_id FROM content_schedule s JOIN clients c ON c.id=s.client_id WHERE s.id=?', [$itemId]) : null;
+                $sentItem = $changed && $item['purpose'] === 'send' ? one('SELECT s.title,s.content_type,s.platforms,c.user_id AS client_user_id FROM content_schedule s JOIN clients c ON c.id=s.client_id WHERE s.id=?', [$itemId]) : null;
                 if ($sentItem && $sentItem['client_user_id']) {
-                    try {
-                        query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message) VALUES (?,?,'general',?,?)", [$sentItem['client_user_id'], $user['id'], mb_substr('Content sent: '.(SCHEDULE_TYPES[$sentItem['content_type']] ?? 'Post').' · '.$sentItem['title'], 0, 200), 'Sent on '.date('d M Y, h:i A').($sentItem['platforms'] !== '' ? ' — for '.$sentItem['platforms'] : '').'. Open Content to view it.']);
-                    } catch (Throwable $e) {
-                        error_log('Content schedule client notice: '.$e->getMessage());
-                    }
+                    query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message) VALUES (?,?,'general',?,?)", [$sentItem['client_user_id'], $user['id'], mb_substr('Content sent: '.(SCHEDULE_TYPES[$sentItem['content_type']] ?? 'Post').' · '.$sentItem['title'], 0, 200), 'Sent on '.date('d M Y, h:i A').($sentItem['platforms'] !== '' ? ' — for '.$sentItem['platforms'] : '').'. Open Content to view it.']);
                 }
-                flash('Marked as sent — the client can now see it.');
+                $message = $item['purpose'] === 'publish' ? 'Marked as posted.' : 'Marked as sent. The client can now see it.';
             } else {
-                query("UPDATE content_schedule SET status='scheduled',done_at=NULL,done_by=NULL WHERE id=?", [$itemId]);
-                flash('Moved back to scheduled.');
+                if (one('SELECT id FROM content_schedule WHERE source_schedule_id=? AND deleted_at IS NULL', [$itemId])) {
+                    throw new InvalidArgumentException('Remove the linked posting schedule before undoing delivery.');
+                }
+                query("UPDATE content_schedule SET status='scheduled',done_at=NULL,done_by=NULL WHERE id=? AND status='done'", [$itemId]);
+                $message = 'Moved back to scheduled.';
             }
-            if (($_POST['return'] ?? '') === 'dashboard') redirect(dashboard_path($user));
-            redirect('content-schedule.php'.(isset($_GET['tab']) ? '?tab='.rawurlencode((string) $_GET['tab']) : ''));
+            db()->commit();
+            flash($message);
+            if (($_POST['return'] ?? '') === 'dashboard') redirect(dashboard_path(['role'=>$user['real_role']??$user['role']] + $user));
+            redirect('content-schedule.php?'.http_build_query(['tab'=>$_GET['tab']??'upcoming','purpose'=>$_GET['purpose']??'']));
         }
         if (!$isAdmin) throw new InvalidArgumentException('Invalid request.');
         if ($action === 'delete_schedule') {
             $delId = positive_id($_POST['id'] ?? null);
+            db()->beginTransaction();
+            one('SELECT id FROM content_schedule WHERE id=? FOR UPDATE', [$delId]);
+            if (one('SELECT id FROM content_schedule WHERE source_schedule_id=? AND deleted_at IS NULL', [$delId])) {
+                throw new InvalidArgumentException('Remove the linked posting schedule before deleting this delivery.');
+            }
             query('UPDATE content_schedule SET deleted_at=NOW() WHERE id=? AND deleted_at IS NULL', [$delId]);
-            foreach (rows('SELECT file_path FROM content_schedule_files WHERE schedule_id=?', [$delId]) as $df) @unlink(schedule_file_abs_path((string) $df['file_path']));
+            $files = rows('SELECT file_path FROM content_schedule_files WHERE schedule_id=?', [$delId]);
             query('DELETE FROM content_schedule_files WHERE schedule_id=?', [$delId]);
+            db()->commit();
+            foreach ($files as $file) @unlink(schedule_file_abs_path($file['file_path']));
             flash('Schedule deleted.');
             redirect('content-schedule.php');
         }
@@ -167,6 +235,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($employeeId && !in_array($employeeId, array_map('intval', array_column($employeeList, 'id')), true)) throw new InvalidArgumentException('Choose a valid employee.');
         $type = (string) ($_POST['content_type'] ?? 'reel');
         if (!isset(SCHEDULE_TYPES[$type])) $type = 'other';
+        $purpose = $record['purpose'] ?? ($_POST['purpose'] ?? 'send');
+        if (!is_string($purpose) || !isset(SCHEDULE_PURPOSES[$purpose])) throw new InvalidArgumentException('Choose a schedule type.');
         $platforms = array_values(array_intersect(SCHEDULE_PLATFORMS, (array) ($_POST['platforms'] ?? [])));
         $platformText = implode(', ', $platforms);
         $caption = optional_text('caption', 5000);
@@ -192,6 +262,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $savedPaths = [];
         db()->beginTransaction();
         if ($record) {
+            $locked = one('SELECT * FROM content_schedule WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$id]);
+            if (!$locked || $locked['source_schedule_id'] || one('SELECT id FROM content_schedule WHERE source_schedule_id=? AND deleted_at IS NULL', [$id])) {
+                throw new InvalidArgumentException('Manage the linked item from the posting schedule.');
+            }
+            $record = $locked;
             $it = $items[0];
             // A new time means a new reminder.
             $resetReminder = $it['scheduled_at'] !== $record['scheduled_at'] || (int) $record['employee_id'] !== (int) $employeeId;
@@ -209,7 +284,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $savedPaths = schedule_save_files($id, $it['files'], (int) $user['id']);
         } else {
             foreach ($items as $it) {
-                query('INSERT INTO content_schedule (client_id,employee_id,content_type,title,platforms,media_link,caption,scheduled_at,created_by) VALUES (?,?,?,?,?,?,?,?,?)', [$clientId, $employeeId, $type, $it['title'], $platformText, $it['media_link'], $caption, $it['scheduled_at'], $user['id']]);
+                query('INSERT INTO content_schedule (client_id,employee_id,content_type,title,platforms,media_link,caption,scheduled_at,created_by,purpose) VALUES (?,?,?,?,?,?,?,?,?,?)', [$clientId, $employeeId, $type, $it['title'], $platformText, $it['media_link'], $caption, $it['scheduled_at'], $user['id'], $purpose]);
                 $savedPaths = array_merge($savedPaths, schedule_save_files((int) db()->lastInsertId(), $it['files'], (int) $user['id']));
             }
         }
@@ -225,7 +300,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+if ($mode === 'publish') {
+    $date = $_POST['publish_date'] ?? substr($posting['scheduled_at'] ?? '', 0, 10);
+    $time = $_POST['publish_time'] ?? substr($posting['scheduled_at'] ?? '', 11, 5);
+    page_start('Schedule posting', 'content-schedule.php');
+    error_message($error);
+    ?>
+    <section class="panel">
+        <h2><?= h($source['title']) ?> · <?= h($source['client_name']) ?></h2>
+        <p>Sent to the client on <?= h(date('d M Y, h:i A', strtotime($source['done_at'] ?: $source['scheduled_at']))) ?>.</p>
+        <form method="post">
+            <?= csrf_field() ?><input type="hidden" name="action" value="schedule_publish">
+            <div class="fields">
+                <div class="field"><label for="publish-date">Posting date</label><input type="date" id="publish-date" name="publish_date" min="<?= h(today()) ?>" required value="<?= h($date) ?>"></div>
+                <div class="field"><label for="publish-time">Posting time</label><input type="time" id="publish-time" name="publish_time" required value="<?= h($time) ?>"></div>
+                <div class="field full"><label><input type="checkbox" name="approved" value="1" required <?= $posting || ($_POST['approved'] ?? '') === '1' ? 'checked' : '' ?>> <?= $isClient ? 'I approve this content for posting' : 'The client approved this content for posting' ?></label></div>
+            </div>
+            <button type="submit" class="primary">Save posting schedule</button>
+            <a class="button secondary" href="content-schedule.php<?= $isClient?'':'?tab=done' ?>"><?= $isClient?'Back to Content':'Back to completed items' ?></a>
+        </form>
+    </section>
+    <?php
+    page_end();
+    exit;
+}
+
 if ($mode === 'form') {
+    if ($record && $record['source_schedule_id']) redirect('content-schedule.php?publish='.(int) $record['source_schedule_id']);
     $isPost = $_SERVER['REQUEST_METHOD'] === 'POST';
     $v = static fn(string $k, string $d = ''): string => (string) ($isPost ? ($_POST[$k] ?? $d) : ($record[$k] ?? $d));
     $chosenPlatforms = $isPost ? (array) ($_POST['platforms'] ?? []) : ($record ? array_map('trim', explode(',', (string) $record['platforms'])) : ['Instagram', 'Facebook']);
@@ -249,8 +350,13 @@ if ($mode === 'form') {
         <section class="ot-card"><h2>1 · Client &amp; employee</h2>
             <div class="ot-form vd-grid">
                 <label><span>Client *</span><select name="client_id" required><option value="">Select client</option><?php foreach ($clientList as $c): ?><option value="<?= (int) $c['id'] ?>" <?= $v('client_id') === (string) $c['id'] ? 'selected' : '' ?>><?= h($c['client_name']) ?></option><?php endforeach; ?></select></label>
-                <label><span>Employee who sends it <small>(sees it &amp; gets the reminder)</small></span><select name="employee_id"><option value="">Me (Managing Director)</option><?php foreach ($employeeList as $e): ?><option value="<?= (int) $e['id'] ?>" <?= $v('employee_id') === (string) $e['id'] ? 'selected' : '' ?>><?= h($e['full_name'].($e['department_name'] ? ' · '.$e['department_name'] : '')) ?></option><?php endforeach; ?></select></label>
-                <?php if ($record): ?><label><span>Status</span><select name="status"><?php foreach (SCHEDULE_STATUSES as $k => $l): ?><option value="<?= $k ?>" <?= $v('status', 'scheduled') === $k ? 'selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?></select></label><?php endif; ?>
+                <label><span>Employee responsible <small>(gets the reminder)</small></span><select name="employee_id"><option value="">Me (Managing Director)</option><?php foreach ($employeeList as $e): ?><option value="<?= (int) $e['id'] ?>" <?= $v('employee_id') === (string) $e['id'] ? 'selected' : '' ?>><?= h($e['full_name'].($e['department_name'] ? ' · '.$e['department_name'] : '')) ?></option><?php endforeach; ?></select></label>
+                <?php if ($record): ?>
+                    <label><span>Schedule type</span><input readonly value="<?= h(SCHEDULE_PURPOSES[$record['purpose']]) ?>"></label>
+                    <label><span>Status</span><select name="status"><?php foreach (SCHEDULE_STATUSES as $k => $l): ?><option value="<?= $k ?>" <?= $v('status', 'scheduled') === $k ? 'selected' : '' ?>><?= h($k === 'done' && $record['purpose'] === 'publish' ? 'Posted' : $l) ?></option><?php endforeach; ?></select></label>
+                <?php else: ?>
+                    <label><span>Schedule type</span><select name="purpose"><?php foreach (SCHEDULE_PURPOSES as $key=>$label): ?><option value="<?= h($key) ?>" <?= $v('purpose','send') === $key ? 'selected' : '' ?>><?= h($label) ?></option><?php endforeach; ?></select></label>
+                <?php endif; ?>
                 <label><span>Content type</span><select name="content_type" data-type><?php foreach (SCHEDULE_TYPES as $k => $l): ?><option value="<?= $k ?>" <?= $v('content_type', 'reel') === $k ? 'selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?></select></label>
             </div>
             <div class="sc-platforms"><span>Post on <small>(tick where it should be posted)</small></span><?php foreach (SCHEDULE_PLATFORMS as $p): ?><label><input type="checkbox" name="platforms[]" value="<?= h($p) ?>" <?= in_array($p, $chosenPlatforms, true) ? 'checked' : '' ?>> <?= h($p) ?></label><?php endforeach; ?></div>
@@ -460,7 +566,10 @@ if ($mode === 'form') {
 
 // ---- Client: everything sent to them, grouped by the day it was sent ----
 if ($isClient) {
-    $sent = rows("SELECT s.id,s.title,s.content_type,s.platforms,s.media_link,s.caption,s.scheduled_at,s.done_at FROM content_schedule s WHERE s.client_id=? AND s.status='done' AND s.deleted_at IS NULL ORDER BY s.done_at DESC,s.id DESC LIMIT 500", [$myClient['id']]);
+    $sent = rows("SELECT s.id,s.title,s.content_type,s.platforms,s.media_link,s.caption,s.scheduled_at,s.done_at,
+        posted.status AS posting_status,posted.scheduled_at AS posting_time
+        FROM content_schedule s LEFT JOIN content_schedule posted ON posted.source_schedule_id=s.id AND posted.deleted_at IS NULL
+        WHERE s.client_id=? AND s.status='done' AND s.purpose='send' AND s.deleted_at IS NULL ORDER BY s.done_at DESC,s.id DESC LIMIT 500", [$myClient['id']]);
     $filesBy = schedule_files_for(array_column($sent, 'id'));
     $byDay = [];
     foreach ($sent as $s) $byDay[substr((string) ($s['done_at'] ?: $s['scheduled_at']), 0, 10)][] = $s;
@@ -476,9 +585,15 @@ if ($isClient) {
                 <?php foreach ($list as $s): ?>
                     <article class="scp-card">
                         <h3><span class="sc-type"><?= h(SCHEDULE_TYPES[$s['content_type']] ?? 'Post') ?></span> <?= h($s['title']) ?></h3>
-                        <div class="scp-meta">Sent <?= h(date('d M Y, h:i A', strtotime((string) $s['done_at']))) ?><?= $s['platforms'] !== '' ? ' · For '.h($s['platforms']) : '' ?></div>
+                        <div class="scp-meta">Sent <?= h(date('d M Y, h:i A', strtotime($s['done_at'] ?: $s['scheduled_at']))) ?><?= $s['platforms'] !== '' ? ' · For '.h($s['platforms']) : '' ?></div>
                         <?php schedule_media_preview($filesBy[(int) $s['id']] ?? [], schedule_links($s['media_link']), true); ?>
                         <?php if (trim((string) $s['caption']) !== ''): ?><p class="scp-caption"><?= h((string) $s['caption']) ?></p><?php endif; ?>
+                        <?php if ($s['posting_status'] === 'done'): ?>
+                            <p class="scp-meta">Posted</p>
+                        <?php else: ?>
+                            <?php if ($s['posting_status'] === 'scheduled'): ?><p class="scp-meta">Posting scheduled for <?= h(date('d M Y, h:i A', strtotime($s['posting_time']))) ?></p><?php endif; ?>
+                            <a class="button secondary" href="content-schedule.php?publish=<?= (int) $s['id'] ?>"><?= $s['posting_status'] === 'scheduled' ? 'Change posting date' : 'Approve &amp; schedule posting' ?></a>
+                        <?php endif; ?>
                     </article>
                 <?php endforeach; ?>
             </div>
@@ -493,12 +608,15 @@ if ($isClient) {
 
 // ---- List ----
 $tab = (string) ($_GET['tab'] ?? 'upcoming');
-$tabs = ['due' => 'Due now', 'upcoming' => 'Upcoming', 'done' => 'Sent', 'cancelled' => 'Cancelled', 'all' => 'All'];
+$tabs = ['due' => 'Due now', 'upcoming' => 'Upcoming', 'done' => 'Completed', 'cancelled' => 'Cancelled', 'all' => 'All'];
 if (!isset($tabs[$tab])) $tab = 'upcoming';
 $filterClient = (int) ($_GET['client'] ?? 0);
 $filterEmployee = $isAdmin ? (int) ($_GET['employee'] ?? 0) : (int) $user['id'];
 $search = mb_substr(trim((string) ($_GET['q'] ?? '')), 0, 100);
-$where = ['s.deleted_at IS NULL']; $params = [];
+$purposeFilter = $_GET['purpose'] ?? '';
+if (!is_string($purposeFilter) || !isset(SCHEDULE_PURPOSES[$purposeFilter])) $purposeFilter = '';
+$where = ['s.deleted_at IS NULL','c.deleted_at IS NULL']; $params = [];
+if ($purposeFilter !== '') { $where[] = 's.purpose=?'; $params[] = $purposeFilter; }
 if ($filterClient) { $where[] = 's.client_id=?'; $params[] = $filterClient; }
 if ($filterEmployee) { $where[] = 's.employee_id=?'; $params[] = $filterEmployee; }
 if ($search !== '') {
@@ -506,7 +624,10 @@ if ($search !== '') {
     $where[] = '(s.title LIKE ? OR c.client_name LIKE ? OR s.platforms LIKE ? OR s.caption LIKE ? OR u.full_name LIKE ?)';
     array_push($params, $like, $like, $like, $like, $like);
 }
-$all = rows('SELECT s.*,c.client_name,u.full_name AS employee_name,db.full_name AS done_by_name FROM content_schedule s JOIN clients c ON c.id=s.client_id LEFT JOIN users u ON u.id=s.employee_id LEFT JOIN users db ON db.id=s.done_by WHERE '.implode(' AND ', $where).' ORDER BY s.scheduled_at,s.id', $params);
+$all = rows('SELECT s.*,c.client_name,u.full_name AS employee_name,db.full_name AS done_by_name,posted.status AS posting_status,posted.scheduled_at AS posting_time
+    FROM content_schedule s JOIN clients c ON c.id=s.client_id LEFT JOIN users u ON u.id=s.employee_id LEFT JOIN users db ON db.id=s.done_by
+    LEFT JOIN content_schedule posted ON posted.source_schedule_id=s.id AND posted.deleted_at IS NULL
+    WHERE '.implode(' AND ', $where).' ORDER BY s.scheduled_at,s.id', $params);
 $dueLimit = date('Y-m-d H:i:s', time() + SCHEDULE_REMIND_BEFORE_MIN * 60);
 $inTab = static fn(array $s, string $t): bool => match ($t) {
     'due' => $s['status'] === 'scheduled' && $s['scheduled_at'] <= $dueLimit,
@@ -517,10 +638,10 @@ $inTab = static fn(array $s, string $t): bool => match ($t) {
 };
 $counts = []; foreach (array_keys($tabs) as $t) $counts[$t] = count(array_filter($all, static fn($s) => $inTab($s, $t)));
 $items = array_values(array_filter($all, static fn($s) => $inTab($s, $tab)));
-$filesBy = schedule_files_for(array_column($items, 'id'));
+$filesBy = schedule_files_for(array_map(static fn($item) => $item['source_schedule_id'] ?: $item['id'], $items));
 if (in_array($tab, ['done', 'all'], true)) $items = array_reverse($items); // newest first
-$url = static function (array $change) use ($tab, $filterClient, $filterEmployee, $search, $isAdmin): string {
-    $q = array_merge(['tab' => $tab, 'client' => $filterClient ?: null, 'employee' => $isAdmin && $filterEmployee ? $filterEmployee : null, 'q' => $search !== '' ? $search : null], $change);
+$url = static function (array $change) use ($tab, $filterClient, $filterEmployee, $search, $isAdmin, $purposeFilter): string {
+    $q = array_merge(['tab' => $tab, 'purpose' => $purposeFilter, 'client' => $filterClient ?: null, 'employee' => $isAdmin && $filterEmployee ? $filterEmployee : null, 'q' => $search !== '' ? $search : null], $change);
     $q = array_filter($q, static fn($v) => $v !== null && $v !== '');
     return 'content-schedule.php'.($q ? '?'.http_build_query($q) : '');
 };
@@ -529,7 +650,7 @@ error_message($error);
 ?>
 <div class="ot-page">
     <header class="ot-head vd-head">
-        <div><p class="ot-crumb">Dashboard / Content schedule</p><h1 class="ot-title"><?= $isAdmin ? 'Content schedule' : 'Reels to send to client' ?></h1><p class="ot-sub"><?= $isAdmin ? 'Send edited reels to clients day by day, not all at once. The employee sees each one and gets a reminder '.SCHEDULE_REMIND_BEFORE_MIN.' minutes before its time.' : 'Send each reel to the client at its time, then tick ✓ Sent.' ?></p></div>
+        <div><p class="ot-crumb">Dashboard / Content schedule</p><h1 class="ot-title">Content schedule</h1><p class="ot-sub">Schedule when to send finished reels to the client. After approval, choose when to post them. In-app reminders appear <?= SCHEDULE_REMIND_BEFORE_MIN ?> minutes before each scheduled time.</p></div>
         <?php if ($isAdmin): ?><a class="ot-gold vd-new" href="content-schedule.php?add=1">+ Schedule content</a><?php endif; ?>
     </header>
     <section class="ot-card">
@@ -539,27 +660,40 @@ error_message($error);
             </nav>
             <form method="get" class="inv-client-filter">
                 <input type="hidden" name="tab" value="<?= h($tab) ?>">
+                <select name="purpose" aria-label="Filter by schedule type" onchange="this.form.submit()"><option value="">All schedule types</option><?php foreach (SCHEDULE_PURPOSES as $key=>$label): ?><option value="<?= h($key) ?>" <?= $purposeFilter === $key ? 'selected' : '' ?>><?= h($label) ?></option><?php endforeach; ?></select>
                 <select name="client" aria-label="Filter by client" onchange="this.form.submit()"><option value="">All clients</option><?php foreach ($clientList as $c): ?><option value="<?= (int) $c['id'] ?>" <?= $filterClient === (int) $c['id'] ? 'selected' : '' ?>><?= h($c['client_name']) ?></option><?php endforeach; ?></select>
                 <?php if ($isAdmin): ?><select name="employee" aria-label="Filter by employee" onchange="this.form.submit()"><option value="">All employees</option><?php foreach ($employeeList as $e): ?><option value="<?= (int) $e['id'] ?>" <?= $filterEmployee === (int) $e['id'] ? 'selected' : '' ?>><?= h($e['full_name']) ?></option><?php endforeach; ?></select><?php endif; ?>
                 <span class="inv-search"><input type="search" name="q" value="<?= h($search) ?>" maxlength="100" placeholder="Search name, client, platform…" aria-label="Search schedules"><button type="submit" class="button secondary">Search</button></span>
-                <?php if ($filterClient || ($isAdmin && $filterEmployee) || $search !== ''): ?><a href="<?= h('content-schedule.php?tab='.$tab) ?>">Clear</a><?php endif; ?>
+                <?php if ($purposeFilter || $filterClient || ($isAdmin && $filterEmployee) || $search !== ''): ?><a href="<?= h('content-schedule.php?tab='.$tab) ?>">Clear</a><?php endif; ?>
             </form>
         </div>
         <div class="table-scroll"><table><thead><tr><th>When</th><th>Client</th><th>Content</th><th>Post on</th><?php if ($isAdmin): ?><th>Employee</th><?php endif; ?><th>Status</th><th>Actions</th></tr></thead><tbody>
-            <?php if (!$items) empty_row($isAdmin ? 7 : 6, $search !== '' ? 'Nothing matches “'.$search.'”.' : ['due' => 'Nothing due right now.', 'upcoming' => 'Nothing scheduled yet.', 'done' => 'Nothing sent yet.', 'cancelled' => 'Nothing cancelled.', 'all' => 'Nothing scheduled yet.'][$tab]);
-            foreach ($items as $s): $ts = strtotime($s['scheduled_at']); $late = $s['status'] === 'scheduled' && $s['scheduled_at'] < $now; $soon = $s['status'] === 'scheduled' && !$late && $s['scheduled_at'] <= $dueLimit; ?>
+            <?php if (!$items) empty_row($isAdmin ? 7 : 6, $search !== '' ? 'Nothing matches “'.$search.'”.' : ['due' => 'Nothing due right now.', 'upcoming' => 'Nothing scheduled yet.', 'done' => 'Nothing completed yet.', 'cancelled' => 'Nothing cancelled.', 'all' => 'Nothing scheduled yet.'][$tab]);
+            foreach ($items as $s):
+                $ts = strtotime($s['scheduled_at']);
+                $late = $s['status'] === 'scheduled' && $s['scheduled_at'] < $now;
+                $soon = $s['status'] === 'scheduled' && !$late && $s['scheduled_at'] <= $dueLimit;
+                $publishing = $s['purpose'] === 'publish';
+                $mediaId = (int) ($s['source_schedule_id'] ?: $s['id']);
+                $publishFrom = $s['source_schedule_id'] ?: ($s['status'] === 'done' && !$publishing ? $s['id'] : null);
+                $canSchedule = $publishFrom && ($publishing ? $s['status'] !== 'done' : $s['posting_status'] !== 'done');
+                ?>
                 <tr class="<?= $late ? 'sc-late' : ($soon ? 'sc-soon' : '') ?>">
                     <td><strong><?= h(date('d M Y', $ts)) ?></strong><br><span class="sc-time"><?= h(date('h:i A', $ts)) ?></span><?php if ($late): ?> <small class="inv-overdue">Overdue</small><?php elseif ($soon): ?> <small class="sc-now">Now</small><?php endif; ?></td>
                     <td><?= h($s['client_name']) ?></td>
-                    <td><span class="sc-type"><?= h(SCHEDULE_TYPES[$s['content_type']] ?? 'Post') ?></span> <?= h($s['title']) ?><?php schedule_media_preview($filesBy[(int) $s['id']] ?? [], schedule_links($s['media_link'])); ?></td>
+                    <td><span class="sc-type"><?= h(SCHEDULE_TYPES[$s['content_type']] ?? 'Post') ?></span> <?= h($s['title']) ?><br><small><?= h(SCHEDULE_PURPOSES[$s['purpose']]) ?></small><?php schedule_media_preview($filesBy[$mediaId] ?? [], schedule_links($s['media_link'])); ?></td>
                     <td><?= h($s['platforms'] ?: '—') ?></td>
                     <?php if ($isAdmin): ?><td><?= h($s['employee_name'] ?? 'Me') ?></td><?php endif; ?>
-                    <td><?php if ($s['status'] === 'done'): ?><span class="badge client-status is-active">Sent to client</span><span class="scp-sent">on <?= h(date('d M Y, h:i A', strtotime($s['done_at']))) ?></span><?php if ($s['done_by_name']): ?><small class="muted">by <?= h($s['done_by_name']) ?></small><?php endif; ?><?php elseif ($s['status'] === 'cancelled'): ?><span class="badge client-status is-inactive">Cancelled</span><?php else: ?><span class="badge client-status is-<?= $late ? 'on_hold' : 'lead' ?>">Scheduled</span><?php endif; ?></td>
+                    <td><?php if ($s['status'] === 'done'): ?><span class="badge client-status is-active"><?= $publishing ? 'Posted' : 'Sent to client' ?></span><?php if ($s['done_at']): ?><span class="scp-sent">on <?= h(date('d M Y, h:i A', strtotime($s['done_at']))) ?></span><?php endif; ?><?php if ($s['done_by_name']): ?><small class="muted">by <?= h($s['done_by_name']) ?></small><?php endif; ?>
+                        <?php if ($s['posting_status'] === 'scheduled'): ?><small class="scp-sent">Posting <?= h(date('d M Y, h:i A', strtotime($s['posting_time']))) ?></small><?php elseif ($s['posting_status'] === 'done'): ?><small class="scp-sent">Posted</small><?php endif; ?>
+                        <?php elseif ($s['status'] === 'cancelled'): ?><span class="badge client-status is-inactive">Cancelled</span><?php else: ?><span class="badge client-status is-<?= $late ? 'on_hold' : 'lead' ?>">Scheduled</span><?php endif; ?></td>
                     <td><div class="actions">
-                        <?php if ($s['status'] === 'scheduled'): ?><form method="post" action="<?= h('content-schedule.php?tab='.$tab) ?>" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="mark_done"><input type="hidden" name="id" value="<?= (int) $s['id'] ?>"><button type="submit" class="button secondary" title="Sent to client">✓ Sent</button></form>
-                        <?php elseif ($s['status'] === 'done'): ?><form method="post" action="<?= h('content-schedule.php?tab='.$tab) ?>" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="mark_scheduled"><input type="hidden" name="id" value="<?= (int) $s['id'] ?>"><button type="submit" class="icon-button" title="Undo sent" aria-label="Undo sent">↺</button></form><?php endif; ?>
+                        <?php if ($s['status'] === 'scheduled'): ?><form method="post" action="<?= h($url([])) ?>" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="mark_done"><input type="hidden" name="id" value="<?= (int) $s['id'] ?>"><button type="submit" class="button secondary"><?= $publishing ? '✓ Posted' : '✓ Sent' ?></button></form>
+                        <?php elseif ($s['status'] === 'done' && !$s['posting_status']): ?><form method="post" action="<?= h($url([])) ?>" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="mark_scheduled"><input type="hidden" name="id" value="<?= (int) $s['id'] ?>"><button type="submit" class="icon-button" title="Undo completion" aria-label="Undo completion">↺</button></form><?php endif; ?>
+                        <?php if ($canSchedule): ?><a class="button secondary" href="content-schedule.php?publish=<?= (int) $publishFrom ?>"><?= $publishing || $s['posting_status'] ? 'Change posting date' : 'Schedule posting' ?></a><?php endif; ?>
                         <?php detail_button('sched-'.$s['id']); ?>
-                        <?php if ($isAdmin): ?><a class="icon-button" href="content-schedule.php?id=<?= (int) $s['id'] ?>" title="Edit" aria-label="Edit"><?= icon('edit') ?></a><?php delete_button((int) $s['id'], 'delete_schedule', 'Delete '.$s['title'].'?'); endif; ?>
+                        <?php if ($isAdmin && !$s['source_schedule_id'] && !$s['posting_status']): ?><a class="icon-button" href="content-schedule.php?id=<?= (int) $s['id'] ?>" title="Edit" aria-label="Edit"><?= icon('edit') ?></a><?php endif; ?>
+                        <?php if ($isAdmin && !$s['posting_status']) delete_button((int) $s['id'], 'delete_schedule', 'Delete '.$s['title'].'?'); ?>
                     </div></td>
                 </tr>
             <?php endforeach; ?>
@@ -569,10 +703,10 @@ error_message($error);
 <?php schedule_preview_assets();
 foreach ($items as $s) {
     detail_dialog('sched-'.$s['id'], $s['title'].' · '.$s['client_name'], [
-        'When' => date('d M Y, h:i A', strtotime($s['scheduled_at'])), 'Type' => SCHEDULE_TYPES[$s['content_type']] ?? 'Post', 'Post on' => $s['platforms'],
-        'Employee' => $s['employee_name'] ?? 'Managing Director', 'Links' => implode(' , ', schedule_links($s['media_link'])), 'Files' => implode(', ', array_column($filesBy[(int) $s['id']] ?? [], 'original_name')), 'Caption / instructions' => (string) $s['caption'],
+        'When' => date('d M Y, h:i A', strtotime($s['scheduled_at'])), 'Schedule type' => SCHEDULE_PURPOSES[$s['purpose']], 'Content type' => SCHEDULE_TYPES[$s['content_type']] ?? 'Post', 'Post on' => $s['platforms'],
+        'Employee' => $s['employee_name'] ?? 'Managing Director', 'Links' => implode(' , ', schedule_links($s['media_link'])), 'Files' => implode(', ', array_column($filesBy[(int) ($s['source_schedule_id'] ?: $s['id'])] ?? [], 'original_name')), 'Caption / instructions' => (string) $s['caption'],
         'Reminder sent' => $s['reminded_at'] ? date('d M Y, h:i A', strtotime($s['reminded_at'])) : 'Not yet',
-        'Status' => SCHEDULE_STATUSES[$s['status']] ?? 'Scheduled', 'Done at' => $s['done_at'] ? date('d M Y, h:i A', strtotime($s['done_at'])).($s['done_by_name'] ? ' by '.$s['done_by_name'] : '') : '',
+        'Status' => $s['status'] === 'done' && $s['purpose'] === 'publish' ? 'Posted' : (SCHEDULE_STATUSES[$s['status']] ?? 'Scheduled'), 'Done at' => $s['done_at'] ? date('d M Y, h:i A', strtotime($s['done_at'])).($s['done_by_name'] ? ' by '.$s['done_by_name'] : '') : '',
     ]);
 }
 page_end(); ?>

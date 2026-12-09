@@ -65,6 +65,35 @@ function is_payment_proof(array $requirement): bool
     return (bool)preg_match('/^(URGENT · )?Payment proof · /u',(string)$requirement['title']);
 }
 
+function payment_proof_input(array $input, array $files): array
+{
+    require_once __DIR__.'/finance.php';
+    $read = static function (string $key, int $limit) use ($input): string {
+        $value = $input[$key] ?? '';
+        if (!is_string($value) || mb_strlen($value) > $limit) throw new InvalidArgumentException('Enter valid payment details.');
+        return trim($value);
+    };
+    $amount = $read('amount', 13);
+    if ($amount !== '' && !money_cents($amount)) throw new InvalidArgumentException('Enter an amount greater than zero.');
+    $date = $read('paid_on', 10) !== '' ? date_input('paid_on', $input) : '';
+    if ($date > today()) throw new InvalidArgumentException('Payment date cannot be in the future.');
+    $method = $read('payment_method', 80);
+    $transactionId = $read('transaction_id', 120);
+    $note = $read('note', 1000);
+    $proofUrl = $read('proof_url', 2048);
+    if ($proofUrl !== '' && (!filter_var($proofUrl, FILTER_VALIDATE_URL) || !preg_match('~^https?://~i', $proofUrl))) {
+        throw new InvalidArgumentException('Enter an HTTP or HTTPS proof link.');
+    }
+    if (!$files && $proofUrl === '' && $transactionId === '' && $note === '' && ($amount === '' || $date === '')) {
+        throw new InvalidArgumentException('Upload a proof, enter a proof link, or provide your payment details.');
+    }
+    $lines = ['Payment proof'];
+    foreach (['Amount'=>$amount === '' ? '' : '₹'.$amount, 'Paid on'=>$date, 'Method'=>$method, 'Transaction ID / UTR'=>$transactionId, 'Note'=>$note] as $label=>$value) {
+        if ($value !== '') $lines[] = $label.': '.$value;
+    }
+    return [implode("\n", $lines), $proofUrl === '' ? null : $proofUrl];
+}
+
 // Admin / manager: confirm a client's payment proof (records the payment) or mark it as not received.
 if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['confirm_payment','reject_payment'],true)) {
     require_once __DIR__.'/finance.php';
@@ -81,10 +110,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['confi
             if ($amountCents<=0) throw new InvalidArgumentException('Enter the amount received.');
             $paidOn=date_input('payment_date');
             if ($paidOn>today()) throw new InvalidArgumentException('Payment date cannot be in the future.');
-            $paidSoFar=(string)query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=?',[$proof['client_id']])->fetchColumn();
+            $paidSoFar=client_paid_amount((int) $proof['client_id']);
             if (money_cents($paidSoFar)+$amountCents>money_cents(number_format((float)$proof['payment_total'],2,'.',''))) throw new InvalidArgumentException('This payment is more than the balance. Increase the package amount in the client details first.');
             query('INSERT INTO client_payments (client_id,payment_date,amount,request_key,created_by) VALUES (?,?,?,?,?)',[$proof['client_id'],$paidOn,decimal_money($amountCents),'proof-'.$proofId,$user['id']]);
-            $paid=(string)query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=?',[$proof['client_id']])->fetchColumn();
+            $paid=client_paid_amount((int) $proof['client_id']);
             query('UPDATE clients SET paid_amount=? WHERE id=?',[$paid,$proof['client_id']]);
             $note=trim((string)($_POST['note']??''));
             $update='Payment of '.rupees_label(decimal_money($amountCents)).' received on '.date('d M Y',strtotime($paidOn)).'. Thank you!'.($note!==''?' '.mb_substr($note,0,500):'');
@@ -284,10 +313,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
                     $department=one('SELECT id,name FROM departments WHERE id=? AND is_active=1',[$departmentId]);
                     if (!$department) throw new InvalidArgumentException('Choose an active department.');
                 }
-                if (!is_string($in['remark']??null)) throw new InvalidArgumentException('Please enter remark.');
-                $remark=trim($in['remark']);
-                if ($remark==='' || mb_strlen($remark)>5000) throw new InvalidArgumentException('Please enter a valid remark (up to 5000 characters).');
-                $dueDate=date_input('due_date',$in);
+                $paymentEntry=$requestType==='payment' && ($in['proof_entry']??null)==='1';
+                $remark=is_string($in['remark']??null)?trim($in['remark']):'';
+                if (!$paymentEntry && ($remark==='' || mb_strlen($remark)>5000)) throw new InvalidArgumentException('Please enter a valid remark (up to 5000 characters).');
+                $dueDate=$paymentEntry?today():date_input('due_date',$in);
                 if ($dueDate<today()) throw new InvalidArgumentException('The requested completion date must be today or later.');
                 $urgent=!empty($in['urgent']);
                 $upload=$raw['files']; $files=[];
@@ -299,25 +328,30 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
                     $size=filesize($upload['tmp_name'][$index]);
                     if ($size===false || $size<0 || $size>$maxBytes) throw new InvalidArgumentException('Each file must be 5 GB or smaller.');
                     $mime=(new finfo(FILEINFO_MIME_TYPE))->file($upload['tmp_name'][$index])?:'application/octet-stream';
+                    if ($paymentEntry && !in_array($mime,['image/jpeg','image/png','image/webp','image/gif','application/pdf'],true)) {
+                        throw new InvalidArgumentException('Choose a JPG, PNG, WebP, GIF or PDF payment proof.');
+                    }
                     $name=basename(str_replace('\\','/',(string)$original));
                     $name=preg_replace('/[\x00-\x1F\x7F]/u','',$name)?:'client-file';
                     if (strlen($name)>255) $name=substr($name,0,255);
                     $type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'video/')?'video':(str_starts_with($mime,'text/')?'text':'other'));
                     $files[]=['tmp'=>$upload['tmp_name'][$index],'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100),'type'=>$type];
                 }
+                $proofUrl=null;
+                if ($paymentEntry) [$remark,$proofUrl]=payment_proof_input($in,$files);
             } catch (InvalidArgumentException $e) {
                 throw new InvalidArgumentException(($many?'Task '.($n+1).': ':'').$e->getMessage());
             }
             if ($urgent) $remark="⚠ Urgent — please call me.\n\n".$remark;
             $anyFiles=$anyFiles||$files!==[];
-            $tasks[]=['type'=>$requestType,'label'=>$requestType!==''?$requestTypes[$requestType]['label']:'Client request','department'=>$department,'departmentId'=>$departmentId,'remark'=>$remark,'due'=>$dueDate,'urgent'=>$urgent,'files'=>$files];
+            $tasks[]=['type'=>$requestType,'label'=>$requestType!==''?$requestTypes[$requestType]['label']:'Client request','department'=>$department,'departmentId'=>$departmentId,'remark'=>$remark,'due'=>$dueDate,'urgent'=>$urgent,'files'=>$files,'proofUrl'=>$proofUrl];
         }
         // Client files are saved by type: images in uploads/photos, PDFs in uploads/pdf, everything else in uploads/files.
         db()->beginTransaction();
         // Each task is saved as its own request so it reaches the right team and gets its own status.
         foreach ($tasks as $task) {
             $title=mb_substr(($task['urgent']?'URGENT · ':'').$task['label'].' · '.$clientRecord['client_name'],0,200);
-            query("INSERT INTO client_requirements (client_id,department_id,title,brief,due_date,status,created_by) VALUES (?,?,?, ?,?,'assigned',?)",[$clientRecord['id'],$task['departmentId'],$title,$task['remark'],$task['due'],$user['id']]);
+            query("INSERT INTO client_requirements (client_id,department_id,title,brief,due_date,status,created_by,payment_proof_url) VALUES (?,?,?,?,?,'assigned',?,?)",[$clientRecord['id'],$task['departmentId'],$title,$task['remark'],$task['due'],$user['id'],$task['proofUrl']]);
             $requirementId=(int)db()->lastInsertId();
             foreach ($task['files'] as $file) {
                 [$relative,$absolute]=requirement_upload_target($file['mime'],$file['name']); // e.g. uploads/photos/client-1a2b….png
@@ -687,6 +721,7 @@ if (is_staff()) {
             <summary><span class="crd-req-name"><strong><?= h($proof['client_name']) ?></strong><small><?= h(date('d M Y', strtotime($proof['created_at']))) ?></small></span><?= status_badge($proof['status']) ?></summary>
             <article class="requirement-card is-payment-proof">
                 <p class="requirement-remark"><?= nl2br(h($proof['brief'])) ?></p>
+                <?php if ($proof['payment_proof_url']): ?><p><a href="<?= h($proof['payment_proof_url']) ?>" target="_blank" rel="noopener noreferrer">Open payment proof link</a></p><?php endif; ?>
                 <?= requirement_files_html($files, true, true) ?>
                 <?php if (in_array($proof['status'], ['assigned', 'in_progress'], true)): ?>
                 <div class="proof-box">

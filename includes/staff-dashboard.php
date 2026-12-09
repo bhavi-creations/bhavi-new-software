@@ -2,6 +2,7 @@
 require_once __DIR__ . '/layout.php';
 require_once __DIR__ . '/office-timing.php';
 require_once __DIR__ . '/meeting-agenda.php';
+require_once __DIR__ . '/client-reviews.php';
 $user=require_roles([$expectedRole]);
 if (($_GET['view']??'')==='team') redirect('admin-employees.php');
 if (($_GET['view']??'')==='work') redirect('manager-dailywork.php');
@@ -39,6 +40,7 @@ $clientRequestScope = "FROM client_requirements r JOIN clients c ON c.id=r.clien
 $openClientRequests = count_value("SELECT COUNT(*) $clientRequestScope AND r.status IN ('assigned','in_progress')");
 $recentClientRequests = rows("SELECT r.id,r.client_id,r.title,r.brief,r.status,r.created_at,c.client_name $clientRequestScope
     ORDER BY (r.status IN ('assigned','in_progress')) DESC,r.created_at DESC,r.id DESC LIMIT 8");
+$recentClientReviews = rows(ALL_CLIENT_SUBMITTED_REVIEWS.' LIMIT 5');
 $greeting=(int)date('G')<12?'Good morning':((int)date('G')<17?'Good afternoon':'Good evening');
 $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60).'h '.str_pad((string)($minutes%60),2,'0',STR_PAD_LEFT).'m'; };
 ?>
@@ -104,6 +106,14 @@ $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60
             </tbody>
         </table></div>
         <?php endif; ?>
+    </section>
+
+    <section class="admin-dashboard-card" id="client-reviews">
+        <div class="admin-card-heading">
+            <h2>Client reviews</h2>
+            <a href="client-follow-ups.php?view=clients&amp;section=reviews">View all reviews →</a>
+        </div>
+        <?php render_client_review_list($recentClientReviews, true); ?>
     </section>
 
     <?= agenda_card_html(dashboard_path($user)) ?>

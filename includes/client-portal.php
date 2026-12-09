@@ -1,9 +1,10 @@
 <?php
 require_once __DIR__.'/layout.php';
 require_once __DIR__.'/finance.php';
-function own_client(): array {
+function own_client(bool $allowPost = false): array {
     $user=require_roles(['client']);
-    if ($_SERVER['REQUEST_METHOD']!=='GET' && $_SERVER['REQUEST_METHOD']!=='HEAD') fail(405,'This page is read-only.');
+    $methods = $allowPost ? ['GET','HEAD','POST'] : ['GET','HEAD'];
+    if (!in_array($_SERVER['REQUEST_METHOD'], $methods, true)) fail(405,'Method not allowed.');
     $client=one('SELECT * FROM clients WHERE user_id=? AND deleted_at IS NULL AND is_active=1',[$user['id']]);
     if (!$client) fail(403,'Your client account is unavailable.');
     return $client;
@@ -25,7 +26,7 @@ function client_review_card(?array $review, DateTimeImmutable $month, bool $dash
     <section class="client-review-card" id="monthly-review" aria-labelledby="monthly-review-heading">
         <div class="client-review-heading">
             <div><h2 id="monthly-review-heading">Monthly client review</h2><p><?= h($reviewMonth->format('F Y')) ?></p></div>
-            <?php if ($dashboard): ?><a href="client-reports.php?month=<?= h($reviewMonth->format('Y-m')) ?>#monthly-review">View monthly reports</a><?php endif; ?>
+            <a href="client-review.php?month=<?= h(($dashboard ? $month : $reviewMonth)->format('Y-m')) ?>"><?= $review ? 'Open reviews' : 'Write a review' ?></a>
         </div>
         <?php if ($score === null): ?>
             <p>No review recorded for this month yet.</p>

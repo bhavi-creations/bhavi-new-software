@@ -6,10 +6,10 @@ $client=own_client();
 $paymentId=filter_var($_GET['payment']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 if (isset($_GET['payment']) && !$paymentId) fail(404,'Receipt not found.');
 if ($paymentId) {
-    $payments=rows('SELECT id,payment_date,amount FROM client_payments WHERE id=? AND client_id=?',[$paymentId,$client['id']]);
+    $payments=rows('SELECT id,payment_date,amount FROM client_payments WHERE id=? AND client_id=? AND deleted_at IS NULL',[$paymentId,$client['id']]);
     if (!$payments) fail(404,'Receipt not found.');
 } else {
-    $payments=rows('SELECT id,payment_date,amount FROM client_payments WHERE client_id=? ORDER BY payment_date,id',[$client['id']]);
+    $payments=rows('SELECT id,payment_date,amount FROM client_payments WHERE client_id=? AND deleted_at IS NULL ORDER BY payment_date,id',[$client['id']]);
 }
 $payInfo=(array)require __DIR__.'/includes/payment-details.php';
 $from=trim((string)($payInfo['account_name']??''))?:'Bhavi Creations';

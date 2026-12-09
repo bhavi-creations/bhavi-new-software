@@ -62,7 +62,7 @@ page_start('Brand assets', 'employee-brands-assets.php');
                     </div>
                 </div>
                 <div class="ba-card-foot">
-                    <a class="ba-link" href="client-profile.php?id=<?= (int) $client['id'] ?>">View details</a>
+                    <a class="ba-link" href="<?= is_staff()?'client-profile.php':'employee-client-details.php' ?>?id=<?= (int) $client['id'] ?>">View details</a>
                     <?php if ($hasLogo): ?>
                         <a class="ba-dl" href="client-logo.php?id=<?= (int) $client['id'] ?>&amp;download=1" aria-label="Download <?= h($client['client_name']) ?> logo"><?= icon('download') ?> Download logo</a>
                     <?php else: ?>

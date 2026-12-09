@@ -1015,7 +1015,7 @@ try {
     expect(str_contains($clientProfile['body'], 'PRIVATE-PACKAGE-TEST') && str_contains($clientProfile['body'], '8,000.00') && str_contains($clientProfile['body'], '2026-10-10'), 'Management client profile shows package, balance and dated payments');
     expect($manager->request('client-profile.php?id=' . $clientId)['status'] === 200, 'Manager can open client profile');
     $employeeClientProfile = $website->request('client-profile.php?id=' . $clientId);
-    expect($employeeClientProfile['status'] === 200 && str_contains($employeeClientProfile['body'], 'Monthly work') && str_contains($employeeClientProfile['body'], 'Pinterest'), 'Employee can read shared client profile details');
+    expect($employeeClientProfile['status'] === 200 && str_contains($employeeClientProfile['body'], 'Design guidelines') && str_contains($employeeClientProfile['body'], 'Phone number') && !str_contains($employeeClientProfile['body'], 'Pinterest'), 'Employee can read client contact details and design guidelines');
     expect(!str_contains($employeeClientProfile['body'], 'PRIVATE-PACKAGE-TEST') && !str_contains($employeeClientProfile['body'], '8,000.00') && !str_contains($employeeClientProfile['body'], '2026-10-10') && !str_contains($employeeClientProfile['body'], 'Edit client'), 'Employee client profile excludes financial data and edit controls');
     expect($website->request('client-profile.php?id=invalid')['status'] === 404 && $admin->request('client-profile.php?id=99999999')['status'] === 404, 'Invalid or missing client profiles return not found');
     $employeeClients = $website->request('add-client.php')['body'];

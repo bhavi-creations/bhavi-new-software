@@ -3,10 +3,16 @@ require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/includes/finance.php';
 require_once __DIR__ . '/includes/client-development.php';
 require_once __DIR__ . '/includes/monthly-meeting.php';
+require_once __DIR__ . '/includes/client-design.php';
+require_once __DIR__ . '/includes/client-extra-meeting-history.php';
 
 $viewer=require_roles(['admin','manager','employee','client']);
 $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 if (!$id) fail(404,'Client not found.');
+if ($viewer['role']==='employee') {
+    require __DIR__.'/employee-client-details.php';
+    exit;
+}
 $staff=is_staff();
 $client=one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL'.($staff?'':' AND is_active=1'),[$id]);
 if (!$client) fail(404,'Client not found.');
@@ -36,6 +42,8 @@ if ($viewer['role']==='client') {
     page_end();
     exit;
 }
+$ongoingProject = (string) $client['ongoing_project'];
+$canEditOngoingProject = $viewer['role'] === 'admin' && empty($viewer['real_role']) && $client['is_active'];
 page_start('Client profile','add-client.php');
 ?>
 <div class="toolbar"><a class="button secondary" href="add-client.php">Back to clients</a>
@@ -57,6 +65,30 @@ page_start('Client profile','add-client.php');
         <?php if ($staff): ?><a class="button" href="admin-add-client.php?id=<?= $id ?>">Edit client</a><?php endif; ?>
     </section>
     <div class="client-profile-main">
+        <section class="panel" id="meeting-details">
+            <div class="panel-heading">
+                <h2>Meeting details</h2>
+                <div class="actions">
+                    <a href="client-monthly-meeting.php?client=<?= $id ?>">Monthly meeting</a>
+                    <?php if ($viewer['role'] === 'admin' && empty($viewer['real_role'])): ?><a class="button secondary" href="client-extra-meetings.php?client=<?= $id ?>">Add extra meeting</a><?php endif; ?>
+                </div>
+            </div>
+            <?php extra_meeting_history($id, empty($viewer['real_role'])); ?>
+        </section>
+        <?php if ($ongoingProject !== '' || $canEditOngoingProject): ?>
+            <section class="panel" aria-labelledby="ongoing-project-heading">
+                <div class="panel-heading">
+                    <h2 id="ongoing-project-heading">Ongoing project</h2>
+                    <?php if ($canEditOngoingProject): ?>
+                        <a class="button secondary" href="add-client.php?project_client=<?= $id ?>#ongoing-project"><?= $ongoingProject === '' ? '+ Add project' : 'Edit project' ?></a>
+                    <?php endif; ?>
+                </div>
+                <?php if ($ongoingProject !== ''): ?>
+                    <p class="client-project-text"><?= h($ongoingProject) ?></p>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
+        <?php client_design_details($client); ?>
         <?php if ($developmentServices): ?>
             <section class="panel" aria-labelledby="development-services-heading">
                 <h2 id="development-services-heading">Development services</h2>
@@ -90,16 +122,19 @@ page_start('Client profile','add-client.php');
                         <div class="money-card <?= $key==='remaining_amount'?'highlight':'' ?>"><span><?= h($label) ?></span><strong><?= h(money_label($client[$key])) ?></strong></div>
                     <?php endforeach; ?>
                 </div>
-                <?php if ($staff): ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&amp;payments=1#saved-payments">Manage payments</a><?php endif; ?>
+                <?php if ($viewer['role'] === 'admin' && empty($viewer['real_role'])): ?>
+                    <a class="button secondary" href="client-follow-ups.php?client=<?= $id ?>&amp;section=payments#payments">Manage payments</a>
+                <?php else: ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&amp;payments=1#saved-payments">Manage payments</a><?php endif; ?>
             </section>
             <section class="panel">
                 <h2>Payment history</h2>
-                <?php $payments=rows('SELECT p.*,u.full_name AS recorded_by FROM client_payments p JOIN users u ON u.id=p.created_by WHERE p.client_id=? ORDER BY p.payment_date,p.id',[$id]); ?>
+                <?php $payments=rows('SELECT p.*,u.full_name AS recorded_by,i.payment_id AS image_id FROM client_payments p JOIN users u ON u.id=p.created_by
+                    LEFT JOIN client_payment_images i ON i.payment_id=p.id WHERE p.client_id=? AND p.deleted_at IS NULL ORDER BY p.payment_date,p.id',[$id]); ?>
                 <div class="table-scroll"><table>
-                    <thead><tr><th>Date</th><th>Amount</th><th>Recorded by</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>Date</th><th>Amount</th><th>Recorded by</th><th>Image</th><th>Actions</th></tr></thead>
                     <tbody>
-                        <?php if (!$payments) empty_row(4,'No payments saved yet.'); foreach ($payments as $payment): ?>
-                            <tr><td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td><td><?= h($payment['recorded_by']) ?></td><td><?php if ($staff): ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&amp;edit_payment=<?= (int)$payment['id'] ?>#saved-payments">Edit payment</a><?php endif; ?></td></tr>
+                        <?php if (!$payments) empty_row(5,'No payments saved yet.'); foreach ($payments as $payment): ?>
+                            <tr><td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td><td><?= h($payment['recorded_by']) ?></td><td><?php if ($payment['image_id']): payment_image_link((int) $payment['id']); else: ?>—<?php endif; ?></td><td><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&amp;edit_payment=<?= (int)$payment['id'] ?>#saved-payments">Edit payment</a></td></tr>
                         <?php endforeach; ?>
                     </tbody>
                 </table></div>

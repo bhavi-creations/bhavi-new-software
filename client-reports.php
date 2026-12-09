@@ -1,7 +1,8 @@
 <?php
 require_once __DIR__.'/includes/client-portal.php';
+require_once __DIR__.'/includes/client-reviews.php';
 $client=own_client(); $month=client_month(); $reports=client_month_reports((int)$client['id'],$month); $byDate=[];
-$monthlyReview = one('SELECT review_month,score,feedback FROM client_monthly_reviews WHERE client_id=? AND review_month=?', [$client['id'], $month->format('Y-m-d')]);
+$monthlyReview = one(CLIENT_SUBMITTED_REVIEWS.' AND r.review_month=?', [$client['id'], $month->format('Y-m-d')]);
 foreach ($reports as $report) $byDate[$report['report_date']][]=$report;
 $monthEnd=$month->modify('last day of this month');
 $holidays=[];

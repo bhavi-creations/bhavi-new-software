@@ -20,7 +20,7 @@ function department_work_types(string $code, string $name=''): array
     if (creative_work_department($code,$name)) return creative_work_types();
     return [
         'website'=>['new_page'=>'New page','page_update'=>'Page changes','bug_fix'=>'Bug fix','content_update'=>'Content update','speed_seo_fix'=>'Speed / SEO fix','domain_hosting'=>'Domain & hosting','website_other'=>'Other website work'],
-        'seo'=>['on_page'=>'On-page SEO','off_page'=>'Off-page / backlinks','blog_content'=>'Blog / content','gbp'=>'Google Business Profile','keyword_research'=>'Keyword research','seo_report'=>'SEO report','seo_other'=>'Other SEO work'],
+        'seo'=>['on_page'=>'On-page SEO','off_page'=>'Off-page / backlinks','ai_seo'=>'AI-SEO','blog_content'=>'Blog / content','gbp'=>'Google Business Profile','keyword_research'=>'Keyword research','seo_report'=>'SEO report','seo_other'=>'Other SEO work'],
         'telecaller'=>['calls'=>'Calls','follow_ups'=>'Follow-ups','lead_generation'=>'Lead generation','client_meeting'=>'Client meeting','telecall_other'=>'Other calling work'],
     ][$code]??[];
 }

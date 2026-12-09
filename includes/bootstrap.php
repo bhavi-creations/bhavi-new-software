@@ -134,6 +134,12 @@ function client_package_name(array $client): string
     if ($package === '' || preg_match('/^\s*(₹|rs\.?|inr)?\s*[\d,.\s]+(\/-)?\s*(rs\.?|inr|\/-|per\s+month|\/\s*month|pm)?\s*$/iu', $package)) return '';
     return $package;
 }
+function client_visible_package(array $client): string
+{
+    $package = client_package_name($client);
+    if (preg_match('/^non[\s\p{Pd}]*premium(?:\s+package)?$/iu', $package)) return '';
+    return $package ?: (($client['client_type'] ?? '') === 'premium' ? 'Premium' : '');
+}
 /** Package amount for a client: the "Package amount" field, or a number typed in the Package name field when the amount was left at 0. */
 function client_package_amount(array $client): float
 {

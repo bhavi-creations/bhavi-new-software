@@ -9,7 +9,7 @@ $fileId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['m
 if (!$fileId) fail(404, 'File not found.');
 $file = match ($user['role']) {
     'admin' => one('SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id WHERE f.id=? AND s.deleted_at IS NULL', [$fileId]),
-    'client' => one("SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id JOIN clients c ON c.id=s.client_id WHERE f.id=? AND c.user_id=? AND c.deleted_at IS NULL AND s.status='done' AND s.deleted_at IS NULL", [$fileId, $user['id']]),
+    'client' => one("SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id JOIN clients c ON c.id=s.client_id WHERE f.id=? AND c.user_id=? AND c.deleted_at IS NULL AND s.status='done' AND s.purpose='send' AND s.deleted_at IS NULL", [$fileId, $user['id']]),
     default => one('SELECT f.* FROM content_schedule_files f JOIN content_schedule s ON s.id=f.schedule_id WHERE f.id=? AND s.employee_id=? AND s.deleted_at IS NULL', [$fileId, $user['id']]),
 };
 if (!$file) fail(404, 'File not found.');

@@ -3,8 +3,14 @@
 // Client: sees the next meeting (countdown) and asks to move it — for 1 month, a few months, or permanently.
 // Managing Director / managers: every client's monthly meeting, approve / reject requests, or change a meeting directly.
 require_once __DIR__ . '/includes/monthly-meeting.php';
+require_once __DIR__ . '/includes/client-extra-meeting-history.php';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add_extra_meeting') {
+    require __DIR__.'/client-extra-meetings.php';
+    return;
+}
 $user = require_roles(['admin', 'manager', 'client']);
 $isClient = $user['role'] === 'client';
+$canAddExtraMeeting = $user['role'] === 'admin';
 $error = null;
 
 $ownClient = $isClient ? one('SELECT * FROM clients WHERE user_id=? AND deleted_at IS NULL AND is_active=1', [$user['id']]) : null;
@@ -17,8 +23,8 @@ $changeText = static fn(array $c): string => 'New time: ' . date('D, j M Y', str
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     check_csrf();
+    $action = $_POST['action'] ?? '';
     try {
-        $action = (string) ($_POST['action'] ?? '');
         if ($isClient) {
             if ($action !== 'request_change') throw new InvalidArgumentException('Invalid request.');
             if (empty($ownClient['meeting_day'])) throw new InvalidArgumentException('Your monthly meeting is not fixed yet. Our team will set it.');
@@ -82,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (db()->inTransaction()) db()->rollBack();
         $error = mutation_error($e);
         // Request sent from the countdown card: show the problem back on that page.
-        $back = (string) ($_POST['back'] ?? '');
+        $back = $_POST['back'] ?? '';
         if ($isClient && in_array($back, ['client-dashboard.php', 'client-details.php'], true)) { flash($error, 'error'); redirect($back . '#mm-change-open'); }
     }
 }
@@ -122,25 +128,43 @@ $changeForm = static function (array $client, string $action, bool $forClient) u
     <?php
 };
 
+$extraMeetingsSection = static function (array $client, bool $showRemarks): void {
+    ?>
+    <section class="ot-card" id="extra-meetings" aria-labelledby="extra-meetings-heading">
+        <div class="ot-card-head"><h2 id="extra-meetings-heading">Extra meetings</h2></div>
+        <?php extra_meeting_history((int) $client['id'], $showRemarks); ?>
+    </section>
+    <?php
+};
+
+$selectedId = filter_var($_GET['client'] ?? $_POST['client_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+$selected = !$isClient && $selectedId ? one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL', [$selectedId]) : null;
 page_start($isClient ? 'Monthly meeting' : 'Monthly meetings', 'client-monthly-meeting.php');
 error_message($error);
 ?>
 <div class="ot-page mm-page">
 <?php if ($isClient):
     $client = $ownClient;
+    $hasMonthlyMeeting = !empty($client['meeting_day']);
     $upcoming = mm_upcoming($client, 3);
     $history = rows('SELECT * FROM client_meeting_changes WHERE client_id=? ORDER BY id DESC LIMIT 20', [$client['id']]);
     $pending = array_values(array_filter($history, static fn($c) => $c['status'] === 'pending'));
 ?>
-    <header class="ot-head">
-        <p class="ot-crumb">Your workspace / Monthly meeting</p>
-        <h1 class="ot-title">Monthly meeting</h1>
-        <p class="ot-sub">Your monthly review meeting with Bhavi. If the date does not suit you, ask us to move it.</p>
+    <header class="ot-head vd-head">
+        <div>
+            <p class="ot-crumb">Your workspace / Monthly meeting</p>
+            <h1 class="ot-title">Monthly meeting</h1>
+            <p class="ot-sub">Your monthly review meeting with Bhavi. If the date does not suit you, ask us to move it.</p>
+        </div>
+        <a class="cm-back" href="#extra-meetings">Extra meetings</a>
     </header>
-    <?php if (empty($client['meeting_day'])): ?>
-        <section class="ot-card"><p class="ot-help">Your monthly meeting is not fixed yet. Our team will set it and it will show here.</p></section>
-    <?php else: ?>
+    <?php if ($hasMonthlyMeeting): ?>
         <?= mm_countdown_card($client, true) ?>
+    <?php else: ?>
+        <section class="ot-card"><p class="ot-help">Your monthly meeting is not fixed yet. Our team will set it and it will show here.</p></section>
+    <?php endif; ?>
+    <?php $extraMeetingsSection($client, false); ?>
+    <?php if ($hasMonthlyMeeting): ?>
         <?php if ($pending): ?><p class="cm-banner is-pending">⏳ Your change request is waiting for approval: <?= h($changeText($pending[0])) ?></p><?php endif; ?>
         <div class="mm-grid">
             <section class="ot-card">
@@ -174,8 +198,7 @@ error_message($error);
     <?php endif; ?>
 
 <?php else:
-    $selectedId = (int) ($_GET['client'] ?? ($_POST['client_id'] ?? 0));
-    $selected = $selectedId ? one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL', [$selectedId]) : null;
+    $meetingClients = $selected ? [] : clients();
     $pending = rows("SELECT m.*,c.client_name,c.meeting_day AS usual_day,c.meeting_time AS usual_time FROM client_meeting_changes m JOIN clients c ON c.id=m.client_id WHERE m.status='pending' AND c.deleted_at IS NULL" . ($selected ? ' AND c.id=' . (int) $selected['id'] : '') . ' ORDER BY m.id');
 ?>
     <header class="ot-head vd-head">
@@ -184,8 +207,17 @@ error_message($error);
             <h1 class="ot-title"><?= $selected ? h($selected['client_name']) : 'Monthly meetings' ?></h1>
             <p class="ot-sub"><?= $selected ? 'Monthly meeting schedule. Move it for one month, a few months, or permanently.' : 'Every client’s monthly meeting. Approve change requests from clients or move a meeting yourself.' ?></p>
         </div>
-        <?php if ($selected): ?><a class="cm-back" href="admin-add-client.php?id=<?= (int) $selected['id'] ?>">Edit client</a><?php endif; ?>
+        <div class="actions">
+            <?php if ($canAddExtraMeeting): ?>
+                <a class="button primary" href="client-extra-meetings.php<?= $selected ? '?client='.(int) $selected['id'] : '' ?>"><?= icon('plus') ?> Add extra meeting</a>
+            <?php elseif ($selected): ?>
+                <a class="cm-back" href="#extra-meetings">Extra meetings</a>
+            <?php endif; ?>
+            <?php if ($selected): ?><a class="cm-back" href="admin-add-client.php?id=<?= (int) $selected['id'] ?>">Edit client</a><?php endif; ?>
+        </div>
     </header>
+
+    <?php if ($selected) $extraMeetingsSection($selected, true); ?>
 
     <?php if ($pending): ?>
     <section class="ot-card mm-requests">
@@ -249,9 +281,8 @@ error_message($error);
         <?php endif; ?>
 
     <?php else:
-        $clients = rows('SELECT * FROM clients WHERE deleted_at IS NULL AND is_active=1 ORDER BY client_name');
         $list = [];
-        foreach ($clients as $c) { $n = mm_next($c); $list[] = ['c' => $c, 'n' => $n]; }
+        foreach ($meetingClients as $c) { $n = mm_next($c); $list[] = ['c' => $c, 'n' => $n]; }
         usort($list, static fn($a, $b) => [$a['n'] === null, $a['n']['date'] ?? '', $a['c']['client_name']] <=> [$b['n'] === null, $b['n']['date'] ?? '', $b['c']['client_name']]);
     ?>
     <section class="ot-card">
@@ -265,7 +296,11 @@ error_message($error);
                     <td data-label="Usual time"><?= $c['meeting_day'] ? h(mm_rule_label($c)) . '<br><small class="ot-help">' . h(mm_mode_label($c)) . '</small>' : '<span class="cm-none">Not set</span>' ?></td>
                     <td data-label="Next meeting"><?= $n ? h(mm_when($n)) . ($n['changed'] ? ' <small class="mm-moved">Moved</small>' : '') : '—' ?></td>
                     <td data-label="Countdown"><?= $n ? '<b class="mm-chip' . (mm_days_to($n['date']) <= 3 ? ' is-soon' : '') . '">' . h(mm_countdown($n['date'])) . '</b>' : '—' ?></td>
-                    <td data-label="Actions"><?= $c['meeting_day'] ? '<a class="button secondary" href="client-monthly-meeting.php?client=' . (int) $c['id'] . '">Change time</a>' : '<a class="button secondary" href="admin-add-client.php?id=' . (int) $c['id'] . '#monthly-meeting">Set meeting</a>' ?></td>
+                    <td data-label="Actions"><div class="actions">
+                        <?php if ($c['meeting_day']): ?><a class="button secondary" href="client-monthly-meeting.php?client=<?= (int) $c['id'] ?>">Change time</a>
+                        <?php else: ?><a class="button secondary" href="admin-add-client.php?id=<?= (int) $c['id'] ?>#monthly-meeting">Set meeting</a><?php endif; ?>
+                        <a class="button secondary" href="client-monthly-meeting.php?client=<?= (int) $c['id'] ?>#extra-meetings">Extra meetings</a>
+                    </div></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>

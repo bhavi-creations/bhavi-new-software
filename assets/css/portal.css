@@ -3644,51 +3644,202 @@ body[data-role="employee"] .sectioned-nav .nav-section-title:first-child{display
 .cr-add-row small{flex:1;min-width:180px;color:var(--cr-muted);font-size:11.5px}
 @media(max-width:640px){.cr-tasks.is-multi .cr-task{padding:12px}}
 /* ===== Client: Project details (pd-*) ===== */
-.pd-page{--pd-ink:#172b49;--pd-muted:#6a7b94;--pd-line:#e3e8f1;--pd-brand:#103d83;--pd-deep:#0d2f66;--pd-gold:#d6ad48;display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:100%;overflow-x:clip;color:var(--pd-ink);font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
-.pd-page h1,.pd-page h2,.pd-page h3,.pd-page p,.pd-page dl,.pd-page dd{margin:0}
-.pd-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.pd-crumb{color:#a57d22;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
-.pd-page .pd-title{margin-top:6px;color:var(--pd-brand);font:600 clamp(30px,3.4vw,42px)/1.1 "Cormorant Garamond",Georgia,serif}
-.pd-sub{margin-top:6px!important;color:var(--pd-muted);font-size:13px}
-.pd-change{display:inline-flex;align-items:center;min-height:42px;padding:0 18px;border:1px solid var(--pd-line);border-radius:12px;background:#fff;color:var(--pd-ink);font-size:12.5px;font-weight:700;text-decoration:none}
-.pd-change:hover{border-color:#9db8e0}
-.pd-grid{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:18px;align-items:start}
-.pd-grid>*{min-width:0}
-.pd-profile{border:1px solid var(--pd-line);border-radius:18px;background:#fff;overflow:hidden}
-.pd-profile-top{position:relative;display:grid;gap:12px;padding:22px;background:var(--pd-deep);color:#fff;overflow:hidden}
-.pd-profile-top:before,.pd-profile-top:after{position:absolute;border:1px solid #e2bf6240;border-radius:50%;content:"";pointer-events:none}
-.pd-profile-top:before{top:-70px;right:-70px;width:200px;height:200px}
-.pd-profile-top:after{top:-30px;right:-30px;width:120px;height:120px;border-color:#ffffff22}
-.pd-logo{position:relative;z-index:1;display:grid;place-items:center;width:72px;height:72px;border-radius:16px;background:#fff;color:var(--pd-brand);font:600 26px/1 "Cormorant Garamond",Georgia,serif;overflow:hidden}
-.pd-logo img{position:absolute;inset:0;width:100%;height:100%;padding:8px;background:#fff;object-fit:contain;box-sizing:border-box}
-.pd-page .pd-profile-top h2{position:relative;color:#fff;font:600 22px/1.2 "Cormorant Garamond",Georgia,serif;overflow-wrap:anywhere}
-.pd-pills{position:relative;display:flex;flex-wrap:wrap;gap:8px}
-.pd-pill{padding:4px 11px;border-radius:999px;background:#ffffff1f;color:#fff;font-size:11px;font-weight:700}
-.pd-pill.is-gold{background:var(--pd-gold);color:#172b49}
-.pd-facts{display:grid;padding:6px 20px 10px}
-.pd-facts div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--pd-line)}
-.pd-facts div:last-child{border-bottom:0}
-.pd-facts dt{color:var(--pd-muted);font-size:12.5px}
-.pd-page .pd-facts dd{color:var(--pd-ink);font-size:12.5px;font-weight:800;text-align:right;overflow-wrap:anywhere}
-.pd-main{display:grid;gap:18px}
-.pd-card{display:grid;gap:16px;padding:22px;border:1px solid var(--pd-line);border-radius:18px;background:#fff;min-width:0}
-.pd-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.pd-page .pd-card-head h2{color:var(--pd-brand);font:600 clamp(22px,2.2vw,26px)/1.2 "Cormorant Garamond",Georgia,serif}
-.pd-card-head a{color:var(--pd-brand);font-size:12px;font-weight:700;text-decoration:none}
-.pd-card-head a:hover{text-decoration:underline}
-.pd-plan{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.pd-plan-box{display:grid;gap:2px;padding:14px;border-radius:12px;background:#eef3fb;min-width:0}
-.pd-plan-box span{color:var(--pd-brand);font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
-.pd-page .pd-plan-box strong{color:var(--pd-ink);font-size:26px;font-weight:800;line-height:1.2}
-.pd-plan-box small{color:var(--pd-muted);font-size:11.5px}
-.pd-plan-box.is-off{background:#f3f1ea}
-.pd-plan-box.is-off span{color:var(--pd-muted)}
-.pd-page .pd-plan-box.is-off strong{color:#8a94a6}
-.pd-note{color:var(--pd-muted);font-size:12px}
+.pd-page {
+    --pd-ink:#192f50;
+    --pd-muted:#566982;
+    --pd-line:#e1e8f1;
+    --pd-brand:#124781;
+    --pd-deep:#10274c;
+    --pd-gold:#e8c77a;
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    gap:22px;
+    min-width:0;
+    color:var(--pd-ink);
+    font-family:"Plus Jakarta Sans",system-ui,sans-serif;
+}
+.pd-page h1,.pd-page h2,.pd-page h3,.pd-page p,.pd-page dl,.pd-page dd {margin:0}
+.pd-head {
+    overflow:hidden;
+    border-radius:24px;
+    background:radial-gradient(ellipse at top right,#265994 0%,transparent 58%),linear-gradient(120deg,#0d203b,#153962);
+    box-shadow:0 14px 34px #122a4e24;
+}
+.pd-hero {
+    position:relative;
+    isolation:isolate;
+    display:flex;
+    flex-wrap:wrap;
+    align-items:end;
+    justify-content:space-between;
+    gap:24px;
+    padding:clamp(22px,4.2vw,48px);
+}
+.pd-hero::before,.pd-hero::after {
+    position:absolute;
+    z-index:-1;
+    top:-180px;
+    right:-100px;
+    width:450px;
+    height:450px;
+    border:1px solid #f2d59435;
+    border-radius:50%;
+    content:"";
+    pointer-events:none;
+}
+.pd-hero::after {top:-126px;right:-48px;width:346px;height:346px;border-color:#d9eaff37}
+.pd-hero-copy {display:grid;gap:16px;min-width:0}
+.pd-crumb {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:9px;
+    color:#c3d3ea;
+    font-size:12px;
+    font-weight:600;
+}
+.pd-crumb a {color:#f1d38b;text-underline-offset:3px}
+.pd-crumb a:hover {text-decoration:underline}
+.pd-page .pd-title {
+    color:#fff;
+    font:600 clamp(42px,6vw,72px)/.98 "Cormorant Garamond",Georgia,serif;
+    letter-spacing:-.025em;
+}
+.pd-identity {display:flex;align-items:center;gap:14px;min-width:0}
+.pd-identity > div {min-width:0}
+.pd-logo {
+    position:relative;
+    display:grid;
+    flex:0 0 56px;
+    width:56px;
+    height:56px;
+    place-items:center;
+    overflow:hidden;
+    border:1px solid var(--pd-gold);
+    border-radius:15px;
+    background:#fff9ee;
+    color:var(--pd-deep);
+    font:700 25px/1 "Cormorant Garamond",Georgia,serif;
+}
+.pd-logo img {position:absolute;inset:0;width:100%;height:100%;padding:6px;background:#fff;object-fit:contain}
+.pd-page .pd-client-name {color:#fff;font-size:clamp(16px,2vw,21px);font-weight:700;overflow-wrap:anywhere}
+.pd-status {display:inline-flex;align-items:center;gap:6px;margin-top:4px;color:#f2dcac;font-size:12px;font-weight:700}
+.pd-status::before {width:7px;height:7px;border-radius:50%;background:currentColor;content:""}
+.pd-status.is-active {color:#a6e7c4}
+.pd-change {
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:8px;
+    min-height:44px;
+    padding:10px 15px;
+    border:1px solid #f2d895;
+    border-radius:10px;
+    background:#f3d895;
+    color:#192d4c;
+    font-size:13px;
+    font-weight:800;
+    text-decoration:none;
+}
+.pd-change:hover {background:#ffe9b6}
+.pd-change svg,.pd-section-nav svg {flex:0 0 auto;width:16px;height:16px}
+.pd-facts {
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:1px;
+    border-top:1px solid #d1dff63b;
+    background:#d1dff63b;
+}
+.pd-facts > div {padding:14px clamp(14px,2.4vw,28px);background:#142d50}
+.pd-facts dt {margin-bottom:4px;color:#bacde8;font-size:12px}
+.pd-page .pd-facts dd {color:#fff;font-size:14px;font-weight:700;overflow-wrap:anywhere}
+.pd-section-nav {
+    display:flex;
+    flex-wrap:wrap;
+    gap:4px;
+    padding:6px;
+    border:1px solid var(--pd-line);
+    border-radius:13px;
+    background:#fff;
+}
+.pd-section-nav a {
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    min-height:42px;
+    padding:8px 12px;
+    border-radius:8px;
+    color:var(--pd-brand);
+    font-size:13px;
+    font-weight:700;
+}
+.pd-section-nav a:hover,.pd-section-nav a:focus-visible {background:#edf3fc}
+.pd-overview {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,348px),1fr));gap:18px}
+.pd-card {
+    display:grid;
+    align-content:start;
+    gap:16px;
+    min-width:0;
+    padding:clamp(16px,2.3vw,26px);
+    scroll-margin-top:18px;
+    border:1px solid var(--pd-line);
+    border-radius:19px;
+    background:#fff;
+    box-shadow:0 4px 18px #203c6410;
+}
+.pd-card:target {border-color:#99b7dd}
+.pd-card-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.pd-page .pd-card-head h2 {
+    display:flex;
+    align-items:center;
+    gap:10px;
+    color:var(--pd-deep);
+    font:700 clamp(24px,2.6vw,31px)/1.1 "Cormorant Garamond",Georgia,serif;
+}
+.pd-card-head h2 svg {flex:0 0 34px;width:34px;height:34px;padding:7px;border-radius:9px;background:#edf3fc;color:var(--pd-brand)}
+.pd-card-head a {color:var(--pd-brand);font-size:13px;font-weight:700;text-underline-offset:3px}
+.pd-card-head a:hover {text-decoration:underline}
+.pd-work {border-color:#ebdcc0;background:linear-gradient(155deg,#fffaf0,#fff 60%)}
+.pd-work .pd-card-head h2 svg {background:#f6e8c7;color:#795615}
+.pd-work .client-project-text {font-size:15px;line-height:1.7}
+.pd-muted,.pd-extra-meetings .muted {color:var(--pd-muted);font-size:13px}
+.pd-package-summary {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;overflow-wrap:anywhere}
+.pd-package-summary strong {font-size:15px}
+.pd-package-summary span {color:var(--pd-muted);font-size:12px}
+.pd-package {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pd-package > div,.pd-plan-box {min-width:0;border:1px solid #e6edf6;border-radius:12px;background:#f6f9fd}
+.pd-package > div {display:grid;gap:4px;padding:10px}
+.pd-package dt {color:var(--pd-muted);font-size:11.5px;font-weight:700}
+.pd-package dd {color:var(--pd-deep);font-size:clamp(16px,1.65vw,23px);font-weight:800;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pd-package .is-due {border-color:#efdcb0;background:#fff7e5}
+.pd-package .is-due dd {color:#795415}
+.pd-payment-progress {display:flex;align-items:center;gap:10px;color:var(--pd-muted);font-size:12px;font-weight:700}
+.pd-payment-progress progress {flex:1 1 auto;width:100%;min-width:0;height:7px;border:0;border-radius:10px;background:#e7eef8;accent-color:#2061a9}
+.pd-payment-progress progress::-webkit-progress-bar {border-radius:10px;background:#e7eef8}
+.pd-payment-progress progress::-webkit-progress-value {border-radius:10px;background:#2061a9}
+.pd-payment-progress progress::-moz-progress-bar {border-radius:10px;background:#2061a9}
+.pd-payment-progress span {flex:0 0 auto}
+.pd-plan {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.pd-plan-box {display:grid;gap:10px;padding:clamp(10px,1.6vw,18px)}
+.pd-plan-box dt {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--pd-brand);font-size:13px;font-weight:700;overflow-wrap:anywhere}
+.pd-plan-box dt span {display:grid;width:32px;height:32px;place-items:center;border:1px solid #dfebf8;border-radius:8px;background:#fff}
+.pd-plan-box dd {color:var(--pd-deep);font-size:clamp(24px,3vw,38px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pd-plan-box.is-off dd {color:var(--pd-muted)}
+.pd-note {display:grid;gap:4px;padding:10px 14px;border-left:3px solid var(--pd-gold);background:#fffaf0;color:var(--pd-ink);font-size:13px;overflow-wrap:anywhere}
+.pd-extra-meetings {display:grid;gap:8px;min-width:0}
+.pd-page .pd-extra-meetings h3 {font-size:14px}
+@media (max-width:620px) {
+    .pd-page {gap:14px}
+    .pd-facts,.pd-plan {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .pd-package {grid-template-columns:minmax(0,1fr)}
+    .pd-package > div {display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+    .pd-package dd {text-align:right}
+    .pd-section-nav a {padding-inline:8px}
+}
 .pd-lock{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:#f3f1ea;color:#5a6474;font-size:11px;font-weight:600}
 .pd-lock svg{width:13px;height:13px}
-.pd-accounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.pd-acc{display:grid;align-content:start;gap:12px;padding:16px;border:1px solid var(--pd-line);border-radius:14px;min-width:0}
+.pd-accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:12px}
+.pd-acc{display:grid;align-content:start;gap:12px;padding:16px;border:1px solid var(--pd-line);border-radius:14px;background:#f9fbff;min-width:0}
 .pd-acc-head{display:flex;align-items:center;gap:12px;min-width:0}
 .pd-badge{display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border-radius:10px;background:#eef3fb;color:var(--pd-brand);font-size:11px;font-weight:800}
 .pd-badge.is-web,.pd-badge.is-x{background:var(--pd-deep);color:#e2bf62}
@@ -3721,8 +3872,6 @@ body[data-role="employee"] .sectioned-nav .nav-section-title:first-child{display
 .pd-dialog-actions{display:flex;justify-content:flex-end;gap:8px}
 .pd-dialog-actions button{min-height:38px;padding:0 14px;border:1px solid #e3e8f1;border-radius:10px;background:#fff;color:#172b49;font:700 12.5px "Plus Jakarta Sans",system-ui,sans-serif;cursor:pointer}
 .pd-dialog-actions .is-primary{border-color:#0d2f66;background:#0d2f66;color:#fff}
-@media(max-width:1000px){.pd-grid{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:760px){.pd-plan{grid-template-columns:repeat(2,minmax(0,1fr))}.pd-accounts{grid-template-columns:minmax(0,1fr)}.pd-card{padding:16px}}
 /* ===== Client: Payments (pp-*) ===== */
 .pp-page{--pp-ink:#172b49;--pp-muted:#6a7b94;--pp-line:#e3e8f1;--pp-brand:#103d83;--pp-deep:#0d2f66;--pp-gold:#d6ad48;display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:100%;overflow-x:clip;color:var(--pp-ink);font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 .pp-page h1,.pp-page h2,.pp-page h3,.pp-page p{margin:0}
@@ -3770,6 +3919,8 @@ body[data-role="employee"] .sectioned-nav .nav-section-title:first-child{display
 .pp-item-text strong{font-size:14px;font-weight:800}
 .pp-item-text small{display:inline-flex;align-items:center;gap:5px;color:var(--pp-brand);font-size:11.5px;font-weight:600}
 .pp-item-text small svg{width:13px;height:13px}
+.payment-image-link{display:inline-flex;align-items:center;gap:6px;width:fit-content;font-size:12px}
+.payment-image-link img{width:44px;height:34px;object-fit:contain;border:1px solid #d7deea;border-radius:5px;background:#f7f9fe}
 .pp-page .pp-amount{flex:0 0 auto;color:var(--pp-ink);font-size:19px;font-weight:800;white-space:nowrap}
 .pp-receipt{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:8px 12px;border:1px solid var(--pp-line);border-radius:10px;background:#fff;color:var(--pp-ink);font-size:12px;font-weight:700;text-decoration:none}
 .pp-receipt svg{width:14px;height:14px}
@@ -3812,6 +3963,10 @@ body[data-role="employee"] .sectioned-nav .nav-section-title:first-child{display
 .pp-dialog-actions{display:flex;justify-content:flex-end;gap:8px}
 .pp-dialog-actions button{min-height:40px;padding:0 16px;border:1px solid #e3e8f1;border-radius:10px;background:#fff;color:#172b49;font:700 12.5px "Plus Jakarta Sans",system-ui,sans-serif;cursor:pointer}
 .pp-dialog-actions .is-primary{border-color:#0d2f66;background:#0d2f66;color:#fff}
+.pp-image-preview{width:min(820px,calc(100vw - 32px));box-sizing:border-box;padding:14px}
+.pp-image-preview-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.pp-image-close{width:42px;height:42px;font-size:24px;flex:none}
+.pp-image-preview img{display:block;margin:0 auto;max-width:100%;max-height:calc(100vh - 116px);max-height:calc(100dvh - 116px);object-fit:contain}
 @media(max-width:1100px){.pp-hero{grid-template-columns:auto repeat(2,minmax(0,1fr))}.pp-balance{grid-column:2/-1}}
 @media(max-width:1000px){.pp-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.pp-hero{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;padding:22px}.pp-ring{grid-column:1/-1;justify-self:start}.pp-balance{grid-column:1/-1}.pp-item{flex-wrap:wrap}.pp-amount{margin-left:66px}.pp-card{padding:16px}.pp-two{grid-template-columns:minmax(0,1fr)}}
@@ -4604,6 +4759,68 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
 .portal-brand.portal-brand-logo{display:block;padding:0 10px 26px}
 .portal-brand-logo img{display:block;width:100%;max-width:190px;height:auto}
 
+/* Ongoing work */
+.client-project-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    align-items: end;
+    gap: 14px;
+}
+
+.client-project-picker {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+}
+
+.client-project-picker .field {
+    flex: 1;
+    min-width: 0;
+}
+
+.client-project-results {
+    list-style: none;
+    max-height: 15rem;
+    overflow: auto;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.client-project-results li + li {
+    border-top: 1px solid var(--border);
+}
+
+.client-project-results a {
+    display: block;
+    padding: 8px 12px;
+    overflow-wrap: anywhere;
+    outline-offset: -3px;
+}
+
+.client-project-editor {
+    margin-top: 18px;
+    border-top: 1px solid var(--border);
+}
+
+.client-project-text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.client-project-preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    min-width: 140px;
+    max-width: 240px;
+}
+
 /* Clients list: search + always-visible horizontal scrollbar */
 .client-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .client-search input{flex:1;min-width:220px;max-width:460px;padding:10px 14px;border:1px solid #d7deea;border-radius:10px;font:inherit;background:#fff}
@@ -4627,6 +4844,27 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
 @media (max-width:900px){.ot-form.inv-row{grid-template-columns:1fr 1fr}.inv-row .inv-desc{grid-column:1/-1}}
 .inv-filters{justify-content:space-between}
 .inv-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.follow-up-tabs{margin-bottom:16px}
+.client-record-details {
+    margin: 16px 0;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+.client-record-details h3{margin-top:0}
+.client-record-details form{margin-top:16px}
+.payment-actions {
+    display: inline-grid;
+    gap: 6px;
+}
+.payment-actions .button {
+    width: 100%;
+    margin: 0;
+    padding: 6px 12px;
+}
+.follow-up-payment-grid{align-items:start}
+.follow-up-payment-grid fieldset{min-width:0;margin:0;padding:16px;border:1px solid #d7deea;border-radius:12px}
+.follow-up-payment-grid legend{padding:0 6px;font-weight:750;color:var(--heading)}
 .inv-tab{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid #d7deea;border-radius:999px;background:#fff;color:#334155;font-weight:700;font-size:13px;text-decoration:none}
 .inv-tab em{min-width:22px;padding:1px 7px;border-radius:999px;background:#eef2f8;font-style:normal;font-size:11.5px;text-align:center}
 .inv-tab:hover{border-color:#1659ad}
@@ -5017,13 +5255,6 @@ tr.sc-soon td{background:#f3fbf6}
 .cr-shared{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid #b7e1c7;border-radius:10px;background:#f2fbf5;color:#1a6b3c;font-size:13px}
 .cr-shared form{margin:0}
 .cr-shared-stop{padding:6px 12px;border:1px solid #b7e1c7;border-radius:8px;background:#fff;color:#1a6b3c;font-size:12px;font-weight:700;cursor:pointer}
-/* Client Details page, 992px–1400px: profile card, package and monthly plan one below another (full width),
-   so the package name and amounts are not squeezed or cut */
-@media (min-width:992px) and (max-width:1400px){
-    .pd-grid{grid-template-columns:minmax(0,1fr)}
-    .pd-page .pd-plan-box strong{font-size:24px;overflow-wrap:normal;word-break:normal}
-}
-
 /* ===== Monthly client meeting (client-monthly-meeting.php, client dashboard, project details) ===== */
 .mm-count{--mm-ink:#172b49;--mm-muted:#6a7b94;--mm-brand:#103d83;display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:18px 20px;border:1px solid #e3e8f1;border-radius:18px;background:#fff;color:var(--mm-ink);font-family:"Plus Jakarta Sans",system-ui,sans-serif;min-width:0}
 .mm-count.is-soon{border-color:#f0dca8;background:#fffaf0}
@@ -5054,6 +5285,8 @@ tr.sc-soon td{background:#f3fbf6}
 .mm-list strong,.mm-history strong{font-size:13px;overflow-wrap:anywhere}
 .mm-list small,.mm-history small{color:var(--ot-muted);font-size:11.5px;overflow-wrap:anywhere}
 .mm-history-side{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+#extra-meetings .ot-form+.mm-history{margin-top:16px}
+#extra-meetings .mm-history p{margin:2px 0;overflow-wrap:anywhere}
 .mm-chip{display:inline-flex;align-items:center;padding:5px 11px;border-radius:999px;background:#eef3fb;color:var(--ot-brand,#103d83);font-size:12px;font-weight:800;white-space:nowrap}
 .mm-chip.is-soon{background:#fdf1dc;color:#8a6516}
 .mm-moved{color:#8a6516;font-weight:700}
@@ -5072,7 +5305,7 @@ tr.sc-soon td{background:#f3fbf6}
 .mm-decide .ot-gold{display:inline-flex;align-items:center;gap:6px;min-height:40px}
 .mm-table td small{font-size:11.5px}
 .cl-meeting-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.cd-page .mm-count,.pd-page .mm-count{margin:0 0 18px}
+.cd-page .mm-count{margin:0 0 18px}
 @media(max-width:900px){.mm-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){.mm-form-grid,.cl-meeting-grid{grid-template-columns:minmax(0,1fr)}.mm-facts div{grid-template-columns:minmax(0,1fr);gap:2px}.mm-count{padding:14px}.mm-count-badge{width:70px;height:70px}.mm-count-badge strong{font-size:24px}.mm-count-actions,.mm-count-actions .mm-btn{width:100%}.mm-list li,.mm-history li{flex-wrap:wrap}}
 

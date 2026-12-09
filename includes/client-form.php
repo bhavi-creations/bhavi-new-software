@@ -4,6 +4,8 @@ require_once __DIR__.'/finance.php';
 require_once __DIR__.'/client-development.php';
 require_once __DIR__.'/monthly-meeting.php';
 require_once __DIR__.'/meeting-agenda.php';
+require_once __DIR__.'/client-intake.php';
+require_once __DIR__.'/client-design.php';
 $user=require_roles(['admin','manager']);
 $id=(int)($_GET['id'] ?? 0);
 $record=$id?one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL',[$id]):null;
@@ -23,7 +25,7 @@ const CLIENT_BILLING=['monthly'=>'Monthly retainer','one_time'=>'One-time projec
 const CLIENT_STATUSES=['lead'=>'Lead','active'=>'Active','on_hold'=>'On hold'];
 $managerOptions=rows("SELECT id,full_name,role FROM users WHERE role IN ('admin','manager','employee') AND account_status='active' AND deleted_at IS NULL ORDER BY full_name");
 if ($_SERVER['REQUEST_METHOD']==='POST') {
-    check_csrf(); $savedFile=null;
+    check_csrf(); $savedFile=null; $savedDesignFiles=[];
     try {
         $action=$_POST['action']??'save_client';
         if ($action==='update_payment') {
@@ -46,6 +48,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         if ($loginName!=='' && !preg_match('/^[A-Za-z0-9._ -]{3,100}$/D',$loginName)) throw new InvalidArgumentException('Client username must have 3-100 letters, numbers, spaces, dots, underscores or hyphens.');
         if (($loginName!=='' && empty($record['user_id']) && $loginPassword==='') || ($loginPassword!=='' && $loginName==='') || (!empty($record['user_id']) && $loginName==='')) throw new InvalidArgumentException('Enter the client login username and password. Existing logins require a username.');
         $extra=['phone'=>optional_text('phone',30),'starting_date'=>optional_date('starting_date'),'package'=>optional_text('package')];
+        foreach (CLIENT_DESIGN_FIELDS as $key=>[$label,$limit]) {
+            if (isset($_POST[$key])) $extra[$key]=optional_text($key,$limit);
+        }
         if ($category!==null) {
             $extra['development_services']=$websiteMode?json_encode(client_development_input($_POST),JSON_THROW_ON_ERROR):null;
         }
@@ -193,12 +198,13 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         foreach ($newPayments as $payment) {
             $existing=one('SELECT * FROM client_payments WHERE request_key=?',[$payment['key']]);
             if ($existing) {
+                if ($existing['deleted_at'] !== null) throw new InvalidArgumentException('Open a new form to record another payment.');
                 if ((int)$existing['client_id']!==$id || $existing['payment_date']!==$payment['date'] || $existing['amount']!==$payment['amount']) throw new InvalidArgumentException('This payment form was already submitted. Refresh before adding another payment.');
                 continue;
             }
             query('INSERT INTO client_payments (client_id,payment_date,amount,request_key,created_by) VALUES (?,?,?,?,?)',[$id,$payment['date'],$payment['amount'],$payment['key'],$user['id']]);
         }
-        $paid=(string)query('SELECT COALESCE(SUM(amount),0) FROM client_payments WHERE client_id=?',[$id])->fetchColumn();
+        $paid=client_paid_amount($id);
         if (money_cents($paid)>$total) throw new InvalidArgumentException('Payments exceed the total payment amount. Increase the total or correct the new payment.');
         $extra['paid_amount']=$paid;
         $assignments=implode(',',array_map(static fn($key)=>$key.'=?',array_keys($extra)));
@@ -210,9 +216,17 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 query('INSERT INTO client_social_links (client_id,platform_name,url,username,password_cipher) VALUES (?,?,?,?,?)',[$id,$link['platform'],$link['url'],$link['username'],$link['cipher']]);
             }
         }
+        if (isset($_POST['client_intake'])) client_save_intake($id,$name,$extra['phone'],(int) $user['id']);
+        foreach (['intro','outro'] as $type) client_upload_design_video($id,(int) $user['id'],$type,$savedDesignFiles);
         db()->commit();
         flash('Client saved.'.(($_POST['after']??'')==='project'?' Now assign the first task for this client.':'')); redirect(($_POST['after']??'')==='project'?'manager-assign-work.php':'add-client.php');
-    } catch (Throwable $e) { if (db()->inTransaction()) db()->rollBack(); if (!$record) $id=0; if ($savedFile && is_file($savedFile)) unlink($savedFile); $error=mutation_error($e); }
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) db()->rollBack();
+        if (!$record) $id=0;
+        if ($savedFile && is_file($savedFile)) unlink($savedFile);
+        foreach ($savedDesignFiles as $path) if (is_file($path)) unlink($path);
+        $error=mutation_error($e);
+    }
 }
 $value=static fn($key,$fallback='')=>$_POST[$key]??$record[$key]??$fallback;
 $isPost=$_SERVER['REQUEST_METHOD']==='POST';
@@ -236,6 +250,24 @@ $billingCycle=(string)$value('billing_cycle','monthly');
 $clientName=(string)$value('client_name');
 $clientInitials=''; foreach (array_slice(preg_split('/\s+/',trim($clientName)) ?: [],0,2) as $part) $clientInitials.=mb_strtoupper(mb_substr($part,0,1));
 $departmentsList=departments();
+$savedReference=$id?one('SELECT * FROM client_references WHERE new_client_id=?',[$id]):null;
+$savedQuote=$id?one('SELECT quoted_price FROM client_follow_ups WHERE client_id=?',[$id]):null;
+$initialVisit=$id?one('SELECT * FROM client_visits WHERE client_id=? AND initial_visit=1',[$id]):null;
+$designAssets=$id?client_design_assets($id):[];
+$marketingTeam=array_column(client_marketing_team(),null,'id');
+$referringClients=array_column(rows('SELECT id,client_name FROM clients WHERE deleted_at IS NULL AND id<>? ORDER BY client_name,id',[$id]),null,'id');
+$visitingEmployees=array_column(array_filter($managerOptions,static fn($person)=>$person['role']==='employee'),null,'id');
+if ($savedReference && $savedReference['referrer_client_id'] && !isset($referringClients[$savedReference['referrer_client_id']])) {
+    $referringClients[$savedReference['referrer_client_id']]=['id'=>$savedReference['referrer_client_id'],'client_name'=>$savedReference['referrer_name']];
+}
+if ($savedReference && $savedReference['referrer_employee_id'] && !isset($marketingTeam[$savedReference['referrer_employee_id']])) {
+    $marketingTeam[$savedReference['referrer_employee_id']]=['id'=>$savedReference['referrer_employee_id'],'full_name'=>$savedReference['referrer_name']];
+}
+if ($initialVisit && $initialVisit['employee_id'] && !isset($visitingEmployees[$initialVisit['employee_id']])) {
+    $visitingEmployees[$initialVisit['employee_id']]=['id'=>$initialVisit['employee_id'],'full_name'=>$initialVisit['employee_name']];
+}
+$leadSource=$value('lead_source',$savedReference['source']??'');
+$referenceName=$value('referrer_name',($savedReference['source']??'')==='reference'?$savedReference['referrer_name']:'');
 page_start($record?'Edit client':'Add client','add-client.php'); error_message($error);
 ?>
 <form method="post" enctype="multipart/form-data" class="record-form emp-page cl-page" data-cl-form data-client-category="<?= $websiteCategory?'website':'normal' ?>"><?= csrf_field() ?><input type="hidden" name="client_profile" value="1">
@@ -273,11 +305,46 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <div data-website-logo></div>
     </section>
 
+    <section class="emp-card" id="client-intake">
+        <h3>Lead source, first meeting &amp; quote</h3>
+        <input type="hidden" name="client_intake" value="1">
+        <div class="emp-grid">
+            <label>How did the lead come in?<select name="lead_source"><option value="">Choose a source</option><?php foreach (CLIENT_LEAD_SOURCES as $key=>$label): ?><option value="<?= h($key) ?>" <?= $leadSource===$key?'selected':'' ?>><?= h($label) ?></option><?php endforeach; ?></select></label>
+            <label data-client-lead-source="client"<?= $leadSource==='client'?'':' hidden' ?>>Referring client<select name="referrer_client_id"><option value="">Choose an existing client</option><?= options($referringClients,'client_name',$value('referrer_client_id',$savedReference['referrer_client_id']??'')) ?></select></label>
+            <label data-client-lead-source="reference"<?= $leadSource==='reference'?'':' hidden' ?>>Reference name<input name="referrer_name" maxlength="150" value="<?= h(is_string($referenceName)?$referenceName:'') ?>"></label>
+            <label data-client-lead-source="marketing"<?= $leadSource==='marketing'?'':' hidden' ?>>Marketing person<select name="referrer_employee_id"><option value=""><?= $marketingTeam?'Choose a marketing employee':'No marketing employees available' ?></option><?= options($marketingTeam,'full_name',$value('referrer_employee_id',$savedReference['referrer_employee_id']??'')) ?></select></label>
+            <label>Quoted package price (₹)<input type="number" name="quoted_price" min="0" max="9999999999.99" step="0.01" value="<?= h($value('quoted_price',$savedQuote['quoted_price']??'')) ?>"></label>
+            <label>Client agreed package price (₹)<input id="payment_total" name="payment_total" type="number" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($value('payment_total','0.00')) ?>"<?= $websiteCategory || $clientPurpose==='project'?' required':'' ?>></label>
+            <label>Date client asked us to come<input type="date" name="intake_requested_on" value="<?= h($value('intake_requested_on',$initialVisit['requested_on']??'')) ?>"></label>
+            <label>Date we visited<input type="date" name="intake_visited_on" value="<?= h($value('intake_visited_on',$initialVisit['visited_on']??'')) ?>"></label>
+            <label>Who went to the meeting?<select name="intake_employee_id"><option value="">Choose a team member</option>
+                <optgroup label="Marketing team"><?= options($marketingTeam,'full_name',$value('intake_employee_id',$initialVisit['employee_id']??'')) ?></optgroup>
+                <optgroup label="Employees"><?= options(array_diff_key($visitingEmployees,$marketingTeam),'full_name',$value('intake_employee_id',$initialVisit['employee_id']??'')) ?></optgroup>
+            </select></label>
+            <label>Visitor name (manual entry)<input name="intake_visitor_name" maxlength="150" value="<?= h($value('intake_visitor_name',$initialVisit['visitor_name']??'')) ?>"></label>
+            <label class="emp-full">Lead notes<textarea name="lead_note" rows="2" maxlength="500"><?= h($value('lead_note',$savedReference['note']??'')) ?></textarea></label>
+        </div>
+    </section>
+    <section class="emp-card" id="design-guidelines">
+        <h3>Design guidelines</h3>
+        <p class="emp-card-sub">Employees can view these guidelines and download the brand files.</p>
+        <div class="emp-grid">
+            <?php foreach (CLIENT_DESIGN_FIELDS as $key=>[$label,$limit]): ?>
+                <label<?= $key==='design_rules'?' class="emp-full"':'' ?>><?= h($label) ?><textarea name="<?= h($key) ?>" rows="2" maxlength="<?= $limit ?>"><?= h($value($key)) ?></textarea></label>
+            <?php endforeach; ?>
+            <?php foreach (['intro','outro'] as $type): ?>
+                <label><?= ucfirst($type) ?> video<input type="file" name="design_<?= $type ?>" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm">
+                    <?php if (isset($designAssets[$type])): ?><a href="download-asset.php?id=<?= (int) $designAssets[$type]['id'] ?>">Download <?= h($designAssets[$type]['original_file_name']) ?></a><?php endif; ?>
+                </label>
+            <?php endforeach; ?>
+        </div>
+    </section>
+
     <section class="emp-card" data-client-services<?= !$websiteCategory && $clientPurpose==='quotation'?' hidden':'' ?>>
         <div data-normal-services<?= $websiteCategory || $clientPurpose==='quotation'?' hidden':'' ?>>
             <h3>Services required *</h3><p class="emp-card-sub">Select everything this client has signed up for</p>
             <div class="cl-services">
-                <?php foreach (CLIENT_SERVICES as $key=>$label): ?><label><input type="checkbox" name="services[]" value="<?= $key ?>" <?= in_array($key,$selectedServices,true)?'checked':'' ?> <?= $websiteCategory?'disabled':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
+                <?php foreach (CLIENT_SERVICES as $key=>$label): ?><label><input type="checkbox" name="services[]" value="<?= h($key) ?>" <?= in_array($key,$selectedServices,true)?'checked':'' ?> <?= $websiteCategory?'disabled':'' ?>><span><?= h($label) ?></span></label><?php endforeach; ?>
             </div>
         </div>
         <div data-development-services<?= $websiteCategory?'':' hidden' ?>>
@@ -337,7 +404,6 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <div class="emp-grid">
             <label>Project / invoice name<input id="package" name="package" maxlength="255" value="<?= h($value('package')) ?>" placeholder="e.g. Website design"><small>Used as the default project or item name when you create this client's invoice or quotation.</small></label>
             <label>Start date<input id="starting_date" name="starting_date" type="date" value="<?= h($value('starting_date')) ?>"<?= $clientPurpose==='project'?' required':'' ?>></label>
-            <label>Package amount (₹)<input id="payment_total" name="payment_total" type="number" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($value('payment_total','0.00')) ?>"<?= $websiteCategory || $clientPurpose==='project'?' required':'' ?>></label>
         </div>
         <fieldset class="emp-choice emp-choice-inline"><legend>Billing cycle</legend>
             <?php foreach (CLIENT_BILLING as $k=>$l): ?><label><input type="radio" name="billing_cycle" value="<?= $k ?>" <?= $billingCycle===$k?'checked':'' ?>><span><?= h($l) ?></span></label><?php endforeach; ?>
@@ -439,6 +505,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
 <div class="money-summary"><div class="money-card"><span>Total amount</span><strong id="total-preview"><?= h(money_label($record['payment_total']??0)) ?></strong></div><div class="money-card"><span>Received so far</span><strong id="paid-preview"><?= h(money_label($record['paid_amount']??0)) ?></strong></div><div class="money-card highlight"><span>Still to receive</span><strong id="remaining-preview" data-paid="<?= h($record['paid_amount']??0) ?>"><?= h(money_label($record['remaining_amount']??0)) ?></strong></div></div>
 <p class="help">Example: ₹10,000 total − ₹2,000 received = ₹8,000 remaining.</p>
 <h3>Add money received</h3><p class="help">Enter the date and amount paid by the client. Leave empty if no new payment was received.</p>
+<?php if ($record && $user['role']==='admin' && empty($user['real_role'])): ?><p><a href="client-follow-ups.php?client=<?= $id ?>&amp;section=payments#payments">Record a payment with an image</a></p><?php endif; ?>
 <input type="hidden" name="payment_request_key" value="<?= h($_POST['payment_request_key']??bin2hex(random_bytes(16))) ?>"><div id="payment-rows"><?php $draft=$_POST['payments']??[['amount'=>'','date'=>'']]; if (!is_array($draft)) $draft=[]; foreach ($draft as $index=>$payment): if (!is_array($payment)) continue; ?><div class="fields repeat-row"><div class="field"><label>Date received<input type="date" name="payments[<?= (int)$index ?>][date]" value="<?= h($payment['date']??'') ?>"></label></div><div class="field"><label>Amount received (₹)<input type="number" name="payments[<?= (int)$index ?>][amount]" min="0.01" max="9999999999.99" step="0.01" placeholder="e.g. 2000" value="<?= h($payment['amount']??'') ?>"></label></div><button type="button" class="secondary" data-remove-row>Remove</button></div><?php endforeach; ?></div>
 <button type="button" class="secondary" data-add-row="payment">+ Add another payment</button><p class="help">The totals above include new entries. Click Save client to save them.</p>
 </section>
@@ -490,6 +557,17 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     var serviceSection = form.querySelector('[data-client-services]');
     var billing = form.querySelector('[data-client-billing]');
     var paymentTotal = form.elements.payment_total;
+    var leadSource = form.elements.lead_source;
+    function updateLeadSource() {
+        form.querySelectorAll('[data-client-lead-source]').forEach(function (field) {
+            var selected = field.dataset.clientLeadSource === leadSource.value;
+            field.hidden = !selected;
+            field.querySelector('input, select').disabled = !selected;
+            field.querySelector('input, select').required = selected;
+        });
+    }
+    leadSource.addEventListener('change', updateLeadSource);
+    updateLeadSource();
     var autoBilling = <?= !$record && !$isPost?'true':'false' ?>;
     var normalSection = form.querySelector('[data-normal-services]');
     var developmentSection = form.querySelector('[data-development-services]');
@@ -675,5 +753,47 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     logo.addEventListener('change', function () { var f = logo.files[0]; if (!f) return; img.src = URL.createObjectURL(f); img.hidden = false; if (icon) icon.hidden = true; });
 })();
 </script>
-<?php if ($record): $history=rows('SELECT * FROM client_payments WHERE client_id=? ORDER BY payment_date,id',[$id]); ?><section class="panel" id="saved-payments"<?= $websiteCategory && !$paymentHistoryRequested?" hidden":"" ?>><details class="simple-details" open><summary>View saved payments (<?= count($history) ?>)</summary><div class="table-scroll"><table><thead><tr><th>Date received</th><th>Amount received</th><th>Action</th></tr></thead><tbody><?php if (!$history) empty_row(3,'No payments received yet.'); foreach ($history as $payment): $editing=(int)($_GET['edit_payment']??0)===(int)$payment['id']; ?><tr><?php if ($editing): $formId='edit-payment-'.$payment['id']; ?><td><input form="<?= $formId ?>" type="date" name="payment_date" aria-label="Date received" value="<?= h($payment['payment_date']) ?>" required></td><td><input form="<?= $formId ?>" type="number" name="amount" aria-label="Amount received" min="0.01" max="9999999999.99" step="0.01" value="<?= h($payment['amount']) ?>" required></td><td><form id="<?= $formId ?>" method="post" action="admin-add-client.php?id=<?= $id ?>&edit_payment=<?= (int)$payment['id'] ?>#saved-payments"><?= csrf_field() ?><input type="hidden" name="action" value="update_payment"><input type="hidden" name="payment_id" value="<?= (int)$payment['id'] ?>"></form><button form="<?= $formId ?>" class="primary" type="submit">Save</button> <a class="button secondary" href="admin-add-client.php?id=<?= $id ?>#saved-payments">Cancel</a></td><?php else: ?><td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td><td><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&edit_payment=<?= (int)$payment['id'] ?>#saved-payments">Edit</a></td><?php endif; ?></tr><?php endforeach; ?></tbody></table></div></details></section><?php endif; ?>
+<?php if ($record):
+    $history=rows('SELECT p.*,i.payment_id AS image_id FROM client_payments p LEFT JOIN client_payment_images i ON i.payment_id=p.id
+        WHERE p.client_id=? AND p.deleted_at IS NULL ORDER BY p.payment_date,p.id',[$id]);
+?>
+<section class="panel" id="saved-payments"<?= $websiteCategory && !$paymentHistoryRequested?' hidden':'' ?>>
+    <details class="simple-details" open>
+        <summary>View saved payments (<?= count($history) ?>)</summary>
+        <div class="table-scroll"><table>
+            <thead><tr><th>Date received</th><th>Amount received</th><th>Payment image</th><th>Action</th></tr></thead>
+            <tbody>
+                <?php if (!$history) empty_row(4,'No payments received yet.'); foreach ($history as $payment):
+                    $editing = (int) ($_GET['edit_payment'] ?? 0) === (int) $payment['id'];
+                    $formId = 'edit-payment-'.$payment['id'];
+                ?>
+                    <tr>
+                        <?php if ($editing): ?>
+                            <td><input form="<?= h($formId) ?>" type="date" name="payment_date" aria-label="Date received" value="<?= h($payment['payment_date']) ?>" required></td>
+                            <td><input form="<?= h($formId) ?>" type="number" name="amount" aria-label="Amount received" min="0.01" max="9999999999.99" step="0.01" value="<?= h($payment['amount']) ?>" required></td>
+                        <?php else: ?>
+                            <td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td>
+                        <?php endif; ?>
+                        <td>
+                            <?php if ($payment['image_id']) payment_image_link((int) $payment['id']); ?>
+                            <?php if ($editing): ?><input form="<?= h($formId) ?>" type="file" name="payment_image" aria-label="Upload payment image" accept="<?= h(implode(',', array_keys(PAYMENT_IMAGE_TYPES))) ?>"><?php elseif (!$payment['image_id']): ?>—<?php endif; ?>
+                        </td>
+                        <td>
+                            <?php if ($editing): ?>
+                                <form id="<?= h($formId) ?>" method="post" enctype="multipart/form-data" action="admin-add-client.php?id=<?= $id ?>&amp;edit_payment=<?= (int) $payment['id'] ?>#saved-payments">
+                                    <?= csrf_field() ?><input type="hidden" name="action" value="update_payment"><input type="hidden" name="payment_id" value="<?= (int) $payment['id'] ?>">
+                                </form>
+                                <button form="<?= h($formId) ?>" class="primary" type="submit">Save</button>
+                                <a class="button secondary" href="admin-add-client.php?id=<?= $id ?>#saved-payments">Cancel</a>
+                            <?php else: ?>
+                                <a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&amp;edit_payment=<?= (int) $payment['id'] ?>#saved-payments">Edit</a>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table></div>
+    </details>
+</section>
+<?php endif; ?>
 <script src="assets/js/records.js?v=<?= filemtime(__DIR__.'/../assets/js/records.js') ?>" defer></script><?php page_end(); ?>

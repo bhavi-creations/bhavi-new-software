@@ -43,126 +43,171 @@ function cdv_platform(string $name, string $url): array
 
 $cdName=(string)$client['client_name'];
 $cdInitials=strtoupper(implode('',array_map(static fn($w)=>mb_substr($w,0,1),array_slice(preg_split('/\s+/',trim(preg_replace('/[^\p{L}\p{N}\s]/u',' ',$cdName)))?:[],0,2)))) ?: 'B';
-$cdPackage=client_package_name($client);
-$cdType=trim((string)($client['client_type']??''));
-$cdBadge=$cdPackage!==''?$cdPackage:($cdType!==''?ucfirst($cdType):'');
+$cdPackage=client_visible_package($client);
 $cdFacts=[
     'Phone'=>$client['phone']?:'—',
     'Started'=>$client['starting_date']?date('j M Y',strtotime($client['starting_date'])):'—',
     'Partner for'=>cdv_partner_for($client['starting_date']),
-    'Monthly meeting'=>$client['meeting_day']?mm_rule_label($client):'Not fixed yet',
     'Contract ends'=>$client['ending_date']?date('j M Y',strtotime($client['ending_date'])):'Ongoing',
 ];
-// Package: name, billing, amount, paid and balance (full history and receipts are on the Payments page).
 $cdAmount=client_package_amount($client);
 $cdPaid=(float)($client['paid_amount']??0);
 $cdBalance=max(0,$cdAmount-$cdPaid);
+$cdPaidPercent=$cdAmount>0 ? (int) floor(max(0, min(100, 100*$cdPaid/$cdAmount))) : 0;
 $cdBilling=['monthly'=>'Monthly retainer','one_time'=>'One-time project','quarterly'=>'Quarterly'][(string)($client['billing_cycle']??'')]??'';
-$cdPlan=['Reels'=>(int)$client['monthly_reels'],'Posters'=>(int)$client['monthly_posters'],'Carousels'=>(int)$client['monthly_carousels'],'Blogs'=>(int)$client['monthly_blogs']];
+$cdPlan=[
+    'Reels'=>['video', (int) $client['monthly_reels']],
+    'Posters'=>['image', (int) $client['monthly_posters']],
+    'Carousels'=>['carousel', (int) $client['monthly_carousels']],
+    'Blogs'=>['document', (int) $client['monthly_blogs']],
+];
 $cdNote=trim((string)($client['monthly_work_remark']??''));
+$ongoingProject = (string) $client['ongoing_project'];
 $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password_cipher']));
+[$cdStatusKey, $cdStatusLabel] = client_status_info($client);
 ?>
 <div class="pd-page">
     <header class="pd-head">
-        <div>
-            <p class="pd-crumb">Dashboard / Project details</p>
-            <h1 class="pd-title">Project details</h1>
-            <p class="pd-sub">Your package, monthly plan and the accounts we manage for you.</p>
-        </div>
-        <a class="pd-change" href="client-reuirement.php?type=other">Request a change to details</a>
-    </header>
-
-    <?= mm_countdown_card($client,true) ?>
-
-    <div class="pd-grid">
-        <aside class="pd-profile">
-            <div class="pd-profile-top">
-                <span class="pd-logo"><?= h($cdInitials) ?><?php if ($client['logo_path']): ?><img src="client-logo.php?id=<?= (int)$client['id'] ?>" alt="" onerror="this.remove()"><?php endif; ?></span>
-                <h2><?= h($cdName) ?></h2>
-                <div class="pd-pills">
-                    <?php if ($cdBadge!==''): ?><span class="pd-pill is-gold">★ <?= h($cdBadge) ?></span><?php endif; ?>
-                    <?php [$cdStatusKey,$cdStatusLabel]=client_status_info($client); ?><span class="pd-pill client-status is-<?= h($cdStatusKey) ?>">● <?= h($cdStatusLabel) ?></span>
+        <div class="pd-hero">
+            <div class="pd-hero-copy">
+                <nav class="pd-crumb" aria-label="Breadcrumb">
+                    <a href="client-dashboard.php">Dashboard</a><span aria-hidden="true">/</span><span aria-current="page">Project details</span>
+                </nav>
+                <h1 class="pd-title">Project details</h1>
+                <div class="pd-identity">
+                    <span class="pd-logo" aria-hidden="true"><?= h($cdInitials) ?><?php if ($client['logo_path']): ?><img src="client-logo.php?id=<?= (int)$client['id'] ?>" alt="" onerror="this.remove()"><?php endif; ?></span>
+                    <div>
+                        <p class="pd-client-name"><?= h($cdName) ?></p>
+                        <span class="pd-status is-<?= h($cdStatusKey) ?>"><?= h($cdStatusLabel) ?></span>
+                    </div>
                 </div>
             </div>
-            <dl class="pd-facts">
-                <?php foreach ($cdFacts as $label=>$value): ?><div><dt><?= h($label) ?></dt><dd><?= h($value) ?></dd></div><?php endforeach; ?>
-            </dl>
-        </aside>
-
-        <div class="pd-main">
-            <section class="pd-card">
-                <div class="pd-card-head">
-                    <h2>Your package</h2>
-                    <a href="client-payments.php">Payments &amp; receipts →</a>
-                </div>
-                <div class="pd-plan pd-package">
-                    <div class="pd-plan-box"><span>Package</span><strong class="pd-package-name"><?= h($cdPackage!==''?$cdPackage:($cdType!==''?ucfirst(str_replace('-',' ',$cdType)):'—')) ?></strong><small><?= h($cdBilling?:'Package') ?></small></div>
-                    <div class="pd-plan-box"><span>Package amount</span><strong><?= h(rupees_label($cdAmount)) ?></strong><small>Total agreed</small></div>
-                    <div class="pd-plan-box"><span>Paid</span><strong><?= h(rupees_label($cdPaid)) ?></strong><small>Received so far</small></div>
-                    <div class="pd-plan-box<?= $cdBalance>0?' is-due':'' ?>"><span>Balance</span><strong><?= h(rupees_label($cdBalance)) ?></strong><small><?= $cdBalance>0?'Still to pay':'Fully paid' ?></small></div>
-                </div>
-            </section>
-
-            <?php if ($developmentServices): ?>
-                <section class="pd-card" aria-labelledby="development-services-heading">
-                    <div class="pd-card-head"><h2 id="development-services-heading">Development services</h2></div>
-                    <?php require __DIR__.'/client-development-list.php'; ?>
-                </section>
-            <?php endif; ?>
-
-            <section class="pd-card">
-                <div class="pd-card-head">
-                    <h2>Your monthly plan</h2>
-                    <a href="client-reports.php">See this month’s progress →</a>
-                </div>
-                <div class="pd-plan">
-                    <?php foreach ($cdPlan as $label=>$count): ?>
-                        <div class="pd-plan-box<?= $count?'':' is-off' ?>"><span><?= h($label) ?></span><strong><?= $count ?></strong><small><?= $count?'per month':'Not in your plan' ?></small></div>
-                    <?php endforeach; ?>
-                </div>
-                <p class="pd-note">Notes from Bhavi: <?= $cdNote!==''?nl2br(h($cdNote)):'none yet' ?></p>
-            </section>
-
-            <section class="pd-card">
-                <div class="pd-card-head">
-                    <h2>Website &amp; social accounts</h2>
-                    <?php if ($cdHasSecrets): ?><span class="pd-lock"><?= icon('lock') ?> Passwords need your login password to view</span><?php endif; ?>
-                </div>
-                <div class="pd-accounts">
-                    <?php if ($client['website_url']): $url=cdv_safe_url($client['website_url']); $host=preg_replace('/^www\./','',(string)parse_url($client['website_url'],PHP_URL_HOST)) ?: $client['website_url']; ?>
-                        <article class="pd-acc">
-                            <div class="pd-acc-head"><span class="pd-badge is-web">WEB</span><span class="pd-acc-name"><strong>Website</strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer"><?= h($host) ?> ↗</a><?php else: ?><small><?= h($client['website_url']) ?></small><?php endif; ?></span></div>
-                        </article>
-                    <?php endif; ?>
-                    <?php if ($client['gmb_url']): $url=cdv_safe_url($client['gmb_url']); ?>
-                        <article class="pd-acc">
-                            <div class="pd-acc-head"><span class="pd-badge is-gbp">GBP</span><span class="pd-acc-name"><strong>Google Business Profile</strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer">Open on Google Maps ↗</a><?php else: ?><small><?= h($client['gmb_url']) ?></small><?php endif; ?></span></div>
-                        </article>
-                    <?php endif; ?>
-                    <?php foreach ($socialLinks as $link): [$key,$short,$label,$handle,$isPost]=cdv_platform((string)$link['platform_name'],(string)$link['url']); $url=cdv_safe_url((string)$link['url']); ?>
-                        <article class="pd-acc">
-                            <div class="pd-acc-head"><span class="pd-badge is-<?= h($key) ?>"><?= h($short) ?></span><span class="pd-acc-name"><strong><?= h($label) ?></strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer"><?= h($handle) ?> ↗</a><?php elseif ($link['url']): ?><small><?= h($link['url']) ?></small><?php endif; ?></span></div>
-                            <?php if (($link['username']??'')!=='' || !empty($link['password_cipher'])): ?>
-                                <dl class="pd-cred">
-                                    <div><dt>Username</dt><dd title="<?= h($link['username']) ?>"><?= h($link['username']?:'—') ?></dd></div>
-                                    <?php if (!empty($link['password_cipher'])): ?><div><dt>Password</dt><dd class="pd-secret"><span data-pd-secret>••••••••</span><button type="button" data-pd-show="<?= (int)$link['id'] ?>">Show</button></dd></div><?php endif; ?>
-                                </dl>
-                            <?php endif; ?>
-                            <?php if ($isPost): ?><p class="pd-warn">Link points to a post, not your page</p><?php endif; ?>
-                        </article>
-                    <?php endforeach; ?>
-                    <?php if (!$client['website_url'] && !$client['gmb_url'] && !$socialLinks): ?><p class="pd-empty">No accounts saved yet. Use “Request a change to details” to send them to us.</p><?php endif; ?>
-                </div>
-            </section>
+            <a class="pd-change" href="client-reuirement.php?type=other"><?= icon('edit') ?> Request a change to details</a>
         </div>
+        <dl class="pd-facts">
+            <?php foreach ($cdFacts as $label=>$value): ?><div><dt><?= h($label) ?></dt><dd><?= h($value) ?></dd></div><?php endforeach; ?>
+        </dl>
+    </header>
+
+    <nav class="pd-section-nav" aria-label="On this page">
+        <a href="#ongoing-work"><?= icon('tasks') ?> Ongoing Work</a>
+        <a href="#project-package"><?= icon('card') ?> Package</a>
+        <a href="#monthly-plan"><?= icon('chart') ?> Monthly plan</a>
+        <a href="#meeting-details"><?= icon('calendar') ?> Meetings</a>
+        <?php if ($developmentServices): ?><a href="#development-services"><?= icon('code') ?> Development</a><?php endif; ?>
+        <a href="#project-accounts"><?= icon('lock') ?> Accounts</a>
+    </nav>
+
+    <div class="pd-overview">
+        <section class="pd-card pd-work" id="ongoing-work" aria-labelledby="ongoing-project-heading">
+            <div class="pd-card-head"><h2 id="ongoing-project-heading"><?= icon('tasks') ?> Ongoing Work</h2></div>
+            <?php if ($ongoingProject !== ''): ?>
+                <p class="client-project-text"><?= h($ongoingProject) ?></p>
+            <?php else: ?>
+                <p class="pd-muted">Project updates will appear here as your team shares them.</p>
+            <?php endif; ?>
+        </section>
+        <section class="pd-card" id="project-package" aria-labelledby="project-package-heading">
+            <div class="pd-card-head">
+                <h2 id="project-package-heading"><?= icon('card') ?> Your package</h2>
+                <a href="client-payments.php">Payments &amp; receipts <span aria-hidden="true">→</span></a>
+            </div>
+            <?php if ($cdPackage !== '' || $cdBilling !== ''): ?>
+                <p class="pd-package-summary">
+                    <?php if ($cdPackage !== ''): ?><strong><?= h($cdPackage) ?></strong><?php endif; ?>
+                    <?php if ($cdBilling !== ''): ?><span><?= h($cdBilling) ?></span><?php endif; ?>
+                </p>
+            <?php endif; ?>
+            <dl class="pd-package">
+                <div><dt>Agreed total</dt><dd><?= h(rupees_label($cdAmount)) ?></dd></div>
+                <div><dt>Paid</dt><dd><?= h(rupees_label($cdPaid)) ?></dd></div>
+                <div class="<?= $cdBalance > 0 ? 'is-due' : '' ?>"><dt>Balance due</dt><dd><?= h(rupees_label($cdBalance)) ?></dd></div>
+            </dl>
+            <?php if ($cdAmount > 0): ?>
+                <div class="pd-payment-progress">
+                    <progress value="<?= $cdPaidPercent ?>" max="100" aria-label="Payment progress"></progress>
+                    <span><?= $cdPaidPercent ?>% paid</span>
+                </div>
+            <?php endif; ?>
+        </section>
     </div>
+
+    <section class="pd-card" id="monthly-plan" aria-labelledby="monthly-plan-heading">
+        <div class="pd-card-head">
+            <h2 id="monthly-plan-heading"><?= icon('chart') ?> Your monthly plan</h2>
+            <a href="client-reports.php">See this month’s progress <span aria-hidden="true">→</span></a>
+        </div>
+        <dl class="pd-plan">
+            <?php foreach ($cdPlan as $label=>[$planIcon, $count]): ?>
+                <div class="pd-plan-box<?= $count ? '' : ' is-off' ?>">
+                    <dt><span><?= icon($planIcon) ?></span><?= h($label) ?></dt>
+                    <dd><?= $count ?></dd>
+                </div>
+            <?php endforeach; ?>
+        </dl>
+        <?php if ($cdNote !== ''): ?>
+            <div class="pd-note"><strong>Notes from Bhavi</strong><p><?= nl2br(h($cdNote)) ?></p></div>
+        <?php endif; ?>
+    </section>
+
+    <section class="pd-card pd-meetings" id="meeting-details" aria-labelledby="meeting-details-heading">
+        <div class="pd-card-head">
+            <h2 id="meeting-details-heading"><?= icon('calendar') ?> Meeting details</h2>
+            <a href="client-monthly-meeting.php">Monthly meeting <span aria-hidden="true">→</span></a>
+        </div>
+        <p class="pd-muted"><?= h($client['meeting_day'] ? mm_rule_label($client) : 'Monthly schedule is pending.') ?></p>
+        <?= mm_countdown_card($client,true) ?>
+        <div class="pd-extra-meetings">
+            <h3>Extra meetings</h3>
+            <?php extra_meeting_history((int) $client['id'], false); ?>
+        </div>
+    </section>
+
+    <?php if ($developmentServices): ?>
+        <section class="pd-card" id="development-services" aria-labelledby="development-services-heading">
+            <div class="pd-card-head"><h2 id="development-services-heading"><?= icon('code') ?> Development services</h2></div>
+            <?php require __DIR__.'/client-development-list.php'; ?>
+        </section>
+    <?php endif; ?>
+
+    <section class="pd-card" id="project-accounts" aria-labelledby="project-accounts-heading">
+        <div class="pd-card-head">
+            <h2 id="project-accounts-heading"><?= icon('lock') ?> Website &amp; social accounts</h2>
+            <?php if ($cdHasSecrets): ?><span class="pd-lock"><?= icon('key') ?> Confirm your login to view passwords</span><?php endif; ?>
+        </div>
+        <div class="pd-accounts">
+            <?php if ($client['website_url']): $url=cdv_safe_url($client['website_url']); $host=preg_replace('/^www\./','',(string)parse_url($client['website_url'],PHP_URL_HOST)) ?: $client['website_url']; ?>
+                <article class="pd-acc">
+                    <div class="pd-acc-head"><span class="pd-badge is-web">WEB</span><span class="pd-acc-name"><strong>Website</strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer"><?= h($host) ?> ↗</a><?php else: ?><small><?= h($client['website_url']) ?></small><?php endif; ?></span></div>
+                </article>
+            <?php endif; ?>
+            <?php if ($client['gmb_url']): $url=cdv_safe_url($client['gmb_url']); ?>
+                <article class="pd-acc">
+                    <div class="pd-acc-head"><span class="pd-badge is-gbp">GBP</span><span class="pd-acc-name"><strong>Google Business Profile</strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer">Open on Google Maps ↗</a><?php else: ?><small><?= h($client['gmb_url']) ?></small><?php endif; ?></span></div>
+                </article>
+            <?php endif; ?>
+            <?php foreach ($socialLinks as $link): [$key,$short,$label,$handle,$isPost]=cdv_platform((string)$link['platform_name'],(string)$link['url']); $url=cdv_safe_url((string)$link['url']); ?>
+                <article class="pd-acc">
+                    <div class="pd-acc-head"><span class="pd-badge is-<?= h($key) ?>"><?= h($short) ?></span><span class="pd-acc-name"><strong><?= h($label) ?></strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer"><?= h($handle) ?> ↗</a><?php elseif ($link['url']): ?><small><?= h($link['url']) ?></small><?php endif; ?></span></div>
+                    <?php if (($link['username']??'')!=='' || !empty($link['password_cipher'])): ?>
+                        <dl class="pd-cred">
+                            <div><dt>Username</dt><dd title="<?= h($link['username']) ?>"><?= h($link['username']?:'—') ?></dd></div>
+                            <?php if (!empty($link['password_cipher'])): ?><div><dt>Password</dt><dd class="pd-secret"><span data-pd-secret>••••••••</span><button type="button" data-pd-show="<?= (int)$link['id'] ?>">Show</button></dd></div><?php endif; ?>
+                        </dl>
+                    <?php endif; ?>
+                    <?php if ($isPost): ?><p class="pd-warn">Link points to a post, not your page</p><?php endif; ?>
+                </article>
+            <?php endforeach; ?>
+            <?php if (!$client['website_url'] && !$client['gmb_url'] && !$socialLinks): ?><p class="pd-empty">No accounts saved yet. Use “Request a change to details” to send them to us.</p><?php endif; ?>
+        </div>
+    </section>
 </div>
 
-<dialog class="pd-dialog" data-pd-dialog>
+<dialog class="pd-dialog" data-pd-dialog aria-labelledby="pd-dialog-title">
     <form method="dialog" data-pd-form>
-        <h3>Confirm it’s you</h3>
+        <h3 id="pd-dialog-title">Confirm it’s you</h3>
         <p>Enter your login password to view saved account passwords.</p>
-        <input type="password" autocomplete="current-password" required data-pd-password placeholder="Your login password">
+        <input type="password" autocomplete="current-password" required data-pd-password placeholder="Your login password" aria-label="Your login password">
         <p class="pd-dialog-error" data-pd-error hidden></p>
         <div class="pd-dialog-actions"><button type="button" value="cancel" data-pd-cancel>Cancel</button><button type="submit" class="is-primary">View password</button></div>
     </form>

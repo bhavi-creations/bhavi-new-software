@@ -1,10 +1,11 @@
 <?php
 require_once __DIR__.'/includes/client-portal.php';
 require_once __DIR__.'/includes/monthly-meeting.php';
+require_once __DIR__.'/includes/client-reviews.php';
 $client=own_client();
 $month=new DateTimeImmutable('first day of this month');
 $reports=client_month_reports((int)$client['id'],$month);
-$latestReview = one('SELECT review_month,score,feedback FROM client_monthly_reviews WHERE client_id=? ORDER BY review_month DESC LIMIT 1', [$client['id']]);
+$latestReview = one(CLIENT_SUBMITTED_REVIEWS.' ORDER BY r.review_month DESC LIMIT 1', [$client['id']]);
 
 // Content delivered this month (uploaded = delivered)
 $done=[]; foreach ($reports as $report) if ($report['uploaded_at']) $done[$report['work_type']]=($done[$report['work_type']]??0)+1;
@@ -22,8 +23,8 @@ $contactEmail=trim((string)($contact['email']??''));
 
 $words=array_values(array_filter(preg_split('/\s+/',trim((string)$client['client_name']))?:[]));
 $initials=strtoupper(implode('',array_map(static fn($w)=>mb_substr($w,0,1),array_slice($words,0,2))))?:'?';
-$packageName=client_package_name($client);
-$packageLabel=$client['client_type']==='premium'?'★ '.($packageName?:'Premium').' package':($packageName?:ucfirst(str_replace('-',' ',(string)$client['client_type'])).' package');
+$packageName=client_visible_package($client);
+$packageLabel=$packageName!==''?($client['client_type']==='premium'?'★ ':'').$packageName.' package':'';
 $partnerSince=$client['starting_date']?'Partner since '.date('j M Y',strtotime($client['starting_date'])).' · '.project_age($client['starting_date']):'';
 page_start('Dashboard','client-dashboard.php');
 ?>
@@ -34,7 +35,7 @@ page_start('Dashboard','client-dashboard.php');
             <h1 class="cd-title">Welcome, <?= h($client['client_name']) ?></h1>
             <p class="cd-sub">Your project, payments and work updates — in one place.</p>
             <div class="cd-pills">
-                <span class="cd-pill is-gold"><?= h($packageLabel) ?></span>
+                <?php if ($packageLabel!==''): ?><span class="cd-pill is-gold"><?= h($packageLabel) ?></span><?php endif; ?>
                 <?php if ($partnerSince): ?><span class="cd-pill"><?= h($partnerSince) ?></span><?php endif; ?>
             </div>
         </div>
