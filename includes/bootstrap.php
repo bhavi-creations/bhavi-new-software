@@ -92,7 +92,7 @@ function current_user(): ?array
             if ($user && $user['role']==='employee' && ($feature=page_access_for_request((int)$user['id']))) { $user['real_role']='employee'; $user['access_feature']=$feature; $user['role']='admin'; }
             if (!$user) { revoke_browser_login(); unset($_SESSION['user_id'],$_SESSION['auth_selector'],$_SESSION['auth_fingerprint']); }
             // Managing Director Login 1 / Login 2: each opens only its own pages.
-            if ($user && PHP_SAPI !== 'cli' && ($scope = admin_scope($user)) !== 'full' && !admin_scope_allows($scope, (string) ($_SERVER['SCRIPT_NAME'] ?? ''))) {
+            if ($user && PHP_SAPI !== 'cli' && ($scope = admin_scope($user)) !== 'any' && !admin_scope_allows($scope, (string) ($_SERVER['SCRIPT_NAME'] ?? ''))) {
                 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') { flash('This page is not part of your login (' . ADMIN_SCOPES[$scope] . ').', 'error'); redirect(dashboard_path($user)); }
                 fail(403, 'This page is not part of your login.');
             }

@@ -1,11 +1,13 @@
 <?php
-// Two Managing Director logins:
-//   Login 1 ("records") — only Employee details, Client details, Payments and the Profit & loss report.
-//   Login 2 ("work")    — all the other Managing Director work (tasks, reports, attendance, chat, …).
-// The original Managing Director account stays "full" and sees everything, including the MD logins page.
+// Managing Director logins:
+//   Login 1 ("records") — only Employee details, Client details, Client payments and the Profit & loss report.
+//   Main MD account ("full") — all the remaining Managing Director work, plus the MD logins page
+//                              (to create Login 1 and reset its password). It does not open Login 1's pages.
+//   Login 2 ("work")    — the same remaining work as the main account, without the MD logins page.
+// "any" is not a login: it is an employee using a page given on Employee access (not limited here).
 
 const ADMIN_SCOPES = [
-    'full' => 'Full access',
+    'full' => 'Managing Director (main) · all other work',
     'records' => 'Login 1 · Employees, clients & payments',
     'work' => 'Login 2 · Work',
 ];
@@ -20,7 +22,7 @@ function admin_records_pages(): array
         'add-client.php', 'admin-add-client.php', 'client-profile.php', 'download-all-logos.php',
         // Client payments
         'client-follow-ups.php', 'client-payment-image.php',
-        // Profit & loss report: only Login 1 (not Login 2)
+        // Profit & loss report: only Login 1
         'finance-report.php',
     ];
 }
@@ -41,10 +43,10 @@ function admin_full_only_pages(): array
     return ['md-logins.php', 'setup.php'];
 }
 
-/** Scope of a signed-in admin: full, records or work. Employees using a given page are not limited here. */
+/** Scope of a signed-in admin: full (main), records (Login 1) or work (Login 2); "any" for everyone else. */
 function admin_scope(?array $user): string
 {
-    if (!$user || ($user['role'] ?? '') !== 'admin' || !empty($user['real_role'])) return 'full';
+    if (!$user || ($user['role'] ?? '') !== 'admin' || !empty($user['real_role'])) return 'any';
     $scope = (string) ($user['admin_scope'] ?? 'full');
     return isset(ADMIN_SCOPES[$scope]) ? $scope : 'full';
 }
@@ -52,8 +54,8 @@ function admin_scope(?array $user): string
 function admin_scope_allows(string $scope, string $script): bool
 {
     $script = basename(strtok($script, '?#') ?: '');
-    if ($scope === 'full' || $script === '') return true;
-    if (in_array($script, admin_full_only_pages(), true)) return false;
+    if ($scope === 'any' || $script === '') return true;
+    if (in_array($script, admin_full_only_pages(), true)) return $scope === 'full';
     if (in_array($script, admin_common_pages(), true)) return true;
     $records = in_array($script, admin_records_pages(), true);
     return $scope === 'records' ? $records : !$records;
@@ -68,7 +70,7 @@ function admin_scope_home(string $scope): ?string
 /** Sidebar sections with only the links this login can open (empty sections and repeats removed). */
 function admin_scope_filter_nav(array $nav, string $scope): array
 {
-    if ($scope === 'full') return $nav;
+    if ($scope === 'any') return $nav;
     $seen = [];
     $keep = static function (array $item) use ($scope, &$seen): bool {
         $href = (string) ($item['href'] ?? '');
