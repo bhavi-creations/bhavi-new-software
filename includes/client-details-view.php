@@ -92,6 +92,7 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
     <nav class="pd-section-nav" aria-label="On this page">
         <a href="#ongoing-work"><?= icon('tasks') ?> Ongoing Work</a>
         <a href="#project-package"><?= icon('card') ?> Package</a>
+        <a href="#lead-source-and-quote"><?= icon('document') ?> First meeting &amp; quote</a>
         <a href="#monthly-plan"><?= icon('chart') ?> Monthly plan</a>
         <a href="#meeting-details"><?= icon('calendar') ?> Meetings</a>
         <?php if ($developmentServices): ?><a href="#development-services"><?= icon('code') ?> Development</a><?php endif; ?>
@@ -131,6 +132,11 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
             <?php endif; ?>
         </section>
     </div>
+
+    <?php
+    $intakeForDirector = false;
+    require __DIR__.'/client-intake-summary.php';
+    ?>
 
     <section class="pd-card" id="monthly-plan" aria-labelledby="monthly-plan-heading">
         <div class="pd-card-head">

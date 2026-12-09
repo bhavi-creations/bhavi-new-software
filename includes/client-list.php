@@ -74,20 +74,49 @@ if ($canManageProjects):
     </div>
     <p id="ongoing-client-status" class="muted" role="status" hidden></p>
     <ul id="ongoing-client-results" class="client-project-results" aria-label="Matching clients" hidden></ul>
-    <?php if ($projectClient): ?>
-        <form class="client-project-editor" method="post" action="<?= h($projectPage) ?>?project_client=<?= (int) $projectClient['id'] ?>#ongoing-project">
+    <?php if ($projectClient):
+        $currentWork = (string) $projectClient['ongoing_project'];
+        $editOpen = $currentWork === '' || $error !== null || ($_GET['edit_work'] ?? '') === '1';
+    ?>
+        <div class="client-project-editor">
             <h3><?= h($projectClient['client_name']) ?></h3>
+            <?php if ($currentWork !== ''): ?>
+                <p class="client-project-text" id="current-ongoing-work"><?= h($currentWork) ?></p>
+            <?php endif; ?>
             <?php error_message($error); ?>
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="save_ongoing_project">
-            <input type="hidden" name="project_client" value="<?= (int) $projectClient['id'] ?>">
-            <div class="field">
-                <label for="ongoing-project-text">Work in progress</label>
-                <textarea id="ongoing-project-text" name="ongoing_project" rows="4" maxlength="5000" aria-describedby="ongoing-project-visibility"><?= h($projectDraft ?? $projectClient['ongoing_project']) ?></textarea>
-                <p class="help" id="ongoing-project-visibility">The client can see this update in Project details.</p>
-            </div>
-            <button class="primary" type="submit">Save ongoing work</button>
-        </form>
+            <details class="simple-details"<?= $editOpen ? ' open' : '' ?>>
+                <summary><?= $currentWork === '' ? 'Add ongoing work' : 'Edit ongoing work' ?></summary>
+                <form method="post" action="<?= h($projectPage) ?>?project_client=<?= (int) $projectClient['id'] ?>#ongoing-project">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="save_ongoing_project">
+                    <input type="hidden" name="project_client" value="<?= (int) $projectClient['id'] ?>">
+                    <div class="field">
+                        <label for="ongoing-project-text">Work in progress</label>
+                        <textarea id="ongoing-project-text" name="ongoing_project" rows="4" maxlength="5000" aria-describedby="ongoing-project-visibility"><?= h($projectDraft ?? $currentWork) ?></textarea>
+                        <p class="help" id="ongoing-project-visibility">The client can see this update in Project details.</p>
+                    </div>
+                    <button class="primary" type="submit">Save ongoing work</button>
+                </form>
+            </details>
+        </div>
+    <?php else:
+        $savedWork = array_filter($clients, static fn(array $client): bool => (string) $client['ongoing_project'] !== '');
+    ?>
+        <div class="client-project-saved">
+            <h3>Saved work</h3>
+            <div class="table-scroll"><table>
+                <thead><tr><th>Client</th><th>Work in progress</th></tr></thead>
+                <tbody>
+                    <?php if (!$savedWork) empty_row(2, 'No ongoing work saved yet.'); ?>
+                    <?php foreach ($savedWork as $client): ?>
+                        <tr>
+                            <td><a href="<?= h($projectPage) ?>?project_client=<?= (int) $client['id'] ?>#ongoing-project"><?= h($client['client_name']) ?></a></td>
+                            <td class="wrap"><p class="client-project-text"><?= h($client['ongoing_project']) ?></p></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table></div>
+        </div>
     <?php endif; ?>
 </section>
 <script>
@@ -139,29 +168,11 @@ if ($canManageProjects):
     showMatches();
 })();
 </script>
-<?php endif; ?>
-<?php if ($ongoingWorkOnly): ?>
-    <?php if (!$projectClient):
-        $savedWork = array_filter($clients, static fn(array $client): bool => (string) $client['ongoing_project'] !== '');
-    ?>
-        <section class="panel">
-            <h2>Saved work</h2>
-            <div class="table-scroll"><table>
-                <thead><tr><th>Client</th><th>Work in progress</th></tr></thead>
-                <tbody>
-                    <?php if (!$savedWork) empty_row(2, 'No ongoing work saved yet.'); ?>
-                    <?php foreach ($savedWork as $client): ?>
-                        <tr>
-                            <td><a href="ongoing-work.php?project_client=<?= (int) $client['id'] ?>#ongoing-project"><?= h($client['client_name']) ?></a></td>
-                            <td class="wrap"><div class="client-project-preview"><?= h($client['ongoing_project']) ?></div></td>
-                        </tr>
-                    <?php endforeach; ?>
-                </tbody>
-            </table></div>
-        </section>
-    <?php endif; ?>
-    <?php page_end(); return; ?>
 <?php endif;
+if ($ongoingWorkOnly) {
+    page_end();
+    return;
+}
 $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c ON c.id=a.client_id WHERE c.deleted_at IS NULL AND c.is_active=1 ORDER BY c.client_name,a.asset_type,a.title');
 ?>
 <?php if ($canManageProjects): ?><div class="page-heading"><h1>Projects &amp; Clients</h1></div><?php endif; ?>
@@ -200,7 +211,7 @@ $brandAssets=rows('SELECT a.*,c.client_name FROM brand_assets a JOIN clients c O
                                 <div class="client-project-preview"><?= h($ongoingProject) ?></div>
                             <?php elseif (!$canManageProjects): ?>—<?php endif; ?>
                             <?php if ($canManageProjects): ?>
-                                <a href="add-client.php?project_client=<?= $clientId ?>#ongoing-project" aria-label="<?= $ongoingProject === '' ? 'Add work for ' : 'Edit work for ' ?><?= h($client['client_name']) ?>"><?= $ongoingProject === '' ? '+ Add work' : 'Edit work' ?></a>
+                                <a href="add-client.php?project_client=<?= $clientId ?><?= $ongoingProject === '' ? '' : '&amp;edit_work=1' ?>#ongoing-project" aria-label="<?= $ongoingProject === '' ? 'Add work for ' : 'Edit work for ' ?><?= h($client['client_name']) ?>"><?= $ongoingProject === '' ? '+ Add work' : 'Edit work' ?></a>
                             <?php endif; ?>
                         </td>
                         <td><?= h(money_label($client['remaining_amount'])) ?></td>

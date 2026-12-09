@@ -65,6 +65,10 @@ page_start('Client profile','add-client.php');
         <?php if ($staff): ?><a class="button" href="admin-add-client.php?id=<?= $id ?>">Edit client</a><?php endif; ?>
     </section>
     <div class="client-profile-main">
+        <?php if ($viewer['role'] === 'admin' && empty($viewer['real_role'])):
+            $intakeForDirector = true;
+            require __DIR__.'/includes/client-intake-summary.php';
+        endif; ?>
         <section class="panel" id="meeting-details">
             <div class="panel-heading">
                 <h2>Meeting details</h2>

@@ -1861,6 +1861,28 @@ img[src^="employee-photo.php"] {
 .client-development-list dt,.client-development-list dd{margin:0;font-size:14px;font-weight:700}
 .client-development-list small{display:block;color:var(--muted);font-size:12px;font-weight:500}
 .client-development-list dt,.client-development-list dd{min-width:0;overflow-wrap:anywhere}
+.client-intake-summary {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));
+    gap:10px;
+    margin:0;
+}
+.client-intake-summary > div {
+    min-width:0;
+    padding:11px 13px;
+    border:1px solid var(--border);
+    border-radius:10px;
+    background:#f6f9fd;
+}
+.client-intake-summary .intake-notes {grid-column:1/-1}
+.client-intake-summary dt {color:var(--muted);font-size:12px;font-weight:700}
+.client-intake-summary dd {
+    margin:4px 0 0;
+    font-weight:700;
+    overflow-wrap:anywhere;
+    white-space:pre-wrap;
+}
+.pd-page .client-intake-summary dd {margin-top:4px}
 @media(max-width:900px){.employee-profile-layout,.client-profile-layout{grid-template-columns:minmax(260px,.9fr) minmax(0,1.1fr)}.employee-profile-card,.client-profile-card{position:static}}
 @media(max-width:700px){.record-form .fields,.record-form .repeat-row,.money-summary,.contribution-grid{grid-template-columns:1fr}.money-card{padding:16px}.money-card>strong{font-size:23px}.money-summary{gap:10px}.record-form .form-actions{flex-wrap:wrap}.record-form .form-actions>*{flex:1;text-align:center}.simple-amounts{grid-template-columns:1fr 1fr}}
 @media(max-width:700px){.employee-profile-layout,.client-profile-layout{grid-template-columns:1fr}.employee-profile-photo,.client-profile-photo{width:140px;height:140px}.social-link-row{grid-template-columns:1fr!important}}
@@ -4799,10 +4821,12 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
     outline-offset: -3px;
 }
 
-.client-project-editor {
+.client-project-editor,
+.client-project-saved {
     margin-top: 18px;
     border-top: 1px solid var(--border);
 }
+.client-project-saved .table-scroll {max-height: min(42vh, 340px)}
 
 .client-project-text {
     margin: 0;

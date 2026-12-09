@@ -82,6 +82,51 @@ function client_follow_up_visit(int $clientId): ?array
     return one('SELECT * FROM client_visits WHERE client_id=? ORDER BY initial_visit DESC,id LIMIT 1', [$clientId]);
 }
 
+function client_intake_summary(array $client): array
+{
+    $clientId = (int) $client['id'];
+    $lead = one('SELECT source,referrer_client_id,referrer_employee_id,referrer_name,note FROM client_references WHERE new_client_id=?', [$clientId]);
+    $visit = client_follow_up_visit($clientId);
+    $quote = one('SELECT quoted_price FROM client_follow_ups WHERE client_id=?', [$clientId]);
+    $source = $lead['source'] ?? '';
+    if ($source === '' && $lead) {
+        $source = match (true) {
+            !empty($lead['referrer_client_id']) => 'client',
+            !empty($lead['referrer_employee_id']) => 'marketing',
+            $lead['referrer_name'] !== '' => 'reference',
+            default => '',
+        };
+    }
+
+    $fields = ['Lead source' => CLIENT_LEAD_SOURCES[$source] ?? ''];
+    $referrerLabel = match ($source) {
+        'client' => 'Referring client',
+        'reference' => 'Reference name',
+        'marketing' => 'Marketing person',
+        default => null,
+    };
+    if ($referrerLabel !== null) {
+        $fields[$referrerLabel] = $lead['referrer_name'] ?? '';
+    }
+
+    $dateLabel = static fn(?string $date): string => $date ? date('j M Y', strtotime($date)) : '';
+    $visitedOn = $visit['visited_on'] ?? null;
+    $meetingOn = $visit['meeting_on'] ?? null;
+    $agreedPrice = client_package_amount($client);
+    $fields += [
+        'Quoted package price' => isset($quote['quoted_price']) ? rupees_label($quote['quoted_price']) : '',
+        'Agreed package price' => $agreedPrice > 0 ? rupees_label($agreedPrice) : '',
+        'Date client asked us to come' => $dateLabel($visit['requested_on'] ?? null),
+        'Date we visited' => $dateLabel($visitedOn),
+        'First meeting' => $meetingOn !== $visitedOn ? $dateLabel($meetingOn) : '',
+        'Team member who attended' => $visit['employee_name'] ?? '',
+        'Visitor name (manual entry)' => $visit['visitor_name'] ?? '',
+        'Lead notes' => $lead['note'] ?? '',
+    ];
+
+    return array_filter($fields, static fn(string $value): bool => $value !== '');
+}
+
 /** Saves the main visit while the caller holds the client row lock. */
 function client_save_follow_up_visit(int $clientId): void
 {

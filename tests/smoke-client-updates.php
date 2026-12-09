@@ -587,6 +587,7 @@ One more thing", 'one notification per chat, showing the latest messages');
         'services'=>['newsletter','ai_seo'],
         'lead_source'=>'client', 'referrer_client_id'=>(string)$kc, 'intake_requested_on'=>date('Y-m-d', strtotime('-2 days')),
         'intake_visited_on'=>date('Y-m-d', strtotime('-1 day')), 'intake_employee_id'=>(string)$ravi, 'intake_visitor_name'=>'Guest Visitor',
+        'lead_note'=>'Lead handoff <internal>', 'login_username'=>'design-client', 'login_password'=>'Secret123!',
         'design_fonts'=>'Poppins', 'design_colors'=>'#223344 and #ffeeaa', 'intro_notes'=>'Use animated logo', 'outro_notes'=>'End card',
         'design_rules'=>'Keep captions in Telugu', 'team_notes'=>'Private-only team note',
     ];
@@ -597,6 +598,24 @@ One more thing", 'one notification per chat, showing the latest messages');
         (int) val('SELECT referrer_client_id FROM client_references WHERE new_client_id=?', [$designId]) === $kc &&
         val('SELECT visitor_name FROM client_visits WHERE client_id=? AND initial_visit=1', [$designId]) === 'Guest Visitor',
         'intake links the referral, visit and both prices to the client');
+    $designBrowser = new B($base); $designBrowser->login('design-client', 'Secret123!');
+    $directorIntake = $admin->req('client-profile.php?id='.$designId)['body'];
+    $clientIntake = $designBrowser->req('client-details.php?id='.$kc)['body'];
+    $intakeHeading = 'Lead source, first meeting &amp; quote';
+    ok(str_contains($directorIntake, $intakeHeading) && str_contains($clientIntake, $intakeHeading) &&
+        str_contains($directorIntake, 'admin-add-client.php?id='.$designId.'#client-intake') &&
+        str_contains($clientIntake, 'href="#lead-source-and-quote"') &&
+        str_contains($clientIntake, '<dd>Client</dd>') && str_contains($clientIntake, '<dd>Ravi Kumar</dd>') &&
+        str_contains($clientIntake, '<dd>Guest Visitor</dd>') && str_contains($clientIntake, '<dd>Kiran Foods</dd>') &&
+        str_contains($clientIntake, date('j M Y', strtotime($intake['intake_requested_on']))) &&
+        str_contains($clientIntake, date('j M Y', strtotime($intake['intake_visited_on']))) &&
+        str_contains($clientIntake, '<dd>₹35,000</dd>') && str_contains($clientIntake, '<dd>₹28,000.50</dd>') &&
+        str_contains($directorIntake, '<dd>Kiran Foods</dd>') && str_contains($directorIntake, 'Lead handoff &lt;internal&gt;') &&
+        str_contains($clientIntake, 'Lead handoff &lt;internal&gt;') && !str_contains($clientIntake, 'Private-only team note'),
+        'Add Client’s lead source, referral, meeting attendees, dates, prices and lead notes are visible in both profiles');
+    $otherIntake = $client->req('client-details.php?id='.$designId)['body'];
+    ok(!str_contains($otherIntake, '<dd>₹35,000</dd>') && !str_contains($otherIntake, 'Lead handoff'),
+        'signing in as another client does not expose the selected client’s intake');
     $empDetails = $emp->req('employee-client-details.php?id=' . $designId)['body'];
     ok(str_contains($empDetails,'Poppins') && str_contains($empDetails,'14 River Road') && str_contains($empDetails,'Keep captions in Telugu') &&
         !str_contains($empDetails,'Private-only team note') && !str_contains($empDetails,'Guest Visitor'),
@@ -825,11 +844,15 @@ One more thing", 'one notification per chat, showing the latest messages');
         val('SELECT ongoing_project FROM clients WHERE id=?', [$designId]) === $ongoing['ongoing_project'],
         'Managing Director saves the selected client’s ongoing work');
     $managerList = $mgr->req($ongoingPath)['body'];
-    ok(str_contains($admin->req('add-client.php')['body'], 'class="client-project-preview">Newsletter draft ready.') &&
-        str_contains($admin->req($ongoingPath)['body'], '>Newsletter draft ready.') &&
+    $projectsWithWork = $admin->req('add-client.php')['body'];
+    $selectedProject = $admin->req($ongoingPath)['body'];
+    ok(preg_match('~<section[^>]*id="ongoing-project"[^>]*>.*?<p class="client-project-text">Newsletter draft ready\.\s+AI-SEO audit &lt;in progress&gt;\.</p>.*?</section>~s', $projectsWithWork) &&
+        str_contains($selectedProject, 'id="current-ongoing-work">Newsletter draft ready.') &&
+        str_contains($projectsWithWork, 'href="'.$ongoingPath.'&amp;edit_work=1#ongoing-project"') &&
+        str_contains($admin->req($ongoingPath.'&edit_work=1')['body'], '<details class="simple-details" open>') &&
         str_contains($admin->req('client-profile.php?id='.$designId)['body'], 'AI-SEO audit &lt;in progress&gt;.') &&
         str_contains($managerList, 'Newsletter draft ready') && !str_contains($managerList, 'name="ongoing_project"'),
-        'saved work appears in Projects & Clients and the client profile, with editing reserved for the Managing Director');
+        'Projects & Clients shows saved work at the top and opens the selected client’s editor from the Edit work link');
     $clientProject = ['project_client'=>(string) $kc, 'ongoing_project'=>'Kiran campaign <in progress>.'] + $ongoing;
     ok($admin->post('add-client.php?project_client='.$kc, $clientProject)['status'] === 303 &&
         str_contains($client->req('client-details.php')['body'], 'Kiran campaign &lt;in progress&gt;.') &&
@@ -841,15 +864,15 @@ One more thing", 'one notification per chat, showing the latest messages');
     $selectedWork = $admin->req($savedWorkPath)['body'];
     ok(str_contains($savedWork, '<h1 id="ongoing-work-heading">Ongoing Work</h1>') &&
         str_contains($savedWork, 'href="'.$savedWorkPath.'#ongoing-project"') &&
-        str_contains($savedWork, 'class="client-project-preview">Newsletter draft ready.') &&
-        str_contains($savedWork, 'class="client-project-preview">Kiran campaign') &&
+        str_contains($savedWork, 'class="client-project-text">Newsletter draft ready.') &&
+        str_contains($savedWork, 'class="client-project-text">Kiran campaign') &&
         preg_match('~<textarea id="ongoing-project-text"[^>]*>Newsletter draft ready\.\s+AI-SEO audit &lt;in progress&gt;\.</textarea>~', $selectedWork) &&
         $mgr->req($savedWorkPage)['status'] === 403,
         'the sidebar page lists saved work and opens the selected client’s full update for the Managing Director');
     $sidebarUpdate = 'Newsletter update from Ongoing Work';
     $result = $admin->post($savedWorkPath, ['ongoing_project'=>$sidebarUpdate] + $ongoing);
     ok($result['status'] === 303 && $result['headers']['location'] === $savedWorkPath.'#ongoing-project' &&
-        str_contains($admin->req($ongoingPath)['body'], '>'.$sidebarUpdate.'</textarea>'),
+        str_contains($admin->req($ongoingPath)['body'], 'id="current-ongoing-work">'.$sidebarUpdate.'</p>'),
         'saving in the sidebar page reopens the client and updates the work in Projects & Clients as well');
     ok($emp->post($ongoingPath, $ongoing)['status'] === 403 && $mgr->post($ongoingPath, $ongoing)['status'] === 403 &&
         $admin->post($ongoingPath, ['ongoing_project'=>str_repeat('x', 5001)] + $ongoing)['status'] === 200 &&
