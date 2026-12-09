@@ -5692,8 +5692,8 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 /* Client categories (Add / Edit client): chips, per-category cards, item rows, printing money, status remark */
 .cl-client-category{min-inline-size:0;margin:0;padding:0;border:0}
 .cl-client-category legend{margin-bottom:4px;font-size:13px;font-weight:700;color:var(--emp-ink)}
-.cl-category-chips{margin-top:10px}
-.cl-category-chips span{padding:11px 18px;font-size:13.5px}
+.cl-category-chips{margin-top:10px;column-gap:14px;row-gap:12px}
+.cl-category-chips span{padding:11px 18px;font-size:13.5px;white-space:nowrap}
 .cl-plain-fieldset{min-inline-size:0;margin:0;padding:0;border:0}
 .cl-page [data-cl-cats][hidden],.cl-page [data-cl-other-type][hidden]{display:none!important}
 .cl-item-head,.cl-item-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.4fr) 32px;gap:10px;align-items:start}

@@ -160,7 +160,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $entries = client_billing_entries_input($_POST['billing_entries'] ?? []);
             $extra['billing_entries'] = $entries ? json_encode($entries, JSON_THROW_ON_ERROR) : null;
         }
-        $total=money_cents($_POST['payment_total']??$_POST['payment_total_quote']??($record['payment_total']??'0'));
+        $totalInput=$_POST['payment_total']??$_POST['payment_total_quote']??($record['payment_total']??'0');
+        if ($totalInput==='') $totalInput='0';
+        $total=money_cents($totalInput);
         $extra['payment_total']=decimal_money($total);
         $payments=$websiteMode?[]:($_POST['payments']??[]); $newPayments=[];
         if (!is_array($payments) || count($payments)>100) throw new InvalidArgumentException('Add up to 100 payments at a time.');
@@ -236,8 +238,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
         }
         if (isset($_POST['client_intake'])) client_save_intake($id,$name,$extra['phone'],(int) $user['id']);
-        if (array_intersect(['branding', 'digital_marketing'], $categories)) {
-            foreach (['intro','outro'] as $type) client_upload_design_video($id,(int) $user['id'],$type,$savedDesignFiles);
+        if (array_intersect(['branding','digital_marketing','printing','other'],$categories)) {
+            client_upload_design_video($id,(int) $user['id'],'intro',$savedDesignFiles);
         }
         db()->commit();
         flash('Client saved.'.(($_POST['after']??'')==='project'?' Now assign the first task for this client.':'')); redirect(($_POST['after']??'')==='project'?'manager-assign-work.php':'add-client.php');
@@ -271,10 +273,9 @@ $selectedServices=$formPosted?(array)($_POST['services']??[]):explode(',',(strin
 $marketingServices=array_diff_key(CLIENT_SERVICES,array_flip(array_values(CLIENT_CATEGORY_SERVICE_TAGS)));
 $clientStatus=$value('client_status','active'); if (!is_string($clientStatus) || !isset(CLIENT_STATUSES[$clientStatus])) $clientStatus='active';
 $clientPurpose=(string)$value('client_purpose','project'); if (!in_array($clientPurpose,['project','quotation'],true)) $clientPurpose='project';
-$billingHidden=$clientPurpose==='quotation' && $selectedCategories===['digital_marketing'];
 $mainBilling = [
     'starting_date'=>$value('starting_date'), 'billing_status'=>$value('billing_status'),
-    'amount'=>$value('payment_total_quote',$value('payment_total','0.00')), 'team_notes'=>$value('team_notes'),
+    'amount'=>$value('payment_total',$value('payment_total_quote','0.00')), 'team_notes'=>$value('team_notes'),
 ];
 $billingDraft = isset($_POST['client_billing_entries'])
     ? ($_POST['billing_entries'] ?? [])
@@ -352,8 +353,10 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
             <label data-client-lead-source="client"<?= $leadSource==='client'?'':' hidden' ?>>Referring client<select name="referrer_client_id"><option value="">Choose an existing client</option><?= options($referringClients,'client_name',$value('referrer_client_id',$savedReference['referrer_client_id']??'')) ?></select></label>
             <label data-client-lead-source="reference"<?= $leadSource==='reference'?'':' hidden' ?>>Reference name<input name="referrer_name" maxlength="150" value="<?= h(is_string($referenceName)?$referenceName:'') ?>"></label>
             <label data-client-lead-source="marketing"<?= $leadSource==='marketing'?'':' hidden' ?>>Marketing person<select name="referrer_employee_id"><option value=""><?= $marketingTeam?'Choose a marketing employee':'No marketing employees available' ?></option><?= options($marketingTeam,'full_name',$value('referrer_employee_id',$savedReference['referrer_employee_id']??'')) ?></select></label>
-            <label>Quoted package price (₹)<input type="number" name="quoted_price" min="0" max="9999999999.99" step="0.01" value="<?= h($value('quoted_price',$savedQuote['quoted_price']??'')) ?>"></label>
-            <label data-client-quote-price<?= $billingHidden?'':' hidden' ?>>Client agreed package price (₹)<input type="number" name="payment_total_quote" min="0" max="9999999999.99" step="0.01" value="<?= h($value('payment_total_quote',$value('payment_total','0.00'))) ?>"<?= $billingHidden?'':' disabled' ?>></label>
+            <div class="emp-grid emp-full cl-intake-prices">
+                <label>Quoted package price (₹)<input type="number" name="quoted_price" min="0" max="9999999999.99" step="0.01" value="<?= h($value('quoted_price',$savedQuote['quoted_price']??'')) ?>"></label>
+                <label>Client agreed package price (₹)<input type="number" id="payment_total_quote" name="payment_total_quote" min="0" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($value('payment_total_quote',$value('payment_total','0.00'))) ?>"><small>This matches the amount in Billing.</small></label>
+            </div>
             <label>Date client asked us to come<input type="date" name="intake_requested_on" value="<?= h($value('intake_requested_on',$initialVisit['requested_on']??'')) ?>"></label>
             <label>Date we visited<input type="date" name="intake_visited_on" value="<?= h($value('intake_visited_on',$initialVisit['visited_on']??'')) ?>"></label>
             <label>Who went to the meeting?<select name="intake_employee_id"><option value="">Choose a team member</option>
@@ -524,24 +527,22 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </fieldset>
     </section>
     <?php endforeach; ?>
-    <section class="emp-card" id="design-guidelines" data-cl-cats="branding digital_marketing"<?= array_intersect(['branding','digital_marketing'],$selectedCategories)?'':' hidden' ?>>
+    <section class="emp-card" id="design-guidelines" data-cl-cats="branding digital_marketing printing other"<?= array_intersect(['branding','digital_marketing','printing','other'],$selectedCategories)?'':' hidden' ?>>
         <h3>Design guidelines</h3>
         <p class="emp-card-sub">Employees can view these guidelines and download the brand files.</p>
-        <div class="emp-grid">
+        <fieldset class="emp-grid cl-plain-fieldset"<?= array_intersect(['branding','digital_marketing','printing','other'],$selectedCategories)?'':' disabled' ?>>
             <?php foreach (CLIENT_DESIGN_FIELDS as $key=>[$label,$limit]): ?>
                 <label<?= $key==='design_rules'?' class="emp-full"':'' ?>><?= h($label) ?><textarea name="<?= h($key) ?>" rows="2" maxlength="<?= $limit ?>"><?= h($value($key)) ?></textarea></label>
             <?php endforeach; ?>
-            <?php foreach (['intro','outro'] as $type): ?>
-                <label><?= ucfirst($type) ?> video<input type="file" name="design_<?= $type ?>" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm">
-                    <?php if (isset($designAssets[$type])): ?><a href="download-asset.php?id=<?= (int) $designAssets[$type]['id'] ?>">Download <?= h($designAssets[$type]['original_file_name']) ?></a><?php endif; ?>
-                </label>
-            <?php endforeach; ?>
-        </div>
+            <label>Intro video<input type="file" name="design_intro" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm">
+                <?php if (isset($designAssets['intro'])): ?><a href="download-asset.php?id=<?= (int) $designAssets['intro']['id'] ?>">Download <?= h($designAssets['intro']['original_file_name']) ?></a><?php endif; ?>
+            </label>
+        </fieldset>
     </section>
 
-    <section class="emp-card" data-client-billing<?= $billingHidden?' hidden':'' ?>><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
-        <?php render_client_billing_fields($mainBilling, '', $clientPurpose === 'project'); ?>
-        <fieldset class="cl-billing-extras" data-billing-extras<?= $billingHidden?' disabled':'' ?>>
+    <section class="emp-card" data-client-billing><h3>Billing</h3><p class="emp-card-sub">When the project started and how the client pays</p>
+        <?php render_client_billing_fields($mainBilling, '', $clientPurpose === 'project', $websiteCategory || $clientPurpose === 'project'); ?>
+        <fieldset class="cl-billing-extras" data-billing-extras>
             <div data-billing-entries>
                 <?php foreach ($billingEntries as $index=>$entry) render_client_billing_fields($entry, 'billing_entries['.$index.']'); ?>
             </div>
@@ -551,7 +552,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </fieldset>
     </section>
 
-    <section class="emp-card" data-client-login<?= $billingHidden?' hidden':'' ?>>
+    <section class="emp-card" data-client-login>
         <h3>Client login</h3>
         <?php if ($login && $user['role']==='admin'): ?>
             <details class="simple-details"><summary>View saved login credentials</summary><dl class="details-list"><dt>Username</dt><dd><?= h($login['username']) ?></dd><dt>Password</dt><dd><?= h(credential_decrypt($login['credential_cipher'])?:'Not recoverable. Set a new password below.') ?></dd></dl></details>
@@ -688,7 +689,6 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     var normalSections = form.querySelectorAll('[data-normal-only]');
     var projectRequired = form.querySelectorAll('[data-project-only] [required]');
     var billing = form.querySelector('[data-client-billing]');
-    var billingExtras = billing.querySelector('[data-billing-extras]');
     var billingEntries = billing.querySelector('[data-billing-entries]');
     var billingTemplate = billing.querySelector('[data-billing-entry-template]');
     var nextBillingIndex = billingEntries.children.length;
@@ -706,8 +706,8 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         if (remove) remove.closest('[data-billing-entry]').remove();
     });
     var paymentTotal = form.elements.payment_total;
-    var quotePrice = form.querySelector('[data-client-quote-price]');
-    var quoteAmount = quotePrice.querySelector('input');
+    var quoteAmount = form.elements.payment_total_quote;
+    quoteAmount.value = paymentTotal.value;
     var leadSource = form.elements.lead_source;
     function updateLeadSource() {
         form.querySelectorAll('[data-client-lead-source]').forEach(function (field) {
@@ -738,11 +738,8 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         var cents = 0;
         form.querySelectorAll('[data-cl-amount]:enabled').forEach(function (field) { cents += Math.round((Number(field.value) || 0) * 100); });
         var total = cents <= 999999999999 ? (cents / 100).toFixed(2) : '';
-        if (paymentTotal.value !== total) {
-            paymentTotal.value = total;
-            quoteAmount.value = total;
-            paymentTotal.dispatchEvent(new Event('change', {bubbles: true}));
-        }
+        if (paymentTotal.value !== total) { paymentTotal.value = total; paymentTotal.dispatchEvent(new Event('change', {bubbles: true})); }
+        quoteAmount.value = paymentTotal.value;
     }
     // Printing: client paid / still to receive / we paid / still to pay / profit.
     function updatePrinting() {
@@ -811,19 +808,8 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         projectRequired.forEach(function (control) { control.required = marketing && isProject; });
         meetingNeedsTime();
         updatePaymentHistory();
-        var wasBillingHidden = billing.hidden;
-        billing.hidden = !isProject && list.length === 1 && marketing;
-        if (wasBillingHidden !== billing.hidden) {
-            if (billing.hidden) quoteAmount.value = paymentTotal.value;
-            else paymentTotal.value = quoteAmount.value;
-        }
-        quotePrice.hidden = !billing.hidden;
-        quoteAmount.disabled = !billing.hidden;
-        paymentTotal.disabled = billing.hidden;
-        billingExtras.disabled = billing.hidden;
-        form.querySelector('[data-client-login]').hidden = billing.hidden;
         form.elements.starting_date.required = isProject;
-        paymentTotal.required = !billing.hidden;
+        paymentTotal.required = !marketing || isProject;
         normalBoxes.forEach(function (box) { box.disabled = !marketing; });
         normalBoxes[0].setCustomValidity(marketing && isProject && !normalBoxes.some(function (box) { return box.checked; }) ? 'Select at least one digital marketing service.' : '');
         catBoxes[0].setCustomValidity(list.length ? '' : 'Choose at least one client category.');
@@ -843,9 +829,11 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         catBoxes.filter(function (b) { return b.checked; }).forEach(function (cb) { var s = document.createElement('span'); s.textContent = cb.nextElementSibling.textContent; tags.appendChild(s); });
     }
     form.addEventListener('input', function (event) {
-        if (event.target === paymentTotal || event.target === quoteAmount) autoBilling = false;
-        if (event.target === paymentTotal) quoteAmount.value = paymentTotal.value;
-        if (event.target === quoteAmount) paymentTotal.value = quoteAmount.value;
+        if (event.target === paymentTotal || event.target === quoteAmount) {
+            autoBilling = false;
+            if (event.target === quoteAmount) paymentTotal.value = quoteAmount.value;
+            else quoteAmount.value = paymentTotal.value;
+        }
         if (event.target.hasAttribute('data-cl-amount')) updateTotal();
         if (event.target.hasAttribute('data-cl-print')) updatePrinting();
         if (event.target.closest('[data-cl-ads]')) updateAds();

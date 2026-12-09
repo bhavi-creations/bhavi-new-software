@@ -66,7 +66,16 @@ function client_categories(array $client): array
     if ($saved) return $saved;
     if (empty($client['id'])) return [];
     $development = array_keys(client_development_services($client));
-    return $development ?: ['digital_marketing'];
+    if ($development) return $development;
+    $legacyServices = explode(',', (string) ($client['services'] ?? ''));
+    $inferred = [];
+    if (in_array('website', $legacyServices, true)) $inferred[] = 'website';
+    if (in_array('software_app', $legacyServices, true)) $inferred[] = 'mobile_app';
+    if (in_array('printing', $legacyServices, true)) $inferred[] = 'printing';
+    $items = client_json($client['service_items'] ?? null);
+    if (!empty($items['branding'])) $inferred[] = 'branding';
+    if (!empty($items['other'])) $inferred[] = 'other';
+    return $inferred ?: ['digital_marketing'];
 }
 
 function client_categories_input($posted): array
@@ -329,12 +338,19 @@ function client_services_details(array $client, bool $showMoney): void
     $printing = client_printing($client);
     $guidelines = client_guidelines($client);
     $hasPrinting = in_array('printing', $categories, true) && ($printing['work'] !== '' || $printing['budget'] !== '0.00' || $printing['received'] || $printing['paid']);
+    $serviceKeys = array_values(array_intersect(explode(',', (string) ($client['services'] ?? '')), array_keys(CLIENT_SERVICES)));
+    $marketingServices = array_intersect_key(CLIENT_SERVICES, array_flip(array_values($serviceKeys)));
+    $marketingServices = array_diff_key($marketingServices, array_flip(array_values(CLIENT_CATEGORY_SERVICE_TAGS)));
     if (!$categories) return;
     ?>
     <section class="panel cs-view">
         <h2>Client categories</h2>
         <p class="cs-chips"><?php foreach ($categories as $key): ?><span><?= h(CLIENT_CATEGORIES[$key]) ?></span><?php endforeach; ?></p>
         <?php if (!empty($client['status_remark'])): ?><p><strong>Status remark:</strong> <?= nl2br(h($client['status_remark'])) ?></p><?php endif; ?>
+        <?php if (in_array('digital_marketing', $categories, true) && $marketingServices): ?>
+            <h3>Digital marketing services</h3>
+            <ul><?php foreach ($marketingServices as $label): ?><li><?= h($label) ?></li><?php endforeach; ?></ul>
+        <?php endif; ?>
         <?php foreach (['branding' => 'Branding items', 'other' => 'Other items'] as $group => $title): if (!in_array($group, $categories, true) || !$items[$group]) continue; ?>
             <h3><?= h($title) ?></h3>
             <div class="table-scroll"><table><thead><tr><th>Item</th><?php if ($showMoney): ?><th>Price</th><?php endif; ?><th>Remark</th></tr></thead><tbody>

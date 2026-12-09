@@ -42,6 +42,10 @@ function cdv_platform(string $name, string $url): array
 }
 
 $cdName=(string)$client['client_name'];
+$cdCategories=client_categories($client);
+$cdIsMarketing=in_array('digital_marketing',$cdCategories,true);
+$cdHasWebsite=in_array('website',$cdCategories,true);
+$cdHasAccounts=$cdIsMarketing || $cdHasWebsite;
 $cdInitials=strtoupper(implode('',array_map(static fn($w)=>mb_substr($w,0,1),array_slice(preg_split('/\s+/',trim(preg_replace('/[^\p{L}\p{N}\s]/u',' ',$cdName)))?:[],0,2)))) ?: 'B';
 $cdPackage=client_visible_package($client);
 $cdFacts=[
@@ -94,10 +98,10 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
         <a href="#ongoing-work"><?= icon('tasks') ?> Ongoing Work</a>
         <a href="#project-package"><?= icon('card') ?> Package</a>
         <a href="#lead-source-and-quote"><?= icon('document') ?> First meeting &amp; quote</a>
-        <a href="#monthly-plan"><?= icon('chart') ?> Monthly plan</a>
-        <a href="#meeting-details"><?= icon('calendar') ?> Meetings</a>
+        <?php if ($cdIsMarketing): ?><a href="#monthly-plan"><?= icon('chart') ?> Monthly plan</a>
+        <a href="#meeting-details"><?= icon('calendar') ?> Meetings</a><?php endif; ?>
         <?php if ($developmentServices): ?><a href="#development-services"><?= icon('code') ?> Development</a><?php endif; ?>
-        <a href="#project-accounts"><?= icon('lock') ?> Accounts</a>
+        <?php if ($cdHasAccounts): ?><a href="#project-accounts"><?= icon('lock') ?> Accounts</a><?php endif; ?>
     </nav>
 
     <div class="pd-overview">
@@ -125,6 +129,16 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
                 <div><dt>Paid</dt><dd><?= h(rupees_label($cdPaid)) ?></dd></div>
                 <div class="<?= $cdBalance > 0 ? 'is-due' : '' ?>"><dt>Balance due</dt><dd><?= h(rupees_label($cdBalance)) ?></dd></div>
             </dl>
+            <?php
+            $cdBillingRows = [['starting_date'=>$client['starting_date'],'billing_status'=>$client['billing_status'],'amount'=>$client['payment_total']]];
+            $cdSavedBillingRows = json_decode((string)($client['billing_entries']??''),true);
+            if (is_array($cdSavedBillingRows)) $cdBillingRows = array_merge($cdBillingRows,array_values(array_filter($cdSavedBillingRows,'is_array')));
+            ?>
+            <div class="table-scroll"><table><thead><tr><th>Date</th><th>Billing status</th><th>Amount</th></tr></thead><tbody>
+                <?php foreach ($cdBillingRows as $billingRow): ?>
+                    <tr><td><?= h($billingRow['starting_date']??'—') ?></td><td><?= h(CLIENT_BILLING_STATUSES[$billingRow['billing_status']??'']??'—') ?></td><td><?= isset($billingRow['amount']) && $billingRow['amount']!=='' && $billingRow['amount']!==null ? h(money_label($billingRow['amount'])) : '—' ?></td></tr>
+                <?php endforeach; ?>
+            </tbody></table></div>
             <?php if ($cdAmount > 0): ?>
                 <div class="pd-payment-progress">
                     <progress value="<?= $cdPaidPercent ?>" max="100" aria-label="Payment progress"></progress>
@@ -138,8 +152,10 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
     $intakeForDirector = false;
     require __DIR__.'/client-intake-summary.php';
     ?>
+    <?php if (array_intersect(['branding','digital_marketing','printing','other'],$cdCategories)) client_design_details($client); ?>
+    <?php client_services_details($client,false); ?>
 
-    <section class="pd-card" id="monthly-plan" aria-labelledby="monthly-plan-heading">
+    <?php if ($cdIsMarketing): ?><section class="pd-card" id="monthly-plan" aria-labelledby="monthly-plan-heading">
         <div class="pd-card-head">
             <h2 id="monthly-plan-heading"><?= icon('chart') ?> Your monthly plan</h2>
             <a href="client-reports.php">See this month’s progress <span aria-hidden="true">→</span></a>
@@ -155,9 +171,9 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
         <?php if ($cdNote !== ''): ?>
             <div class="pd-note"><strong>Notes from Bhavi</strong><p><?= nl2br(h($cdNote)) ?></p></div>
         <?php endif; ?>
-    </section>
+    </section><?php endif; ?>
 
-    <section class="pd-card pd-meetings" id="meeting-details" aria-labelledby="meeting-details-heading">
+    <?php if ($cdIsMarketing): ?><section class="pd-card pd-meetings" id="meeting-details" aria-labelledby="meeting-details-heading">
         <div class="pd-card-head">
             <h2 id="meeting-details-heading"><?= icon('calendar') ?> Meeting details</h2>
             <a href="client-monthly-meeting.php">Monthly meeting <span aria-hidden="true">→</span></a>
@@ -168,7 +184,7 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
             <h3>Extra meetings</h3>
             <?php extra_meeting_history((int) $client['id'], false); ?>
         </div>
-    </section>
+    </section><?php endif; ?>
 
     <?php if ($developmentServices): ?>
         <section class="pd-card" id="development-services" aria-labelledby="development-services-heading">
@@ -177,23 +193,23 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
         </section>
     <?php endif; ?>
 
-    <section class="pd-card" id="project-accounts" aria-labelledby="project-accounts-heading">
+    <?php if ($cdHasAccounts): ?><section class="pd-card" id="project-accounts" aria-labelledby="project-accounts-heading">
         <div class="pd-card-head">
-            <h2 id="project-accounts-heading"><?= icon('lock') ?> Website &amp; social accounts</h2>
+            <h2 id="project-accounts-heading"><?= icon('lock') ?><?= $cdHasWebsite && $cdIsMarketing ? ' Website &amp; marketing accounts' : ($cdHasWebsite ? ' Website details' : ' Marketing accounts') ?></h2>
             <?php if ($cdHasSecrets): ?><span class="pd-lock"><?= icon('key') ?> Confirm your login to view passwords</span><?php endif; ?>
         </div>
         <div class="pd-accounts">
-            <?php if ($client['website_url']): $url=cdv_safe_url($client['website_url']); $host=preg_replace('/^www\./','',(string)parse_url($client['website_url'],PHP_URL_HOST)) ?: $client['website_url']; ?>
+            <?php if ($cdHasWebsite && $client['website_url']): $url=cdv_safe_url($client['website_url']); $host=preg_replace('/^www\./','',(string)parse_url($client['website_url'],PHP_URL_HOST)) ?: $client['website_url']; ?>
                 <article class="pd-acc">
                     <div class="pd-acc-head"><span class="pd-badge is-web">WEB</span><span class="pd-acc-name"><strong>Website</strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer"><?= h($host) ?> ↗</a><?php else: ?><small><?= h($client['website_url']) ?></small><?php endif; ?></span></div>
                 </article>
             <?php endif; ?>
-            <?php if ($client['gmb_url']): $url=cdv_safe_url($client['gmb_url']); ?>
+            <?php if ($cdIsMarketing && $client['gmb_url']): $url=cdv_safe_url($client['gmb_url']); ?>
                 <article class="pd-acc">
                     <div class="pd-acc-head"><span class="pd-badge is-gbp">GBP</span><span class="pd-acc-name"><strong>Google Business Profile</strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer">Open on Google Maps ↗</a><?php else: ?><small><?= h($client['gmb_url']) ?></small><?php endif; ?></span></div>
                 </article>
             <?php endif; ?>
-            <?php foreach ($socialLinks as $link): [$key,$short,$label,$handle,$isPost]=cdv_platform((string)$link['platform_name'],(string)$link['url']); $url=cdv_safe_url((string)$link['url']); ?>
+            <?php foreach (($cdIsMarketing ? $socialLinks : []) as $link): [$key,$short,$label,$handle,$isPost]=cdv_platform((string)$link['platform_name'],(string)$link['url']); $url=cdv_safe_url((string)$link['url']); ?>
                 <article class="pd-acc">
                     <div class="pd-acc-head"><span class="pd-badge is-<?= h($key) ?>"><?= h($short) ?></span><span class="pd-acc-name"><strong><?= h($label) ?></strong><?php if ($url): ?><a href="<?= h($url) ?>" target="_blank" rel="noopener noreferrer"><?= h($handle) ?> ↗</a><?php elseif ($link['url']): ?><small><?= h($link['url']) ?></small><?php endif; ?></span></div>
                     <?php if (($link['username']??'')!=='' || !empty($link['password_cipher'])): ?>
@@ -205,9 +221,9 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
                     <?php if ($isPost): ?><p class="pd-warn">Link points to a post, not your page</p><?php endif; ?>
                 </article>
             <?php endforeach; ?>
-            <?php if (!$client['website_url'] && !$client['gmb_url'] && !$socialLinks): ?><p class="pd-empty">No accounts saved yet. Use “Request a change to details” to send them to us.</p><?php endif; ?>
+            <?php if ((!$cdHasWebsite || !$client['website_url']) && (!$cdIsMarketing || (!$client['gmb_url'] && !$socialLinks))): ?><p class="pd-empty">No accounts saved yet. Use “Request a change to details” to send them to us.</p><?php endif; ?>
         </div>
-    </section>
+    </section><?php endif; ?>
 </div>
 
 <dialog class="pd-dialog" data-pd-dialog aria-labelledby="pd-dialog-title">
