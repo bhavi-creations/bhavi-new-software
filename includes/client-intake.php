@@ -1,12 +1,13 @@
 <?php
 require_once __DIR__.'/finance.php';
+require_once __DIR__.'/employee-marketing.php';
 
 const CLIENT_FOLLOW_UP_LEAD_SOURCES = ['client'=>'Client', 'justdial'=>'Justdial', 'reference'=>'Reference', 'walk_in'=>'Walk-in', 'marketing'=>'Marketing person'];
 const CLIENT_LEAD_SOURCES = CLIENT_FOLLOW_UP_LEAD_SOURCES + ['other'=>'Other'];
 
 function client_marketing_team(): array
 {
-    $team = rows("SELECT u.id,u.full_name,ep.marketing_target_leads,ep.marketing_target_amount,
+    $team = rows("SELECT u.id,u.full_name,ep.marketing_target_leads,ep.marketing_target_amount,ep.marketing_allowance_amount,ep.marketing_extra_fields,
         (SELECT sh.amount FROM employee_salary_history sh WHERE sh.employee_id=u.id AND sh.effective_from<=CURDATE()
             AND (sh.effective_to IS NULL OR sh.effective_to>=CURDATE()) ORDER BY sh.effective_from DESC LIMIT 1) AS current_salary
         FROM users u JOIN employee_profiles ep ON ep.user_id=u.id JOIN departments d ON d.id=ep.department_id
@@ -18,6 +19,8 @@ function client_marketing_team(): array
         if ($employee['current_salary']!==null) $details[]='Salary '.rupees_label($employee['current_salary']);
         if (!empty($employee['marketing_target_leads'])) $details[]=(int)$employee['marketing_target_leads'].' leads / month';
         if ($employee['marketing_target_amount']!==null && (float)$employee['marketing_target_amount']>0) $details[]=rupees_label($employee['marketing_target_amount']).' target / month';
+        if ($employee['marketing_allowance_amount']!==null && (float)$employee['marketing_allowance_amount']>0) $details[]='Allowance '.rupees_label($employee['marketing_allowance_amount']).' / month';
+        if (($extra=employee_marketing_extra_fields_summary($employee['marketing_extra_fields']??null))!=='') $details[]=$extra;
         $employee['display_name']=$employee['full_name'].($details?' · '.implode(' · ',$details):'');
     }
     unset($employee);

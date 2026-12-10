@@ -1,0 +1,25 @@
+<?php
+require_once __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/invoice.php';
+$user=require_roles(['admin']);
+$id=positive_id($_GET['id']??null);
+$document=one('SELECT document_path,document_name FROM invoices WHERE id=? AND deleted_at IS NULL',[$id]);
+if (!$document || empty($document['document_path'])) fail(404,'Invoice document not found.');
+$path=invoice_document_resolve((string)$document['document_path']);
+if (!$path) fail(404,'Invoice document is not available.');
+$mime=(new finfo(FILEINFO_MIME_TYPE))->file($path);
+$allowedMime=['application/pdf','image/jpeg','image/png','image/gif','image/webp','image/bmp','image/x-ms-bmp'];
+if ($mime==='application/octet-stream' && str_contains((string)file_get_contents($path,false,null,0,1024),'%PDF-')) $mime='application/pdf';
+if (!in_array($mime,$allowedMime,true)) fail(404,'Invoice document format is not supported.');
+$mimeExtensions=['application/pdf'=>'pdf','image/jpeg'=>'jpg','image/png'=>'png','image/gif'=>'gif','image/webp'=>'webp','image/bmp'=>'bmp','image/x-ms-bmp'=>'bmp'];
+$name=trim((string)($document['document_name']??'')) ?: 'invoice-document.'.$mimeExtensions[$mime];
+$name=str_replace(["\r","\n","\0"],'_',$name);
+$fallback=preg_replace('/[^A-Za-z0-9._-]/','_',$name) ?: 'invoice-document.'.$mimeExtensions[$mime];
+$disposition=($_GET['mode']??'')==='view'?'inline':'attachment';
+header('Cache-Control: private, no-store');
+header('X-Content-Type-Options: nosniff');
+header("Content-Security-Policy: sandbox; default-src 'none'");
+header('Content-Type: '.$mime);
+header('Content-Length: '.filesize($path));
+header("Content-Disposition: $disposition; filename=\"$fallback\"; filename*=UTF-8''".rawurlencode($name));
+readfile($path);

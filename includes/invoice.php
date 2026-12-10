@@ -105,3 +105,79 @@ function invoice_status_badge(string $status): string
     $class = ['paid' => 'active', 'unpaid' => 'on_hold', 'cancelled' => 'inactive'][$status] ?? 'on_hold';
     return '<span class="badge client-status is-'.h($class).'">'.h(INVOICE_STATUSES[$status] ?? 'Unpaid').'</span>';
 }
+
+/** Validate one optional PDF attachment, or a safe raster image for an invoice. */
+function invoice_document_upload(bool $allowImages = false): ?array
+{
+    $file=$_FILES['document_pdf']??null;
+    if ($file===null) return null;
+    if (!is_array($file)) throw new InvalidArgumentException('Choose a valid document file.');
+    $error=(int)($file['error']??UPLOAD_ERR_NO_FILE);
+    if ($error===UPLOAD_ERR_NO_FILE) return null;
+    if ($error!==UPLOAD_ERR_OK || !is_uploaded_file((string)($file['tmp_name']??''))) {
+        if (in_array($error,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true)) throw new InvalidArgumentException('The document is too large. The maximum size is 20 MB.');
+        throw new InvalidArgumentException('Document upload failed. Choose the file again and retry.');
+    }
+    $path=(string)$file['tmp_name'];
+    $size=filesize($path);
+    if ($size===false || $size<8 || $size>20*1024*1024) throw new InvalidArgumentException('Choose a document up to 20 MB.');
+    $head=file_get_contents($path,false,null,0,1024);
+    $detectedMime=(new finfo(FILEINFO_MIME_TYPE))->file($path);
+    $isPdf=is_string($head) && strpos($head,'%PDF-')!==false && in_array($detectedMime,['application/pdf','application/octet-stream'],true);
+    $imageExtensions=['image/jpeg'=>'jpg','image/png'=>'png','image/gif'=>'gif','image/webp'=>'webp','image/bmp'=>'bmp','image/x-ms-bmp'=>'bmp'];
+    if ($isPdf) {
+        $mime='application/pdf';
+        $extension='pdf';
+    } elseif ($allowImages && is_string($detectedMime) && isset($imageExtensions[$detectedMime])) {
+        $mime=$detectedMime;
+        $extension=$imageExtensions[$detectedMime];
+    } else {
+        throw new InvalidArgumentException($allowImages ? 'Choose a valid PDF, JPG, PNG, GIF, WEBP, or BMP file.' : 'Choose a valid PDF document.');
+    }
+    $name=basename(str_replace('\\','/',(string)($file['name']??'document')));
+    $stem=pathinfo($name,PATHINFO_FILENAME);
+    if ($stem==='' || $stem==='.' || $stem==='..') $stem='document';
+    $name=$stem.'.'.$extension;
+    if (mb_strlen($name)>255) throw new InvalidArgumentException('The document filename must be 255 characters or fewer.');
+    return ['tmp_path'=>$path,'name'=>$name,'size'=>(int)$size,'mime'=>$mime,'extension'=>$extension];
+}
+
+/** Save an uploaded or copied document outside direct web access and return its relative path. */
+function invoice_document_store(array $file): string
+{
+    $folder=dirname(__DIR__).'/uploads/invoice-documents';
+    if (!is_dir($folder) && !@mkdir($folder,0750,true) && !is_dir($folder)) throw new InvalidArgumentException('The invoice document folder could not be created.');
+    if (!is_file($folder.'/.htaccess') && @file_put_contents($folder.'/.htaccess',"Require all denied\n")===false) throw new InvalidArgumentException('The invoice document folder could not be secured.');
+    if (!is_writable($folder)) throw new InvalidArgumentException('The invoice document folder is not writable by PHP.');
+    $extension=strtolower((string)($file['extension']??pathinfo((string)($file['source_path']??''),PATHINFO_EXTENSION)));
+    if (!in_array($extension,['pdf','jpg','png','gif','webp','bmp'],true)) throw new InvalidArgumentException('This document format cannot be saved.');
+    $relative='uploads/invoice-documents/invoice-'.bin2hex(random_bytes(24)).'.'.$extension;
+    $destination=dirname(__DIR__).'/'.$relative;
+    $ok=isset($file['tmp_path']) ? @move_uploaded_file((string)$file['tmp_path'],$destination) : false;
+    if (!$ok && isset($file['source_path']) && is_file($file['source_path'])) $ok=@copy($file['source_path'],$destination);
+    if (!$ok) throw new InvalidArgumentException('The document could not be saved. Check hosting storage and upload permissions.');
+    return $relative;
+}
+
+/** Resolve only files inside the private invoice-document folder. */
+function invoice_document_resolve(string $relative): ?string
+{
+    if (!str_starts_with(str_replace('\\','/',$relative),'uploads/invoice-documents/')) return null;
+    $root=realpath(dirname(__DIR__).'/uploads/invoice-documents');
+    $path=realpath(dirname(__DIR__).'/'.str_replace('\\','/',$relative));
+    if (!$root || !$path || !is_file($path) || !str_starts_with(strtolower($path),strtolower(rtrim($root,'/\\').DIRECTORY_SEPARATOR))) return null;
+    return $path;
+}
+
+function invoice_document_remove(string $relative): void
+{
+    $path=invoice_document_resolve($relative);
+    if ($path) @unlink($path);
+}
+
+function invoice_document_copy(string $relative): ?string
+{
+    $source=invoice_document_resolve($relative);
+    if (!$source) return null;
+    return invoice_document_store(['source_path'=>$source]);
+}

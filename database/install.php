@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 76;
+const PORTAL_SCHEMA_VERSION = 79;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1031,6 +1031,27 @@ function portal_install(PDO $pdo, string $database): void
         $addColumn('employee_profiles', 'marketing_target_leads', 'INT UNSIGNED NULL');
         $addColumn('employee_profiles', 'marketing_target_amount', 'DECIMAL(12,2) NULL');
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (76)');
+        $addColumn('employee_profiles', 'marketing_allowance_amount', 'DECIMAL(12,2) NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (77)');
+        $addColumn('employee_profiles', 'marketing_extra_fields', 'MEDIUMTEXT NULL');
+        $marketingDepartment = $pdo->prepare('SELECT id,is_active FROM departments WHERE name=? LIMIT 1');
+        $marketingDepartment->execute(['Marketing person']);
+        $existingMarketingDepartment = $marketingDepartment->fetch(PDO::FETCH_ASSOC);
+        if ($existingMarketingDepartment) {
+            if (!(int)$existingMarketingDepartment['is_active']) $pdo->exec('UPDATE departments SET is_active=1 WHERE id='.(int)$existingMarketingDepartment['id']);
+        } else {
+            $marketingCode='marketing_person';
+            $codeCheck=$pdo->prepare('SELECT id FROM departments WHERE code=? LIMIT 1');
+            $codeCheck->execute([$marketingCode]);
+            if ($codeCheck->fetchColumn()) $marketingCode.='_'.substr(hash('sha256',$database),0,8);
+            $insertMarketingDepartment=$pdo->prepare('INSERT INTO departments (code,name) VALUES (?,?)');
+            $insertMarketingDepartment->execute([$marketingCode,'Marketing person']);
+        }
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (78)');
+        // An invoice or quotation can keep one privately stored PDF attachment.
+        $addColumn('invoices', 'document_path', 'VARCHAR(1024) NULL');
+        $addColumn('invoices', 'document_name', 'VARCHAR(255) NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (79)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

@@ -25,6 +25,8 @@ foreach ($clientList as &$c) {
 unset($c);
 $bankAccounts = invoice_bank_accounts();
 $serviceList = invoice_services();
+$storedInvoiceDocumentPath = null;
+$previousInvoiceDocumentPath = null;
 
 /** Decimal text with up to 2 places → hundredths (quantity / GST %). */
 function invoice_hundredths(string $value, string $label, int $max): int
@@ -42,8 +44,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $action = (string) ($_POST['action'] ?? '');
         if ($action === 'delete_invoice') {
-            $doc = one('SELECT doc_type FROM invoices WHERE id=? AND deleted_at IS NULL', [positive_id($_POST['id'] ?? null)]);
+            $doc = one('SELECT doc_type,document_path FROM invoices WHERE id=? AND deleted_at IS NULL', [positive_id($_POST['id'] ?? null)]);
             query('UPDATE invoices SET deleted_at=NOW() WHERE id=? AND deleted_at IS NULL', [positive_id($_POST['id'] ?? null)]);
+            if (!empty($doc['document_path'])) invoice_document_remove($doc['document_path']);
             flash(($doc && $doc['doc_type'] === 'quotation' ? 'Quotation' : 'Invoice').' deleted.');
             redirect('invoices.php'.($doc && $doc['doc_type'] === 'quotation' ? '?type=quotation' : ''));
         }
@@ -79,13 +82,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 [invoice_next_no($today), $quote['client_id'], $today, date('Y-m-d', strtotime('+7 days')), $quote['gst_type'], $quote['gst_rate'], $quote['subtotal'], $quote['discount'], $quote['tax_amount'], $quote['total'], $quote['notes'], $quote['id'], $defaultBank, $user['id']]);
             $invoiceId = (int) db()->lastInsertId();
             query('INSERT INTO invoice_items (invoice_id,sort_order,service_name,description,hsn_sac,quantity,rate,discount_percent,amount,gst_rate,gst_amount) SELECT ?,sort_order,service_name,description,hsn_sac,quantity,rate,discount_percent,amount,gst_rate,gst_amount FROM invoice_items WHERE invoice_id=?', [$invoiceId, $quote['id']]);
+            if (!empty($quote['document_path'])) {
+                $storedInvoiceDocumentPath=invoice_document_copy($quote['document_path']);
+                if ($storedInvoiceDocumentPath) query('UPDATE invoices SET document_path=?,document_name=? WHERE id=?',[$storedInvoiceDocumentPath,$quote['document_name'],$invoiceId]);
+            }
             query("UPDATE invoices SET status='converted',converted_invoice_id=? WHERE id=?", [$invoiceId, $quote['id']]);
             db()->commit();
+            $storedInvoiceDocumentPath=null;
             flash('Quotation '.$quote['invoice_no'].' converted. Check the invoice below, edit anything you need and save.');
             redirect('invoices.php?id='.$invoiceId);
         }
         if ($action !== 'save_invoice') throw new InvalidArgumentException('Invalid request.');
 
+        $invoiceDocumentUpload=invoice_document_upload(!$isQuote);
         $clientId = positive_id($_POST['client_id'] ?? null);
         if (!one('SELECT id FROM clients WHERE id=? AND deleted_at IS NULL', [$clientId])) throw new InvalidArgumentException('Choose a client.');
         $invoiceDate = date_input('invoice_date');
@@ -159,6 +168,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             query('INSERT INTO invoices (invoice_no,client_id,invoice_date,due_date,gst_type,gst_rate,subtotal,discount,tax_amount,total,advance,status,notes,bank_account_id,doc_type,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', array_merge($values, [$docType, $user['id']]));
             $invoiceId = (int) db()->lastInsertId();
         }
+        if ($invoiceDocumentUpload) {
+            $storedInvoiceDocumentPath=invoice_document_store($invoiceDocumentUpload);
+            $previousInvoiceDocumentPath=$record['document_path']??null;
+            query('UPDATE invoices SET document_path=?,document_name=? WHERE id=?',[$storedInvoiceDocumentPath,$invoiceDocumentUpload['name'],$invoiceId]);
+        }
         foreach ($items as $i => $item) {
             query('INSERT INTO invoice_items (invoice_id,sort_order,service_name,description,quantity,rate,discount_percent,amount,gst_rate,gst_amount) VALUES (?,?,?,?,?,?,?,?,?,?)', [$invoiceId, $i, $item['service_name'], $item['description'], $item['quantity'], $item['rate'], $item['discount_percent'], $item['amount'], $item['gst_rate'], $item['gst_amount']]);
         }
@@ -168,10 +182,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!empty($clientUser['user_id'])) query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message) VALUES (?,?,'general',?,?)", [$clientUser['user_id'], $user['id'], 'Quotation '.$invoiceNo.' from Bhavi', 'Total '.rupees_label($total / 100).'. Open Payments → Quotations to view and accept it.']);
         }
         db()->commit();
-        flash($docWord.' '.$invoiceNo.' saved.');
+        if ($previousInvoiceDocumentPath) invoice_document_remove($previousInvoiceDocumentPath);
+        flash($docWord.' '.$invoiceNo.' saved.'.($invoiceDocumentUpload?' Document attached.':''));
         redirect('invoices.php?saved='.$invoiceId.($isQuote ? '&type=quotation' : ''));
     } catch (Throwable $e) {
         if (db()->inTransaction()) db()->rollBack();
+        if ($storedInvoiceDocumentPath) invoice_document_remove($storedInvoiceDocumentPath);
         $error = mutation_error($e);
         $mode = isset($_GET['add']) || $id ? 'form' : 'list';
     }
@@ -207,7 +223,7 @@ if ($mode === 'form') {
     </header>
     <?php if ($fromQuote): ?><p class="cm-banner is-confirmed">Made from quotation <b><?= h($fromQuote['invoice_no']) ?></b>. Edit anything below and save.</p><?php endif; ?>
     <?php if ($convertedTo): ?><p class="cm-banner is-confirmed">This quotation is converted to invoice <a href="invoices.php?id=<?= (int) $convertedTo['id'] ?>"><?= h($convertedTo['invoice_no']) ?></a>.</p><?php endif; ?>
-    <form method="post" class="vd-form" autocomplete="off" data-invoice-form><?= csrf_field() ?><input type="hidden" name="action" value="save_invoice">
+    <form method="post" enctype="multipart/form-data" class="vd-form" autocomplete="off" data-invoice-form><?= csrf_field() ?><input type="hidden" name="action" value="save_invoice">
         <section class="ot-card"><h2>1 · <?= $docWord ?> details</h2>
             <div class="ot-form vd-grid">
                 <label><span>Client *</span><select name="client_id" required data-client><option value="">Select client</option><?php foreach ($clientList as $c): ?><option value="<?= (int) $c['id'] ?>" data-purpose="<?= h($c['client_purpose'] ?: 'project') ?>" data-project="<?= h(client_package_name($c)) ?>" data-amount="<?= h(number_format($c['remaining'], 2, '.', '')) ?>" data-money="<?= h('Package '.rupees_label($c['pkg_amount']).' · Paid '.rupees_label($c['paid_amount']).' · Remaining '.rupees_label($c['remaining'])) ?>" data-gst="<?= h($c['gst_number']) ?>" <?= $v('client_id') === (string) $c['id'] ? 'selected' : '' ?>><?= h($c['client_name']) ?></option><?php endforeach; ?></select><small data-client-gst></small></label>
@@ -258,7 +274,12 @@ if ($mode === 'form') {
         </section>
         <section class="ot-card"><h2>4 · Notes <small class="ot-help">(printed on the <?= strtolower($docWord) ?>)</small></h2><div class="ot-form"><label><span>Notes / terms</span><textarea name="notes" maxlength="2000" rows="3" placeholder="<?= $isQuote ? 'e.g. Prices valid for 15 days. 50% advance to start the work.' : 'e.g. Payment due within 7 days. Thank you for your business.' ?>"><?= h($v('notes')) ?></textarea></label>
             <?php if ($isQuote && !$record): ?><label class="zm-check"><input type="checkbox" name="notify" value="1" checked> Show it to the client in their portal so they can accept it</label><?php endif; ?>
-        </div></section>
+        </div>
+            <div class="ot-form">
+                <label><span>Attach <?= $isQuote ? 'PDF' : 'PDF or image' ?> document <small>(optional, up to 20 MB)</small></span><input type="file" name="document_pdf" accept="<?= $isQuote ? 'application/pdf,.pdf' : 'application/pdf,image/jpeg,image/png,image/gif,image/webp,image/bmp,.pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp' ?>"></label>
+                <?php if ($record && !empty($record['document_path'])): ?><p class="ot-help">Attached: <?= h($record['document_name'] ?: 'Document') ?> · <a href="invoice-document.php?id=<?= (int)$record['id'] ?>&amp;mode=view" target="_blank" rel="noopener">View</a> · <a href="invoice-document.php?id=<?= (int)$record['id'] ?>">Download</a></p><?php endif; ?>
+            </div>
+        </section>
         <div class="ot-actions"><button class="ot-gold" type="submit"><?= $record ? 'Save '.strtolower($docWord) : 'Create '.strtolower($docWord) ?></button><a href="invoices.php<?= $isQuote ? '?type=quotation' : '' ?>">Cancel</a></div>
     </form>
 </div>
@@ -429,7 +450,7 @@ error_message($error);
         <div class="table-scroll"><table><thead><tr><th>Quotation no.</th><th>Date</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status</th><th>Actions</th></tr></thead><tbody>
             <?php if (!$invoices) empty_row(7, $search !== '' ? 'No quotations match “'.$search.'”.' : 'No quotations yet. Use “New quotation”.'); foreach ($invoices as $inv): $expired = $inv['status'] === 'pending' && $inv['due_date'] && $inv['due_date'] < date('Y-m-d'); ?>
                 <tr>
-                    <td><strong><?= h($inv['invoice_no']) ?></strong></td>
+                    <td><strong><?= h($inv['invoice_no']) ?></strong><?php if (!empty($inv['document_path'])): ?><br><a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>">Attached PDF</a><?php endif; ?></td>
                     <td><?= h(date('d M Y', strtotime($inv['invoice_date']))) ?></td>
                     <td><?= h($inv['client_name']) ?></td>
                     <td><?= h(rupees_label($inv['total'])) ?></td>
@@ -451,7 +472,7 @@ error_message($error);
         <div class="table-scroll"><table><thead><tr><th>Invoice no.</th><th>Date</th><th>Client</th><th>Total</th><th>Balance</th><th>Due date</th><th>Status</th><th>Actions</th></tr></thead><tbody>
             <?php if (!$invoices) empty_row(8, $search !== '' ? 'No invoices match “'.$search.'”.' : ($filterStatus !== '' ? 'No '.strtolower(INVOICE_STATUSES[$filterStatus]).' invoices.' : 'No invoices yet. Use “New invoice”.')); foreach ($invoices as $inv): $overdue = $inv['status'] === 'unpaid' && $inv['due_date'] && $inv['due_date'] < date('Y-m-d'); $due = $inv['status'] === 'cancelled' ? 0 : (float) $inv['total'] - $received($inv); ?>
                 <tr>
-                    <td><strong><?= h($inv['invoice_no']) ?></strong></td>
+                    <td><strong><?= h($inv['invoice_no']) ?></strong><?php if (!empty($inv['document_path'])): ?><br><a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>">Attached file</a><?php endif; ?></td>
                     <td><?= h(date('d M Y', strtotime($inv['invoice_date']))) ?></td>
                     <td><?= h($inv['client_name']) ?></td>
                     <td><?= h(rupees_label($inv['total'])) ?></td>

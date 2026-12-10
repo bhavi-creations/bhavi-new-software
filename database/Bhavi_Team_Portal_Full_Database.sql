@@ -20,7 +20,8 @@ CREATE TABLE departments (
 
 INSERT INTO departments (code, name) VALUES
   ('design_video', 'Design & video'), ('website', 'Website'),
-  ('seo', 'SEO'), ('telecaller', 'Telecaller'), ('social_media', 'Social media');
+  ('seo', 'SEO'), ('telecaller', 'Telecaller'), ('social_media', 'Social media'),
+  ('marketing_person', 'Marketing person');
 
 CREATE TABLE users (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -48,6 +49,8 @@ CREATE TABLE employee_profiles (
   manager_id BIGINT UNSIGNED NULL,
   marketing_target_leads INT UNSIGNED NULL,
   marketing_target_amount DECIMAL(12,2) NULL,
+  marketing_allowance_amount DECIMAL(12,2) NULL,
+  marketing_extra_fields MEDIUMTEXT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
   FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE RESTRICT,
   FOREIGN KEY (manager_id) REFERENCES users(id) ON DELETE RESTRICT

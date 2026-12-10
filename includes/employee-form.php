@@ -4,10 +4,13 @@ require_once __DIR__.'/office-timing.php';
 require_once __DIR__.'/employee-documents.php';
 require_once __DIR__.'/finance.php';
 require_once __DIR__.'/employee-accounts.php';
+require_once __DIR__.'/employee-marketing.php';
 $user = require_roles(['admin','manager']);
 $id = (int) ($_GET['id'] ?? 0);
 if (!$id && $user['role'] !== 'admin') { fail(403,'Only an administrator can create accounts.'); }
-$record = $id ? one('SELECT u.id,u.full_name,u.email,u.username,u.role,u.avatar_path,u.account_status,ep.department_id,ep.designation,ep.is_marketing,ep.marketing_target_leads,ep.marketing_target_amount,ep.joining_date,ep.manager_id,ep.role_title,ep.employee_code,ep.phone,ep.guardian_phone,ep.relieving_date,ep.benefit_pf,ep.benefit_esi,ep.benefit_other,ep.other_benefits,ep.other_benefit_amount,ep.esi_basis,ep.pf_number,ep.esi_number,ep.date_of_birth,ep.gender,ep.address,ep.work_timings,ep.shift_start,ep.shift_end,ep.shift_label,ep.shift_slots,ep.shift_hours,ep.monthly_hours,ep.employment_type FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.id=? AND u.deleted_at IS NULL',[$id]) : null;
+$record = $id ? one('SELECT u.id,u.full_name,u.email,u.username,u.role,u.avatar_path,u.account_status,ep.department_id,ep.designation,ep.is_marketing,ep.marketing_target_leads,ep.marketing_target_amount,ep.marketing_allowance_amount,ep.marketing_extra_fields,ep.joining_date,ep.manager_id,ep.role_title,ep.employee_code,ep.phone,ep.guardian_phone,ep.relieving_date,ep.benefit_pf,ep.benefit_esi,ep.benefit_other,ep.other_benefits,ep.other_benefit_amount,ep.esi_basis,ep.pf_number,ep.esi_number,ep.date_of_birth,ep.gender,ep.address,ep.work_timings,ep.shift_start,ep.shift_end,ep.shift_label,ep.shift_slots,ep.shift_hours,ep.monthly_hours,ep.employment_type FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.id=? AND u.deleted_at IS NULL',[$id]) : null;
+$marketingExtraFields=employee_marketing_extra_fields_from_json($record['marketing_extra_fields']??null);
+$savedCurrentSalary=$id?one('SELECT amount FROM employee_salary_history WHERE employee_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) ORDER BY effective_from DESC LIMIT 1',[$id,today(),today()]):null;
 if ($id && (!$record || !in_array($record['role'],['employee'],true))) { fail(403,'You cannot edit this account.'); }
 $error = null;
 const EMPLOYEE_GENDERS = ['male'=>'Male','female'=>'Female','other'=>'Other','na'=>'Prefer not to say'];
@@ -41,10 +44,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $password = $_POST['temporary_password'] ?? '';
         if (!is_string($password) || (!$id && strlen($password)<8) || ($password!=='' && (strlen($password)<8 || strlen($password)>72))) { throw new InvalidArgumentException('Passwords must have 8–72 characters.'); }
         $department = $manager = null;
+        $departmentIsMarketing = false;
         if ($role==='employee') {
             $department = filter_var($_POST['department_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if (!$department) throw new InvalidArgumentException('Please select a department for this employee.');
-            if (!one('SELECT id FROM departments WHERE id=? AND is_active=1',[$department])) { throw new InvalidArgumentException('Choose a valid department.'); }
+            $departmentRecord=one('SELECT id,name,code FROM departments WHERE id=? AND is_active=1',[$department]);
+            if (!$departmentRecord) { throw new InvalidArgumentException('Choose a valid department.'); }
+            $departmentIsMarketing=mb_strtolower(trim($departmentRecord['name']))==='marketing person' || $departmentRecord['code']==='marketing_person';
             $designation = text_input('designation',150);
             $joiningDate = date_input('joining_date');
             // "Reporting to" is no longer on the form: keep the saved value unless one is posted.
@@ -57,9 +63,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $marketingValue = (string)($_POST['is_marketing'] ?? '0');
         if (!in_array($marketingValue, ['0', '1'], true)) throw new InvalidArgumentException('Choose whether this employee is part of the marketing team.');
-        $isMarketing = $marketingValue === '1' ? 1 : 0;
+        $isMarketing = ($marketingValue === '1' || $departmentIsMarketing) ? 1 : 0;
         $marketingTargetLeads = null;
         $marketingTargetAmount = null;
+        $marketingAllowanceAmount = null;
+        $marketingExtraFields=[];
         if ($isMarketing) {
             $targetLeadsInput = optional_text('marketing_target_leads', 10);
             if ($targetLeadsInput !== '') {
@@ -72,6 +80,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($targetAmountCents <= 0) throw new InvalidArgumentException('Enter a monthly revenue target greater than zero.');
                 $marketingTargetAmount = decimal_money($targetAmountCents);
             }
+            $allowanceInput = optional_text('marketing_allowance_amount', 13);
+            if ($allowanceInput !== '') {
+                $allowanceCents = money_cents($allowanceInput);
+                if ($allowanceCents <= 0) throw new InvalidArgumentException('Enter a monthly marketing allowance greater than zero.');
+                $marketingAllowanceAmount = decimal_money($allowanceCents);
+            }
+            $marketingExtraFields=employee_marketing_extra_fields_input($_POST['marketing_extra']??[]);
         }
         $dateOfBirth=optional_date('date_of_birth');
         if ($dateOfBirth && $dateOfBirth>today()) throw new InvalidArgumentException('Date of birth cannot be in the future.');
@@ -126,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         query('UPDATE employee_profiles SET employee_code=?,phone=?,guardian_phone=?,relieving_date=?,benefit_pf=?,benefit_esi=?,benefit_other=?,other_benefits=?,other_benefit_amount=?,esi_basis=? WHERE user_id=?',array_merge([$employeeCode?:null,$phone,$guardian,$relieving],array_values($benefits),[$id]));
         query('UPDATE employee_profiles SET pf_number=?,esi_number=? WHERE user_id=?',[optional_text('pf_number',100),optional_text('esi_number',100),$id]);
         query('UPDATE employee_profiles SET date_of_birth=?,gender=?,address=?,work_timings=?,employment_type=? WHERE user_id=?',[$dateOfBirth,$gender,$address,$workTimings,$employmentType,$id]);
-        query('UPDATE employee_profiles SET is_marketing=?,marketing_target_leads=?,marketing_target_amount=? WHERE user_id=?', [$isMarketing,$marketingTargetLeads,$marketingTargetAmount,$id]);
+        query('UPDATE employee_profiles SET is_marketing=?,marketing_target_leads=?,marketing_target_amount=?,marketing_allowance_amount=?,marketing_extra_fields=? WHERE user_id=?', [$isMarketing,$marketingTargetLeads,$marketingTargetAmount,$marketingAllowanceAmount,$marketingExtraFields?json_encode($marketingExtraFields,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):null,$id]);
         if ($timingMode!==null && $timingMode!=='split' && $timingMode!=='hours') query('UPDATE employee_profiles SET shift_start=?,shift_end=?,shift_label=?,shift_slots=NULL,shift_hours=NULL,monthly_hours=NULL WHERE user_id=?',[$shift[0]??null,$shift[1]??null,$shift[2]??'',$id]);
         if (isset($_POST['access_role'])) {
             query('UPDATE departments SET head_user_id=NULL WHERE head_user_id=? AND id<>?',[$id,$makeHead?$department:0]);
@@ -159,6 +174,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!empty($_FILES['employee_photo']['name'])) $error.=' Please select the employee photo again before saving.';
     }
 }
+if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['marketing_extra'])) $marketingExtraFields=employee_marketing_extra_fields_for_form($_POST['marketing_extra']);
 $value = static fn(string $key,$fallback='') => $_POST[$key] ?? $record[$key] ?? $fallback;
 $isPost=$_SERVER['REQUEST_METHOD']==='POST';
 $suggestedCode='';
@@ -169,6 +185,15 @@ if (!$record) {
 $departmentsList=departments();
 $selectedDepartment=(string)$value('department_id');
 $deptName=''; foreach ($departmentsList as $d) if ((string)$d['id']===$selectedDepartment) $deptName=$d['name'];
+$selectedDepartmentIsMarketing=false;
+foreach ($departmentsList as $d) if ((string)$d['id']===$selectedDepartment && (mb_strtolower(trim($d['name']))==='marketing person' || ($d['code']??'')==='marketing_person')) $selectedDepartmentIsMarketing=true;
+$marketingChecked=(string)$value('is_marketing')==='1' || $selectedDepartmentIsMarketing;
+$marketingFormRows=$marketingExtraFields ?: [['label'=>'','value'=>'']];
+$savedMarketingTargets=[];
+if (!empty($record['marketing_target_leads'])) $savedMarketingTargets[]=(int)$record['marketing_target_leads'].' leads / month';
+if ($record && $record['marketing_target_amount']!==null && (float)$record['marketing_target_amount']>0) $savedMarketingTargets[]=rupees_label($record['marketing_target_amount']).' revenue / month';
+$savedMarketingTargetLabel=implode(' · ',$savedMarketingTargets);
+$savedMarketingAllowance=$record && $record['marketing_allowance_amount']!==null && (float)$record['marketing_allowance_amount']>0 ? rupees_label($record['marketing_allowance_amount']).' / month' : '';
 $accessRole=$isPost?($_POST['access_role']??'employee'):($isDepartmentHead?'department_head':'employee');
 $employmentType=(string)$value('employment_type','full_time');
 $nameValue=(string)($_POST['employee_name'] ?? $record['full_name'] ?? '');
@@ -202,7 +227,7 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
 
     <section class="emp-card" id="emp-job"><h3>2 · Job details</h3><p class="emp-card-sub">Role, team and joining information</p>
         <div class="emp-grid">
-            <label>Department *<select id="department_id" name="department_id" required data-card-src="dept"><option value="">Select department</option><?= options($departmentsList,'name',$selectedDepartment) ?></select></label>
+            <label>Department *<select id="department_id" name="department_id" required data-card-src="dept"><option value="">Select department</option><?php foreach ($departmentsList as $departmentOption): $isMarketingDepartment=mb_strtolower(trim($departmentOption['name']))==='marketing person' || ($departmentOption['code']??'')==='marketing_person'; ?><option value="<?= (int)$departmentOption['id'] ?>" data-marketing-person="<?= $isMarketingDepartment?'1':'0' ?>" <?= (string)$departmentOption['id']===$selectedDepartment?'selected':'' ?>><?= h($departmentOption['name']) ?></option><?php endforeach; ?></select></label>
             <label>Designation *<input id="designation" name="designation" required value="<?= h($value('designation')) ?>" maxlength="150" placeholder="e.g. Senior Graphic Designer" data-card-src="designation"></label>
             <label>Joining date *<input type="date" id="joining_date" name="joining_date" required value="<?= h($joinedValue) ?>" data-card-src="joined"></label>
             <?php $officeDefault=office_timing_default(); $recordSplit=$record?employee_shift_slots($record):[]; $recordHours=$record&&!empty($record['monthly_hours'])?(float)$record['monthly_hours']:0; $timingMode=$isPost?(string)($_POST['timing_mode']??'office'):($recordHours?'hours':(count($recordSplit)>1?'split':(!empty($record['shift_start'])?'custom':'office'))); ?>
@@ -220,7 +245,7 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
         </fieldset>
         <div class="emp-checks">
             <input type="hidden" name="is_marketing" value="0">
-            <label><input type="checkbox" name="is_marketing" value="1" <?= (string) $value('is_marketing') === '1' ? 'checked' : '' ?>>Marketing person</label>
+            <label><input type="checkbox" name="is_marketing" value="1" <?= $marketingChecked ? 'checked' : '' ?>>Marketing person</label>
         </div>
         <p class="help">Include this employee when choosing a marketing person in References.</p>
         <div class="emp-more emp-benefits"><p class="emp-label">Benefits <small>— tick what this employee gets</small></p>
@@ -234,13 +259,22 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
             <p class="help"><?= $record?'To change salary, add the new amount and its start date. Old (past) increments can also be added with their own date — they fit into the history automatically. Leave empty to keep the saved history.':'Enter the monthly salary. If the start date is empty, the joining date is used.' ?></p>
             <div id="salary-rows" data-initial-salary="<?= $record?'0':'1' ?>"><?php $draft=$_POST['salary']??[['amount'=>'','from'=>'','to'=>'']]; if (!is_array($draft)) $draft=[]; foreach ($draft as $index=>$entry): if (!is_array($entry)) continue; ?><div class="emp-grid emp-grid-3 repeat-row"><label>Amount (₹)<input type="number" name="salary[<?= (int)$index ?>][amount]" min="0.01" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($entry['amount']??'') ?>"></label><label>Starts on<input type="date" name="salary[<?= (int)$index ?>][from]" value="<?= h($entry['from']??'') ?>"></label><label>Ends on (optional)<input type="date" name="salary[<?= (int)$index ?>][to]" value="<?= h($entry['to']??'') ?>"></label><button type="button" class="emp-link-btn" data-remove-row>Remove</button></div><?php endforeach; ?></div>
             <button type="button" class="emp-link-btn" data-add-row="salary">＋ Add another salary / increment</button><div id="salary-preview" aria-live="polite"></div>
-            <div class="emp-more" data-marketing-fields<?= (string)$value('is_marketing') === '1' ? '' : ' hidden' ?>>
-                <p class="emp-label">Marketing targets <small>— optional monthly goals</small></p>
-                <p class="help">Set a lead target, a revenue target, or both. Leave either field empty if it does not apply.</p>
+            <div class="emp-more" data-marketing-fields<?= $marketingChecked ? '' : ' hidden' ?>>
+                <p class="emp-label">Marketing targets &amp; allowances <small>— optional monthly details</small></p>
+                <p class="help">Enter either a revenue target or the number of leads needed; both are optional. Add the monthly allowance and any other marketing terms below.</p>
                 <div class="emp-grid">
                     <label>Monthly lead target (clients)<input type="number" name="marketing_target_leads" min="1" max="1000000" step="1" value="<?= h($value('marketing_target_leads')) ?>" placeholder="e.g. 5"></label>
                     <label>Monthly revenue target (₹)<input type="number" name="marketing_target_amount" min="0.01" max="9999999999.99" step="0.01" value="<?= h($value('marketing_target_amount')) ?>" placeholder="e.g. 25000"></label>
+                    <label>Monthly marketing allowance (₹)<input type="number" name="marketing_allowance_amount" min="0.01" max="9999999999.99" step="0.01" value="<?= h($value('marketing_allowance_amount')) ?>" placeholder="Optional allowance / incentive"></label>
                 </div>
+                <div class="marketing-extra-list" id="marketing-extra-rows" data-marketing-extra-list data-next-index="<?= count($marketingFormRows) ?>">
+                    <?php foreach ($marketingFormRows as $index=>$extra): ?><div class="marketing-extra-row" data-marketing-extra-row>
+                        <label>Allowance / item name<input type="text" name="marketing_extra[<?= (int)$index ?>][label]" maxlength="80" value="<?= h($extra['label']??'') ?>" placeholder="e.g. Fuel allowance, bonus per lead"></label>
+                        <label>Amount / details<input type="text" name="marketing_extra[<?= (int)$index ?>][value]" maxlength="150" value="<?= h($extra['value']??'') ?>" placeholder="e.g. ₹2,000 / month"></label>
+                        <button type="button" class="emp-link-btn" data-remove-marketing-row>Remove</button>
+                    </div><?php endforeach; ?>
+                </div>
+                <button type="button" class="emp-link-btn" data-add-marketing-row>＋ Add allowance / marketing item</button>
             </div>
         </div>
     </section>
@@ -272,6 +306,15 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
         <small class="emp-idcard-label">ID card preview</small>
         <div class="emp-idcard-person"><span class="emp-idcard-avatar" data-card-out="initials"><?= h($cardInitials ?: '—') ?></span><div><strong data-card-out="name"><?= h($nameValue ?: 'Employee name') ?></strong><small><span data-card-out="designation"><?= h($value('designation') ?: 'Designation') ?></span> · <span data-card-out="dept"><?= h($deptName ?: 'Department') ?></span></small></div></div>
         <div class="emp-idcard-meta"><div><small>Employee ID</small><strong data-card-out="code"><?= h($value('employee_code',$suggestedCode) ?: '—') ?></strong></div><div><small>Joined</small><strong data-card-out="joined"><?= $joinedValue ? h(date('d M Y',strtotime($joinedValue))) : '—' ?></strong></div></div>
+    </section>
+    <section class="emp-card marketing-preview" data-marketing-preview<?= $marketingChecked ? '' : ' hidden' ?> data-saved-salary="<?= h($savedCurrentSalary['amount']??'') ?>">
+        <h3>Marketing details preview</h3>
+        <dl class="details-list">
+            <dt>Monthly salary</dt><dd data-marketing-preview-salary><?= $savedCurrentSalary? h(rupees_label($savedCurrentSalary['amount'])) : 'Not set' ?></dd>
+            <dt>Target</dt><dd data-marketing-preview-target><?= h($savedMarketingTargetLabel ?: 'Not set') ?></dd>
+            <dt>Allowance</dt><dd data-marketing-preview-allowance><?= h($savedMarketingAllowance ?: 'Not set') ?></dd>
+            <dt>Other items</dt><dd data-marketing-preview-extras><?= h(employee_marketing_extra_fields_summary($marketingExtraFields) ?: 'None added') ?></dd>
+        </dl>
     </section>
     <section class="emp-card emp-actions">
         <button class="emp-btn emp-btn-gold" type="submit"><?= $record?'Save changes':'Save employee' ?></button>
@@ -322,9 +365,92 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
     const marketing = form && form.querySelector('input[type="checkbox"][name="is_marketing"]');
     const fields = form && form.querySelector('[data-marketing-fields]');
     if (!marketing || !fields) return;
-    const sync = () => { fields.hidden = !marketing.checked; fields.querySelectorAll('input').forEach(input => { input.disabled = !marketing.checked; }); };
-    marketing.addEventListener('change', sync);
-    sync();
+    const department = form.querySelector('#department_id');
+    const preview = form.querySelector('[data-marketing-preview]');
+    const extraList = form.querySelector('[data-marketing-extra-list]');
+    const addExtra = form.querySelector('[data-add-marketing-row]');
+    const formatAmount = value => {
+        const amount = Number(value);
+        return value && Number.isFinite(amount) ? new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(amount) : '';
+    };
+    const setPreview = (key, value) => {
+        const output = form.querySelector('[data-marketing-preview-' + key + ']');
+        if (output) output.textContent = value || 'Not set';
+    };
+    const updatePreview = () => {
+        const salaryInput = Array.from(form.querySelectorAll('#salary-rows input[name$="[amount]"]:not(:disabled)')).find(input => input.value.trim());
+        const salary = salaryInput ? salaryInput.value.trim() : (preview ? preview.dataset.savedSalary : '');
+        setPreview('salary',formatAmount(salary));
+        const leadCount = form.querySelector('[name="marketing_target_leads"]');
+        const revenue = form.querySelector('[name="marketing_target_amount"]');
+        const targets=[];
+        if (leadCount && leadCount.value) targets.push(leadCount.value + ' leads / month');
+        if (revenue && formatAmount(revenue.value)) targets.push(formatAmount(revenue.value) + ' revenue / month');
+        setPreview('target',targets.join(' · '));
+        const allowance = form.querySelector('[name="marketing_allowance_amount"]');
+        setPreview('allowance',formatAmount(allowance && allowance.value));
+        const extras=extraList ? Array.from(extraList.querySelectorAll('[data-marketing-extra-row]')).map(row => {
+            const label=row.querySelector('input[name$="[label]"]')?.value.trim() || '';
+            const value=row.querySelector('input[name$="[value]"]')?.value.trim() || '';
+            return label && value ? label + ': ' + value : '';
+        }).filter(Boolean) : [];
+        setPreview('extras',extras.join(' · '));
+    };
+    const syncMarketing = () => {
+        fields.hidden = !marketing.checked;
+        if (preview) preview.hidden = !marketing.checked;
+        fields.querySelectorAll('input,button').forEach(control => { control.disabled = !marketing.checked; });
+        if (addExtra) addExtra.disabled = !marketing.checked || (extraList && extraList.querySelectorAll('[data-marketing-extra-row]').length >= 20);
+        updatePreview();
+    };
+    const syncDepartment = () => {
+        const option = department && department.options[department.selectedIndex];
+        const isMarketingDepartment = option && option.dataset.marketingPerson === '1';
+        if (isMarketingDepartment) {
+            marketing.checked = true;
+            marketing.dataset.marketingDepartment = '1';
+        } else if (marketing.dataset.marketingDepartment === '1') {
+            marketing.checked = false;
+            delete marketing.dataset.marketingDepartment;
+        }
+        syncMarketing();
+    };
+    const appendExtraRow = () => {
+        if (!extraList || extraList.querySelectorAll('[data-marketing-extra-row]').length >= 20) return;
+        const index = Number(extraList.dataset.nextIndex || 0);
+        extraList.dataset.nextIndex = String(index + 1);
+        const row = document.createElement('div');
+        row.className = 'marketing-extra-row';
+        row.dataset.marketingExtraRow = '';
+        [[`marketing_extra[${index}][label]`,'Allowance / item name','e.g. Fuel allowance, bonus per lead',80],[`marketing_extra[${index}][value]`,'Amount / details','e.g. ₹2,000 / month',150]].forEach(([name,title,placeholder,max]) => {
+            const label = document.createElement('label');
+            label.append(document.createTextNode(title));
+            const input = document.createElement('input');
+            input.type = 'text'; input.name = name; input.maxLength = max; input.placeholder = placeholder;
+            label.append(input); row.append(label);
+        });
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.className = 'emp-link-btn'; remove.dataset.removeMarketingRow = '';
+        remove.textContent = 'Remove'; row.append(remove); extraList.append(row);
+        syncMarketing();
+    };
+    if (department) department.addEventListener('change',syncDepartment);
+    marketing.addEventListener('change',() => {
+        const option = department && department.options[department.selectedIndex];
+        if (option && option.dataset.marketingPerson === '1') marketing.checked = true;
+        syncMarketing();
+    });
+    if (addExtra) addExtra.addEventListener('click',appendExtraRow);
+    if (extraList) extraList.addEventListener('click',event => {
+        const remove = event.target.closest('[data-remove-marketing-row]');
+        if (!remove) return;
+        const row = remove.closest('[data-marketing-extra-row]');
+        if (extraList.querySelectorAll('[data-marketing-extra-row]').length > 1) row.remove();
+        else row.querySelectorAll('input').forEach(input => { input.value=''; });
+        syncMarketing();
+    });
+    form.addEventListener('input',updatePreview);
+    syncDepartment();
 })();</script>
 <?php if ($record): ?><section class="panel"><details class="simple-details"><summary>View saved salary history</summary><?php salary_table(rows('SELECT * FROM employee_salary_history WHERE employee_id=? ORDER BY effective_from',[$record['id']])); ?></details></section>
 <?php $documents=rows('SELECT id,original_name,created_at FROM employee_documents WHERE employee_id=? ORDER BY id DESC',[$record['id']]); ?><section class="panel" id="saved-documents"><h2>Saved documents (<?= count($documents) ?>)</h2><?php if (!$documents): ?><p class="muted">No documents uploaded.</p><?php endif; foreach ($documents as $document): ?><p><a href="download-employee-document.php?id=<?= $document['id'] ?>"><?= h($document['original_name']) ?></a> <small><?= h($document['created_at']) ?></small></p><?php endforeach; ?></section><?php endif; ?>
