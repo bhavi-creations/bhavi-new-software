@@ -5838,3 +5838,39 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .cl-ads-row{grid-template-columns:minmax(0,.9fr) minmax(0,1.2fr) minmax(0,.8fr) minmax(0,1.4fr) 32px}
 .cl-ads-months{margin-top:14px}
 @media(max-width:1200px){.cl-ads-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ==========================================================================
+   Tablet view (iPad and similar, 801–1180px wide)
+   A fixed 235px sidebar left too little room for the page there, so fields
+   squeezed into each other. On tablets the sidebar opens from the ☰ button,
+   as on phones, and the page gets the full width.
+   ========================================================================== */
+@media (min-width:801px) and (max-width:1180px){
+    .portal-sidebar{position:fixed;width:245px;transform:translateX(-100%);transition:transform .2s;z-index:10;box-shadow:10px 0 30px #10234233}
+    .portal-sidebar.open{transform:translateX(0)}
+    .portal-main{margin-left:0}
+    .menu-toggle{display:block;flex-shrink:0;width:40px;height:40px;padding:0;border-radius:8px;background:#edf1fb;color:var(--heading)}
+    .sidebar-close{position:absolute;top:14px;right:12px;z-index:2;display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid #ffffff40;border-radius:10px;background:#ffffff1a;color:#fff;font-size:24px;line-height:1;cursor:pointer}
+    .sidebar-close:hover,.sidebar-close:focus-visible{background:#ffffff33}
+    body.sidebar-open:after{position:fixed;inset:0;z-index:9;background:#0b1a3366;content:""}
+    .portal-topbar{padding:14px 24px}
+    .portal-content{padding:26px 24px 40px}
+    .topbar-left>span{display:none}
+}
+
+/* Form fields never run past their box or into the next field (all screen sizes). */
+.portal-content :is(input:not([type=checkbox]):not([type=radio]),select,textarea){max-width:100%;min-width:0}
+.portal-content label:has(>:is(input,select,textarea)){min-width:0}
+
+/* Side-by-side field groups drop to one column when their box gets too narrow, instead of overlapping. */
+.ot-two{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(190px,calc(50% - 5px))),1fr))}
+.ot-two:has(.time12){grid-template-columns:repeat(auto-fit,minmax(min(100%,max(215px,calc(50% - 5px))),1fr))}
+.time12 select,.ot-page .ot-form .time12 select{min-width:52px}
+.aw-grid-3{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(170px,calc((100% - 28px) / 3))),1fr))}
+.emp-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(190px,calc(50% - 10px))),1fr))}
+
+/* Page headings with an action button wrap instead of pushing the button off the screen. */
+.admin-dashboard-heading{flex-wrap:wrap}
+
+/* Salary adjustment form: five fields in one row only on wide screens. */
+@media (max-width:1200px){.sal-adjust-form{grid-template-columns:1fr 1fr}.sal-kind,.sal-reason,.sal-adjust-form button{grid-column:1/-1}}
