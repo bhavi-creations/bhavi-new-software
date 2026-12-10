@@ -145,26 +145,33 @@ function invoice_document_upload(bool $allowImages = false): ?array
 /** Save an uploaded or copied document outside direct web access and return its relative path. */
 function invoice_document_store(array $file): string
 {
-    $folder=dirname(__DIR__).'/uploads/invoice-documents';
-    if (!is_dir($folder) && !@mkdir($folder,0750,true) && !is_dir($folder)) throw new InvalidArgumentException('The invoice document folder could not be created.');
-    if (!is_file($folder.'/.htaccess') && @file_put_contents($folder.'/.htaccess',"Require all denied\n")===false) throw new InvalidArgumentException('The invoice document folder could not be secured.');
-    if (!is_writable($folder)) throw new InvalidArgumentException('The invoice document folder is not writable by PHP.');
     $extension=strtolower((string)($file['extension']??pathinfo((string)($file['source_path']??''),PATHINFO_EXTENSION)));
     if (!in_array($extension,['pdf','jpg','png','gif','webp','bmp'],true)) throw new InvalidArgumentException('This document format cannot be saved.');
-    $relative='uploads/invoice-documents/invoice-'.bin2hex(random_bytes(24)).'.'.$extension;
+    $relativeFolder=$extension==='pdf'?'uploads/pdf':'uploads/photos';
+    $folder=dirname(__DIR__).'/'.$relativeFolder;
+    if (!is_dir($folder)) throw new InvalidArgumentException('The '.$relativeFolder.' folder is missing on this subdomain. Create it in the hosting File Manager.');
+    if (!is_writable($folder)) throw new InvalidArgumentException('The '.$relativeFolder.' folder is not writable by PHP. Check its hosting permissions.');
+    if (!is_file($folder.'/.htaccess') && @file_put_contents($folder.'/.htaccess',"Require all denied\n")===false) throw new InvalidArgumentException('The '.$relativeFolder.' folder could not be secured. Check its hosting permissions.');
+    $relative=$relativeFolder.'/invoice-'.bin2hex(random_bytes(24)).'.'.$extension;
     $destination=dirname(__DIR__).'/'.$relative;
     $ok=isset($file['tmp_path']) ? @move_uploaded_file((string)$file['tmp_path'],$destination) : false;
     if (!$ok && isset($file['source_path']) && is_file($file['source_path'])) $ok=@copy($file['source_path'],$destination);
-    if (!$ok) throw new InvalidArgumentException('The document could not be saved. Check hosting storage and upload permissions.');
+    if (!$ok) throw new InvalidArgumentException('The document could not be saved in '.$relativeFolder.'. Check the folder ownership, hosting permissions, and available disk space.');
     return $relative;
 }
 
 /** Resolve only files inside the private invoice-document folder. */
 function invoice_document_resolve(string $relative): ?string
 {
-    if (!str_starts_with(str_replace('\\','/',$relative),'uploads/invoice-documents/')) return null;
-    $root=realpath(dirname(__DIR__).'/uploads/invoice-documents');
-    $path=realpath(dirname(__DIR__).'/'.str_replace('\\','/',$relative));
+    $relative=str_replace('\\','/',$relative);
+    $allowedRoots=['uploads/pdf','uploads/photos','uploads/invoice-documents']; // Last path keeps compatibility with attachments saved by earlier builds.
+    $rootRelative=null;
+    foreach ($allowedRoots as $candidate) {
+        if (str_starts_with($relative,$candidate.'/')) { $rootRelative=$candidate; break; }
+    }
+    if ($rootRelative===null) return null;
+    $root=realpath(dirname(__DIR__).'/'.$rootRelative);
+    $path=realpath(dirname(__DIR__).'/'.$relative);
     if (!$root || !$path || !is_file($path) || !str_starts_with(strtolower($path),strtolower(rtrim($root,'/\\').DIRECTORY_SEPARATOR))) return null;
     return $path;
 }
