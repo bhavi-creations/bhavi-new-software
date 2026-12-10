@@ -24,7 +24,9 @@ function assignment_file_stream(array $attachment, bool $download): void
     $mime = trim((string) ($attachment['mime_type'] ?? ''));
     if ($mime === '' || $mime === 'application/octet-stream') $mime = (string) ((new finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'application/octet-stream');
     $lower = strtolower($mime);
-    $inline = !$download && (str_starts_with($lower, 'image/') || str_starts_with($lower, 'video/') || str_starts_with($lower, 'audio/') || $lower === 'application/pdf');
+    // Browsers play Matroska (.mkv) as WebM but refuse the video/x-matroska type, so name it WebM for viewing.
+    if (!$download && $lower === 'video/x-matroska') { $mime = 'video/webm'; $lower = $mime; }
+    $inline =!$download && (str_starts_with($lower, 'image/') || str_starts_with($lower, 'video/') || str_starts_with($lower, 'audio/') || $lower === 'application/pdf');
     if ($lower === 'image/svg+xml') $inline = false;
     $name = trim((string) ($attachment['original_name'] ?? '')) ?: 'attachment';
     $fallback = preg_replace('/[^A-Za-z0-9._-]/', '_', $name) ?: 'attachment';

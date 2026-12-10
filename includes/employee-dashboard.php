@@ -86,6 +86,10 @@ if (!empty($_GET['task_file'])) {
     if ($mimeType === '') {
         $mimeType = 'application/octet-stream';
     }
+    // Browsers play Matroska (.mkv) as WebM but refuse the video/x-matroska type.
+    if (strtolower($mimeType) === 'video/x-matroska' && ($_GET['mode'] ?? '') !== 'download') {
+        $mimeType = 'video/webm';
+    }
 
     $originalName = trim((string)($attachment['original_name'] ?? 'attachment'));
     if ($originalName === '') {
