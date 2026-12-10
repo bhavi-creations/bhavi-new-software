@@ -357,9 +357,39 @@ function save_assignment_attachments(
         'avi',
         'mpeg',
         'mpg',
-        '3gp'
-
+        '3gp',
+        '3g2',
+        'mkv',
+        'm4v',
+        'flv',
+        'f4v',
+        'wmv',
+        'asf',
+        'ts',
+        'mts',
+        'm2ts',
+        'vob',
+        'ogv',
+        'mxf',
+        'divx',
+        'rm',
+        'rmvb',
+        'hevc',
+        'h264',
+        'h265',
+        // audio (songs, voice-overs)
+        'mp3',
+        'wav',
+        'm4a',
+        'aac',
+        'ogg',
+        'flac',
+        'wma',
+        'opus'
     ];
+
+    // Never keep a file under an extension the web server could run.
+    $blockedExtensions = ['php', 'phtml', 'phar', 'php3', 'php4', 'php5', 'php7', 'php8', 'pht', 'cgi', 'pl', 'py', 'sh', 'exe', 'bat', 'cmd', 'js', 'htaccess', 'html', 'htm', 'svg', 'shtml'];
 
 
 
@@ -512,7 +542,7 @@ function save_assignment_attachments(
                 .
                 '" is too large for this live server. Maximum allowed per file is '
                 .
-                round($maxFileSize / 1024 / 1024, 1)
+                round(($sentInPieces ? CHUNK_UPLOAD_MAX_FILE : $maxFileSize) / 1024 / 1024, 1)
                 .
                 ' MB.'
             );
@@ -569,9 +599,20 @@ function save_assignment_attachments(
         elseif (
             in_array($extension, $allowedVideoExtensions, true)
             &&
-            (strpos($mimeType, 'video/') === 0 || $mimeType === 'application/octet-stream')
+            (strpos($mimeType, 'video/') === 0 || strpos($mimeType, 'audio/') === 0 || $mimeType === 'application/octet-stream' || $mimeType === 'application/vnd.rn-realmedia')
         ) {
             $allowed = true;
+        }
+        /* Any other video / audio / image the server recognises, whatever its extension (.mkv, .mts …). */
+        elseif (
+            (strpos($mimeType, 'video/') === 0 || strpos($mimeType, 'audio/') === 0 || (strpos($mimeType, 'image/') === 0 && $mimeType !== 'image/svg+xml'))
+            &&
+            !in_array($extension, $blockedExtensions, true)
+        ) {
+            $allowed = true;
+            if (!preg_match('/^[a-z0-9]{1,8}$/', $extension)) {
+                $extension = strpos($mimeType, 'image/') === 0 ? 'img' : 'video';
+            }
         }
 
         /* DOCUMENT */
@@ -1890,7 +1931,7 @@ $awRenderTask = static function ($index, array $row, bool $open) use ($employeeL
             <label>Title *<input data-task-title name="<?= $name ?>[title]" value="<?= h($row['title']) ?>" maxlength="255" placeholder="e.g. Diwali offer poster — 3 sizes" required></label>
             <label>Message / task brief *<textarea data-task-description name="<?= $name ?>[description]" maxlength="5000" rows="4" placeholder="Explain complete task requirements — sizes, text, colours, deadline, where it will be posted…" required><?= h($row['description']) ?></textarea></label>
             <label>Reference link / Drive link<span class="aw-link-input"><?= icon('document') ?><input type="url" data-task-reference name="<?= $name ?>[reference_link]" value="<?= h($row['reference_link']) ?>" placeholder="https://drive.google.com/… or reference URL"></span><small class="aw-hint">Optional — Google Drive, Canva, YouTube, website or any reference URL</small></label>
-            <label class="emp-drop aw-drop"><input type="file" data-task-attachments name="<?= $name ?>[attachments][]" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip" multiple><span class="emp-drop-icon"><?= icon('download') ?></span><strong>Images / Videos / Documents — drop here or click to choose</strong><small>Multiple files · Images, videos, PDF, Word, Excel, PowerPoint, ZIP</small><span class="emp-drop-files" data-file-preview></span></label>
+            <label class="emp-drop aw-drop"><input type="file" data-task-attachments name="<?= $name ?>[attachments][]" accept="image/*,video/*,audio/*,.mkv,.m4v,.flv,.f4v,.wmv,.asf,.ts,.mts,.m2ts,.vob,.ogv,.mxf,.divx,.rm,.rmvb,.3g2,.hevc,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip" multiple><span class="emp-drop-icon"><?= icon('download') ?></span><strong>Images / Videos / Documents — drop here or click to choose</strong><small>Multiple files · Images, any video (MP4, MKV, MOV, AVI…) up to 5 GB, audio, PDF, Word, Excel, PowerPoint, ZIP</small><span class="emp-drop-files" data-file-preview></span></label>
             <?php if ($record): $existingAttachments = assignment_attachments((int) $record['id']); if ($existingAttachments): ?>
                 <div class="aw-existing"><small>Existing attachments</small><?php foreach ($existingAttachments as $attachment): ?><a href="assignment-file.php?id=<?= (int) $attachment['id'] ?>" target="_blank" rel="noopener"><?= h($attachment['original_name']) ?></a><?php endforeach; ?></div>
             <?php endif; endif; ?>
