@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 75;
+const PORTAL_SCHEMA_VERSION = 76;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1028,6 +1028,9 @@ function portal_install(PDO $pdo, string $database): void
         // Digital marketing paid ads: monthly budget + date-wise ad spend.
         $addColumn('clients', 'paid_ads', 'MEDIUMTEXT NULL');
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (75)');
+        $addColumn('employee_profiles', 'marketing_target_leads', 'INT UNSIGNED NULL');
+        $addColumn('employee_profiles', 'marketing_target_amount', 'DECIMAL(12,2) NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (76)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

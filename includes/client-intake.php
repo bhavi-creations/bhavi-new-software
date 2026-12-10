@@ -6,11 +6,22 @@ const CLIENT_LEAD_SOURCES = CLIENT_FOLLOW_UP_LEAD_SOURCES + ['other'=>'Other'];
 
 function client_marketing_team(): array
 {
-    return rows("SELECT u.id,u.full_name FROM users u
-        JOIN employee_profiles ep ON ep.user_id=u.id JOIN departments d ON d.id=ep.department_id
+    $team = rows("SELECT u.id,u.full_name,ep.marketing_target_leads,ep.marketing_target_amount,
+        (SELECT sh.amount FROM employee_salary_history sh WHERE sh.employee_id=u.id AND sh.effective_from<=CURDATE()
+            AND (sh.effective_to IS NULL OR sh.effective_to>=CURDATE()) ORDER BY sh.effective_from DESC LIMIT 1) AS current_salary
+        FROM users u JOIN employee_profiles ep ON ep.user_id=u.id JOIN departments d ON d.id=ep.department_id
         WHERE u.role='employee' AND u.account_status='active' AND u.deleted_at IS NULL
         AND (ep.is_marketing=1 OR LOWER(CONCAT_WS(' ',d.name,d.code,ep.designation,ep.role_title)) LIKE '%marketing%')
         ORDER BY u.full_name,u.id");
+    foreach ($team as &$employee) {
+        $details=[];
+        if ($employee['current_salary']!==null) $details[]='Salary '.rupees_label($employee['current_salary']);
+        if (!empty($employee['marketing_target_leads'])) $details[]=(int)$employee['marketing_target_leads'].' leads / month';
+        if ($employee['marketing_target_amount']!==null && (float)$employee['marketing_target_amount']>0) $details[]=rupees_label($employee['marketing_target_amount']).' target / month';
+        $employee['display_name']=$employee['full_name'].($details?' · '.implode(' · ',$details):'');
+    }
+    unset($employee);
+    return $team;
 }
 
 function client_save_lead(int $clientId, string $name, string $phone, int $author): void

@@ -1,18 +1,17 @@
 <?php
 // Managing Director logins:
-//   Login 1 ("records") — only Employee details, Client details, Client payments and the Profit & loss report.
-//   Main MD account ("full") — all the remaining Managing Director work, plus the MD logins page
-//                              (to create Login 1 and reset its password). It does not open Login 1's pages.
-//   Login 2 ("work")    — the same remaining work as the main account, without the MD logins page.
+//   Login 1 ("records") — Employee details, Client details, Client payments and the Profit & loss report.
+//   Main MD account ("full") — all records and work pages, plus the MD logins page.
+//   Login 2 ("work")    — work pages without Login 1's records pages or the MD logins page.
 // "any" is not a login: it is an employee using a page given on Employee access (not limited here).
 
 const ADMIN_SCOPES = [
-    'full' => 'Managing Director (main) · all other work',
+    'full' => 'Managing Director (main) · all areas',
     'records' => 'Login 1 · Employees, clients & payments',
     'work' => 'Login 2 · Work',
 ];
 
-/** Pages that belong only to Login 1 (employee details, client details, payments). */
+/** Pages assigned to Login 1 (the main Managing Director account can also open them). */
 function admin_records_pages(): array
 {
     return [
@@ -22,7 +21,7 @@ function admin_records_pages(): array
         'add-client.php', 'admin-add-client.php', 'client-profile.php', 'download-all-logos.php',
         // Client payments
         'client-follow-ups.php', 'client-payment-image.php',
-        // Profit & loss report: only Login 1
+        // Profit & loss report
         'finance-report.php',
     ];
 }
@@ -56,6 +55,8 @@ function admin_scope_allows(string $scope, string $script): bool
     $script = basename(strtok($script, '?#') ?: '');
     if ($scope === 'any' || $script === '') return true;
     if (in_array($script, admin_full_only_pages(), true)) return $scope === 'full';
+    // The main Managing Director account can open both the records and work areas.
+    if ($scope === 'full') return true;
     if (in_array($script, admin_common_pages(), true)) return true;
     $records = in_array($script, admin_records_pages(), true);
     return $scope === 'records' ? $records : !$records;

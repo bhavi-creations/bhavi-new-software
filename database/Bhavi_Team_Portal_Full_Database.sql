@@ -46,6 +46,8 @@ CREATE TABLE employee_profiles (
   designation VARCHAR(150) NOT NULL,
   joining_date DATE NOT NULL,
   manager_id BIGINT UNSIGNED NULL,
+  marketing_target_leads INT UNSIGNED NULL,
+  marketing_target_amount DECIMAL(12,2) NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
   FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE RESTRICT,
   FOREIGN KEY (manager_id) REFERENCES users(id) ON DELETE RESTRICT

@@ -7,7 +7,7 @@ require_once __DIR__.'/employee-accounts.php';
 $user = require_roles(['admin','manager']);
 $id = (int) ($_GET['id'] ?? 0);
 if (!$id && $user['role'] !== 'admin') { fail(403,'Only an administrator can create accounts.'); }
-$record = $id ? one('SELECT u.id,u.full_name,u.email,u.username,u.role,u.avatar_path,u.account_status,ep.department_id,ep.designation,ep.is_marketing,ep.joining_date,ep.manager_id,ep.role_title,ep.employee_code,ep.phone,ep.guardian_phone,ep.relieving_date,ep.benefit_pf,ep.benefit_esi,ep.benefit_other,ep.other_benefits,ep.other_benefit_amount,ep.esi_basis,ep.pf_number,ep.esi_number,ep.date_of_birth,ep.gender,ep.address,ep.work_timings,ep.shift_start,ep.shift_end,ep.shift_label,ep.shift_slots,ep.shift_hours,ep.monthly_hours,ep.employment_type FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.id=? AND u.deleted_at IS NULL',[$id]) : null;
+$record = $id ? one('SELECT u.id,u.full_name,u.email,u.username,u.role,u.avatar_path,u.account_status,ep.department_id,ep.designation,ep.is_marketing,ep.marketing_target_leads,ep.marketing_target_amount,ep.joining_date,ep.manager_id,ep.role_title,ep.employee_code,ep.phone,ep.guardian_phone,ep.relieving_date,ep.benefit_pf,ep.benefit_esi,ep.benefit_other,ep.other_benefits,ep.other_benefit_amount,ep.esi_basis,ep.pf_number,ep.esi_number,ep.date_of_birth,ep.gender,ep.address,ep.work_timings,ep.shift_start,ep.shift_end,ep.shift_label,ep.shift_slots,ep.shift_hours,ep.monthly_hours,ep.employment_type FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.id=? AND u.deleted_at IS NULL',[$id]) : null;
 if ($id && (!$record || !in_array($record['role'],['employee'],true))) { fail(403,'You cannot edit this account.'); }
 $error = null;
 const EMPLOYEE_GENDERS = ['male'=>'Male','female'=>'Female','other'=>'Other','na'=>'Prefer not to say'];
@@ -53,6 +53,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($managerValue!=='' && $managerValue!==null) {
                 $manager=positive_id($managerValue);
                 if (!in_array($manager,array_map('intval',array_column($reportingOptions,'id')),true)) throw new InvalidArgumentException('Choose a valid person for Reporting to.');
+            }
+        }
+        $marketingValue = (string)($_POST['is_marketing'] ?? '0');
+        if (!in_array($marketingValue, ['0', '1'], true)) throw new InvalidArgumentException('Choose whether this employee is part of the marketing team.');
+        $isMarketing = $marketingValue === '1' ? 1 : 0;
+        $marketingTargetLeads = null;
+        $marketingTargetAmount = null;
+        if ($isMarketing) {
+            $targetLeadsInput = optional_text('marketing_target_leads', 10);
+            if ($targetLeadsInput !== '') {
+                $marketingTargetLeads = filter_var($targetLeadsInput, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1,'max_range'=>1000000]]);
+                if ($marketingTargetLeads === false) throw new InvalidArgumentException('Enter a monthly lead target between 1 and 1,000,000.');
+            }
+            $targetAmountInput = optional_text('marketing_target_amount', 13);
+            if ($targetAmountInput !== '') {
+                $targetAmountCents = money_cents($targetAmountInput);
+                if ($targetAmountCents <= 0) throw new InvalidArgumentException('Enter a monthly revenue target greater than zero.');
+                $marketingTargetAmount = decimal_money($targetAmountCents);
             }
         }
         $dateOfBirth=optional_date('date_of_birth');
@@ -108,9 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         query('UPDATE employee_profiles SET employee_code=?,phone=?,guardian_phone=?,relieving_date=?,benefit_pf=?,benefit_esi=?,benefit_other=?,other_benefits=?,other_benefit_amount=?,esi_basis=? WHERE user_id=?',array_merge([$employeeCode?:null,$phone,$guardian,$relieving],array_values($benefits),[$id]));
         query('UPDATE employee_profiles SET pf_number=?,esi_number=? WHERE user_id=?',[optional_text('pf_number',100),optional_text('esi_number',100),$id]);
         query('UPDATE employee_profiles SET date_of_birth=?,gender=?,address=?,work_timings=?,employment_type=? WHERE user_id=?',[$dateOfBirth,$gender,$address,$workTimings,$employmentType,$id]);
-        if (isset($_POST['is_marketing'])) {
-            query('UPDATE employee_profiles SET is_marketing=? WHERE user_id=?', [$_POST['is_marketing'] === '1' ? 1 : 0, $id]);
-        }
+        query('UPDATE employee_profiles SET is_marketing=?,marketing_target_leads=?,marketing_target_amount=? WHERE user_id=?', [$isMarketing,$marketingTargetLeads,$marketingTargetAmount,$id]);
         if ($timingMode!==null && $timingMode!=='split' && $timingMode!=='hours') query('UPDATE employee_profiles SET shift_start=?,shift_end=?,shift_label=?,shift_slots=NULL,shift_hours=NULL,monthly_hours=NULL WHERE user_id=?',[$shift[0]??null,$shift[1]??null,$shift[2]??'',$id]);
         if (isset($_POST['access_role'])) {
             query('UPDATE departments SET head_user_id=NULL WHERE head_user_id=? AND id<>?',[$id,$makeHead?$department:0]);
@@ -218,6 +234,14 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
             <p class="help"><?= $record?'To change salary, add the new amount and its start date. Old (past) increments can also be added with their own date — they fit into the history automatically. Leave empty to keep the saved history.':'Enter the monthly salary. If the start date is empty, the joining date is used.' ?></p>
             <div id="salary-rows" data-initial-salary="<?= $record?'0':'1' ?>"><?php $draft=$_POST['salary']??[['amount'=>'','from'=>'','to'=>'']]; if (!is_array($draft)) $draft=[]; foreach ($draft as $index=>$entry): if (!is_array($entry)) continue; ?><div class="emp-grid emp-grid-3 repeat-row"><label>Amount (₹)<input type="number" name="salary[<?= (int)$index ?>][amount]" min="0.01" max="9999999999.99" step="0.01" placeholder="₹ 0" value="<?= h($entry['amount']??'') ?>"></label><label>Starts on<input type="date" name="salary[<?= (int)$index ?>][from]" value="<?= h($entry['from']??'') ?>"></label><label>Ends on (optional)<input type="date" name="salary[<?= (int)$index ?>][to]" value="<?= h($entry['to']??'') ?>"></label><button type="button" class="emp-link-btn" data-remove-row>Remove</button></div><?php endforeach; ?></div>
             <button type="button" class="emp-link-btn" data-add-row="salary">＋ Add another salary / increment</button><div id="salary-preview" aria-live="polite"></div>
+            <div class="emp-more" data-marketing-fields<?= (string)$value('is_marketing') === '1' ? '' : ' hidden' ?>>
+                <p class="emp-label">Marketing targets <small>— optional monthly goals</small></p>
+                <p class="help">Set a lead target, a revenue target, or both. Leave either field empty if it does not apply.</p>
+                <div class="emp-grid">
+                    <label>Monthly lead target (clients)<input type="number" name="marketing_target_leads" min="1" max="1000000" step="1" value="<?= h($value('marketing_target_leads')) ?>" placeholder="e.g. 5"></label>
+                    <label>Monthly revenue target (₹)<input type="number" name="marketing_target_amount" min="0.01" max="9999999999.99" step="0.01" value="<?= h($value('marketing_target_amount')) ?>" placeholder="e.g. 25000"></label>
+                </div>
+            </div>
         </div>
     </section>
 
@@ -293,6 +317,15 @@ page_start($record ? 'Edit employee' : 'Add employee','admin-add-employee.php');
     }
 })();
 </script>
+<script>(() => {
+    const form = document.querySelector('[data-emp-form]');
+    const marketing = form && form.querySelector('input[type="checkbox"][name="is_marketing"]');
+    const fields = form && form.querySelector('[data-marketing-fields]');
+    if (!marketing || !fields) return;
+    const sync = () => { fields.hidden = !marketing.checked; fields.querySelectorAll('input').forEach(input => { input.disabled = !marketing.checked; }); };
+    marketing.addEventListener('change', sync);
+    sync();
+})();</script>
 <?php if ($record): ?><section class="panel"><details class="simple-details"><summary>View saved salary history</summary><?php salary_table(rows('SELECT * FROM employee_salary_history WHERE employee_id=? ORDER BY effective_from',[$record['id']])); ?></details></section>
 <?php $documents=rows('SELECT id,original_name,created_at FROM employee_documents WHERE employee_id=? ORDER BY id DESC',[$record['id']]); ?><section class="panel" id="saved-documents"><h2>Saved documents (<?= count($documents) ?>)</h2><?php if (!$documents): ?><p class="muted">No documents uploaded.</p><?php endif; foreach ($documents as $document): ?><p><a href="download-employee-document.php?id=<?= $document['id'] ?>"><?= h($document['original_name']) ?></a> <small><?= h($document['created_at']) ?></small></p><?php endforeach; ?></section><?php endif; ?>
 <script src="assets/js/records.js?v=<?= filemtime(__DIR__.'/../assets/js/records.js') ?>" defer></script><?php page_end(); ?>

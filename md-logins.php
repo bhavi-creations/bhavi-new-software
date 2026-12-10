@@ -50,7 +50,7 @@ error_message($error);
     <header class="ot-head">
         <p class="ot-crumb">Dashboard / MD logins</p>
         <h1 class="ot-title">MD logins</h1>
-        <p class="ot-sub"><strong>Login 1</strong> opens only Employees, Projects &amp; Clients, Client Payments and the Profit &amp; loss report. <strong>Login 2</strong> opens all the other Managing Director work (tasks, reports, attendance, salary, invoices, chat…). Your own (main) login has all the remaining work and this page — it does not open Login 1's pages.</p>
+        <p class="ot-sub"><strong>Login 1</strong> opens Employees, Projects &amp; Clients, Client Payments and the Profit &amp; loss report. <strong>Login 2</strong> opens the other Managing Director work (tasks, reports, attendance, salary, invoices, chat…). Your main login can open both areas and manage these logins.</p>
     </header>
 
     <div class="ot-grid pa-grid">

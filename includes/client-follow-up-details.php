@@ -15,7 +15,7 @@ if (!empty($lead['referrer_client_id']) && !isset($referringClients[$lead['refer
 $marketing = array_column(client_marketing_team(), null, 'id');
 $referringMarketing = $marketing;
 if (!empty($lead['referrer_employee_id']) && !isset($referringMarketing[$lead['referrer_employee_id']])) {
-    $referringMarketing[$lead['referrer_employee_id']] = ['id'=>$lead['referrer_employee_id'], 'full_name'=>$lead['referrer_name']];
+    $referringMarketing[$lead['referrer_employee_id']] = ['id'=>$lead['referrer_employee_id'], 'full_name'=>$lead['referrer_name'], 'display_name'=>$lead['referrer_name']];
 }
 $employees = array_column(rows("SELECT id,full_name FROM users WHERE role='employee' AND account_status='active' AND deleted_at IS NULL ORDER BY full_name,id"), null, 'id');
 if (!empty($visit['employee_id']) && !isset($employees[$visit['employee_id']])) {
@@ -97,7 +97,7 @@ $paymentSlots = client_follow_up_payment_slots($payments);
                 <label for="follow-up-marketing-lead">Marketing person who brought the lead</label>
                 <select id="follow-up-marketing-lead" name="referrer_employee_id"<?= $leadSource === 'marketing' ? ' required' : ' disabled' ?>>
                     <option value=""><?= $referringMarketing ? 'Choose a marketing person' : 'No marketing people available' ?></option>
-                    <?= options($referringMarketing, 'full_name', $value('referrer_employee_id', $lead['referrer_employee_id'] ?? '')) ?>
+                    <?= options($referringMarketing, 'display_name', $value('referrer_employee_id', $lead['referrer_employee_id'] ?? '')) ?>
                 </select>
             </div>
             <div class="field full"><label for="requirement-text">Client requirements</label><textarea id="requirement-text" name="requirement" rows="3" maxlength="5000"><?= h($value('requirement', $followUp['requirement'] ?? '')) ?></textarea></div>
@@ -121,7 +121,7 @@ $paymentSlots = client_follow_up_payment_slots($payments);
                 <label for="follow-up-meeting-marketing">Marketing person who attended</label>
                 <select id="follow-up-meeting-marketing" name="meeting_marketing_id"<?= $attendeeType === 'marketing' ? ' required' : ' disabled' ?>>
                     <option value=""><?= $marketing ? 'Choose a marketing person' : 'No marketing people available' ?></option>
-                    <?= options($marketing, 'full_name', $value('meeting_marketing_id', $savedEmployee)) ?>
+                    <?= options($marketing, 'display_name', $value('meeting_marketing_id', $savedEmployee)) ?>
                 </select>
             </div>
             <div class="field">
