@@ -337,6 +337,10 @@ function client_services_details(array $client, bool $showMoney): void
     $items = client_service_items($client);
     $printing = client_printing($client);
     $guidelines = client_guidelines($client);
+    $development = client_development_services($client);
+    if (!$development && in_array('website', explode(',', (string) ($client['services'] ?? '')), true)) {
+        $development['website'] = ['rate'=>null];
+    }
     $hasPrinting = in_array('printing', $categories, true) && ($printing['work'] !== '' || $printing['budget'] !== '0.00' || $printing['received'] || $printing['paid']);
     $serviceKeys = array_values(array_intersect(explode(',', (string) ($client['services'] ?? '')), array_keys(CLIENT_SERVICES)));
     $marketingServices = array_intersect_key(CLIENT_SERVICES, array_flip(array_values($serviceKeys)));
@@ -351,6 +355,14 @@ function client_services_details(array $client, bool $showMoney): void
             <h3>Digital marketing services</h3>
             <ul><?php foreach ($marketingServices as $label): ?><li><?= h($label) ?></li><?php endforeach; ?></ul>
         <?php endif; ?>
+        <?php foreach (['website'=>'Website','mobile_app'=>'App','software'=>'Software'] as $serviceKey=>$serviceLabel): if (!in_array($serviceKey, $categories, true)) continue; $service=$development[$serviceKey]??[]; if (!is_array($service)) $service=[]; $typeLabel=client_development_type_label($serviceKey,$service); ?>
+            <h3><?= h($serviceLabel) ?></h3>
+            <dl class="details-list">
+                <dt>Type</dt><dd><?= h($typeLabel ?: 'Not set') ?></dd>
+                <?php if (!empty($service['description'])): ?><dt>Description</dt><dd><?= nl2br(h($service['description'])) ?></dd><?php endif; ?>
+                <?php if ($showMoney): ?><dt>Amount</dt><dd><?= h(($service['rate']??null)===null?'Rate not set':rupees_label($service['rate'])) ?></dd><?php endif; ?>
+            </dl>
+        <?php endforeach; ?>
         <?php foreach (['branding' => 'Branding items', 'other' => 'Other items'] as $group => $title): if (!in_array($group, $categories, true) || !$items[$group]) continue; ?>
             <h3><?= h($title) ?></h3>
             <div class="table-scroll"><table><thead><tr><th>Item</th><?php if ($showMoney): ?><th>Price</th><?php endif; ?><th>Remark</th></tr></thead><tbody>

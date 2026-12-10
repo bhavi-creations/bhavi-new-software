@@ -174,7 +174,7 @@ if ($ongoingWorkOnly) {
     page_end();
     return;
 }
-$brandAssets=rows("SELECT a.*,c.client_name FROM brand_assets a JOIN clients c ON c.id=a.client_id WHERE c.deleted_at IS NULL AND c.is_active=1 AND a.asset_type<>'outro' ORDER BY c.client_name,a.asset_type,a.title");
+$brandAssets=rows("SELECT a.*,c.client_name FROM brand_assets a JOIN clients c ON c.id=a.client_id WHERE c.deleted_at IS NULL AND c.is_active=1 AND a.asset_type NOT IN ('intro','outro') ORDER BY c.client_name,a.asset_type,a.title");
 ?>
 <?php if ($canManageProjects): ?><div class="page-heading"><h1>Projects &amp; Clients</h1></div><?php endif; ?>
 <div class="toolbar">

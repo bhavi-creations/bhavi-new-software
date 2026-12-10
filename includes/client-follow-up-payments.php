@@ -78,13 +78,13 @@ $paymentNumber = 3;
                         <td><?= h(rupees_label($payment['amount'])) ?></td><td><?= h($payment['payment_method'] ?: '—') ?></td><td><?= nl2br(h($payment['payment_note'])) ?></td>
                         <td><?php if ($payment['image_id']): payment_image_link((int) $payment['id']); else: ?>—<?php endif; ?></td>
                         <td><div class="payment-actions">
-                            <a class="button secondary" href="<?= h($sectionUrl('payments', ['receipt'=>$paymentId], false).'#payment-details') ?>">View</a>
-                            <a class="button secondary" href="<?= h($sectionUrl('payments', ['payment'=>$paymentId], false).'#payment-form') ?>">Edit</a>
+                            <a class="icon-button" href="<?= h($sectionUrl('payments', ['receipt'=>$paymentId], false).'#payment-details') ?>" title="View payment" aria-label="View payment"><?= icon('eye') ?></a>
+                            <a class="icon-button" href="<?= h($sectionUrl('payments', ['payment'=>$paymentId], false).'#payment-form') ?>" title="Edit payment" aria-label="Edit payment"><?= icon('edit') ?></a>
                             <form method="post" action="<?= h($sectionUrl('payments')) ?>" class="inline-form" data-confirm="Delete this payment and recalculate the client balance?">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="action" value="delete_receipt">
                                 <input type="hidden" name="payment_id" value="<?= $paymentId ?>">
-                                <button type="submit" class="button danger" aria-label="Delete payment">Delete</button>
+                                <button type="submit" class="icon-button danger" title="Delete payment" aria-label="Delete payment"><?= icon('delete') ?></button>
                             </form>
                         </div></td>
                     </tr>

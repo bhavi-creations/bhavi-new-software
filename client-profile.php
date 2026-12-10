@@ -20,13 +20,6 @@ $client=one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL'.($staff?''
 if (!$client) fail(404,'Client not found.');
 if ($viewer['role']==='client' && (int)$client['user_id']!==(int)$viewer['id']) fail(403,'You can only view your own profile.');
 $clientCategories=client_categories($client);
-$developmentServices=[];
-if ($staff || $viewer['role']==='client') {
-    $developmentServices=client_development_services($client);
-    if (!$developmentServices && in_array('website',explode(',',(string)$client['services']),true)) {
-        $developmentServices['website']=['rate'=>null];
-    }
-}
 $socialLinks=rows('SELECT platform_name,url,username,password_cipher FROM client_social_links WHERE client_id=? ORDER BY id',[$id]);
 if (!$socialLinks && $client['social_media_url']) $socialLinks[]=['platform_name'=>'Social media','url'=>$client['social_media_url']];
 
@@ -81,14 +74,8 @@ page_start('Client profile','add-client.php');
             </div>
             <?php extra_meeting_history($id, empty($viewer['real_role'])); ?>
         </section><?php endif; ?>
-        <?php if (array_intersect(['branding','digital_marketing','printing','other'],$clientCategories)) client_design_details($client); ?>
+        <?php if (in_array('branding',$clientCategories,true)) client_design_details($client); ?>
         <?php if ($staff) client_services_details($client, $viewer['role'] === 'admin' || $viewer['role'] === 'manager'); ?>
-        <?php if ($developmentServices): ?>
-            <section class="panel" aria-labelledby="development-services-heading">
-                <h2 id="development-services-heading">Development services</h2>
-                <?php require __DIR__.'/includes/client-development-list.php'; ?>
-            </section>
-        <?php endif; ?>
 <?php if (($staff || $viewer['role']==='client') && !$client['user_id']): ?><section class="panel"><h2>Client login</h2><p>Login credentials have not been created yet.</p><?php if ($staff): ?><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>">Create client login</a><?php endif; ?></section><?php endif; ?>
 <?php if (($staff || $viewer['role']==='client') && $client['user_id']): $loginDetails=one('SELECT username,credential_cipher FROM users WHERE id=?',[$client['user_id']]); ?><section class="panel"><h2>Client login</h2><p>Username: <?= h($loginDetails['username']) ?></p><?php if ($viewer['role']==='admin'): ?><details><summary>Show password</summary><p><?= h(credential_decrypt($loginDetails['credential_cipher']) ?: 'Not available') ?></p></details><?php endif; ?></section><?php endif; ?>
         <?php if (in_array('digital_marketing',$clientCategories,true)): ?><section class="panel">
@@ -143,7 +130,7 @@ page_start('Client profile','add-client.php');
                     <thead><tr><th>Date</th><th>Amount</th><th>Recorded by</th><th>Image</th><th>Actions</th></tr></thead>
                     <tbody>
                         <?php if (!$payments) empty_row(5,'No payments saved yet.'); foreach ($payments as $payment): ?>
-                            <tr><td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td><td><?= h($payment['recorded_by']) ?></td><td><?php if ($payment['image_id']): payment_image_link((int) $payment['id']); else: ?>—<?php endif; ?></td><td><a class="button secondary" href="admin-add-client.php?id=<?= $id ?>&amp;edit_payment=<?= (int)$payment['id'] ?>#saved-payments">Edit payment</a></td></tr>
+                            <tr><td><?= h($payment['payment_date']) ?></td><td><?= h(money_label($payment['amount'])) ?></td><td><?= h($payment['recorded_by']) ?></td><td><?php if ($payment['image_id']): payment_image_link((int) $payment['id']); else: ?>—<?php endif; ?></td><td><a class="icon-button" href="admin-add-client.php?id=<?= $id ?>&amp;edit_payment=<?= (int)$payment['id'] ?>#saved-payments" title="Edit payment" aria-label="Edit payment"><?= icon('edit') ?></a></td></tr>
                         <?php endforeach; ?>
                     </tbody>
                 </table></div>

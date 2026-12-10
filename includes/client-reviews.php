@@ -35,9 +35,9 @@ function render_client_review_actions(int $clientId, string $month): void
 {
     $url = 'client-follow-ups.php?client='.$clientId.'&section=reviews';
     ?>
-    <div class="actions">
-        <a href="<?= h($url.'&review='.$month.'#review-details') ?>">View</a>
-        <a href="<?= h($url.'&edit_review='.$month.'#review-details') ?>">Edit</a>
+    <div class="review-actions">
+        <a class="icon-button" href="<?= h($url.'&review='.$month.'#review-details') ?>" title="View review" aria-label="View review"><?= icon('eye') ?></a>
+        <a class="icon-button" href="<?= h($url.'&edit_review='.$month.'#review-details') ?>" title="Edit review" aria-label="Edit review"><?= icon('edit') ?></a>
         <form method="post" action="<?= h($url.'#reviews') ?>" class="inline-form" data-confirm="Delete this client review?">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="delete_client_review">

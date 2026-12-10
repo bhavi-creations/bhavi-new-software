@@ -4906,14 +4906,17 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
 .client-record-details h3{margin-top:0}
 .client-record-details form{margin-top:16px}
 .payment-actions {
-    display: inline-grid;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
 }
-.payment-actions .button {
-    width: 100%;
+.payment-actions form,
+.review-actions form {
+    display: inline-flex;
     margin: 0;
-    padding: 6px 12px;
 }
+.review-actions{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
 .follow-up-payment-grid{align-items:start}
 .follow-up-payment-grid fieldset{min-width:0;margin:0;padding:16px;border:1px solid #d7deea;border-radius:12px}
 .follow-up-payment-grid legend{padding:0 6px;font-weight:750;color:var(--heading)}

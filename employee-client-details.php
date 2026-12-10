@@ -6,7 +6,7 @@ require_once __DIR__.'/includes/client-services.php';
 require_roles(['employee']);
 $clients = rows('SELECT id,client_name FROM clients WHERE deleted_at IS NULL AND is_active=1 ORDER BY client_name,id');
 $id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-$client = $id ? one('SELECT id,client_name,starting_date,created_at,phone,address,logo_path,design_fonts,design_colors,design_rules,intro_notes,client_categories,services,monthly_reels,monthly_posters,monthly_carousels,monthly_blogs,monthly_work_remark,development_services,service_items,printing_details,service_guidelines,status_remark
+$client = $id ? one('SELECT id,client_name,starting_date,created_at,phone,address,logo_path,design_fonts,design_colors,design_rules,client_categories,services,monthly_reels,monthly_posters,monthly_carousels,monthly_blogs,monthly_work_remark,development_services,service_items,printing_details,service_guidelines,status_remark
     FROM clients WHERE id=? AND deleted_at IS NULL AND is_active=1', [$id]) : null;
 if (isset($_GET['id']) && !$client) fail(404, 'Client not found.');
 
@@ -28,14 +28,8 @@ page_start('Client details', 'employee-client-details.php');
         </dl>
     </section>
     <?php $employeeCategories=client_categories($client); ?>
-    <?php if (array_intersect(['branding','digital_marketing','printing','other'],$employeeCategories)) client_design_details($client); ?>
+    <?php if (in_array('branding',$employeeCategories,true)) client_design_details($client); ?>
     <?php client_services_details($client, false); ?>
-    <?php $employeeDevelopment=client_development_services($client); if ($employeeDevelopment): $developmentServices=$employeeDevelopment; ?>
-        <section class="panel" aria-labelledby="employee-development-heading">
-            <h2 id="employee-development-heading">Development services</h2>
-            <?php require __DIR__.'/includes/client-development-list.php'; ?>
-        </section>
-    <?php endif; ?>
     <?php if (in_array('digital_marketing',$employeeCategories,true)): ?>
         <section class="panel">
             <h2>Monthly work</h2>

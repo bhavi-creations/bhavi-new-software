@@ -24,7 +24,7 @@ $login=$record && $record['user_id']?one('SELECT username,credential_cipher FROM
 $error=null;
 $managerOptions=rows("SELECT id,full_name,role FROM users WHERE role IN ('admin','manager','employee') AND account_status='active' AND deleted_at IS NULL ORDER BY full_name");
 if ($_SERVER['REQUEST_METHOD']==='POST') {
-    check_csrf(); $savedFile=null; $savedDesignFiles=[];
+    check_csrf(); $savedFile=null;
     try {
         $action=$_POST['action']??'save_client';
         if ($action==='update_payment') {
@@ -238,16 +238,12 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
         }
         if (isset($_POST['client_intake'])) client_save_intake($id,$name,$extra['phone'],(int) $user['id']);
-        if (array_intersect(['branding','digital_marketing','printing','other'],$categories)) {
-            client_upload_design_video($id,(int) $user['id'],'intro',$savedDesignFiles);
-        }
         db()->commit();
         flash('Client saved.'.(($_POST['after']??'')==='project'?' Now assign the first task for this client.':'')); redirect(($_POST['after']??'')==='project'?'manager-assign-work.php':'add-client.php');
     } catch (Throwable $e) {
         if (db()->inTransaction()) db()->rollBack();
         if (!$record) $id=0;
         if ($savedFile && is_file($savedFile)) unlink($savedFile);
-        foreach ($savedDesignFiles as $path) if (is_file($path)) unlink($path);
         $error=mutation_error($e);
     }
 }
@@ -527,16 +523,13 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </fieldset>
     </section>
     <?php endforeach; ?>
-    <section class="emp-card" id="design-guidelines" data-cl-cats="branding digital_marketing printing other"<?= array_intersect(['branding','digital_marketing','printing','other'],$selectedCategories)?'':' hidden' ?>>
+    <section class="emp-card" id="design-guidelines" data-cl-cats="branding"<?= in_array('branding',$selectedCategories,true)?'':' hidden' ?>>
         <h3>Design guidelines</h3>
-        <p class="emp-card-sub">Employees can view these guidelines and download the brand files.</p>
-        <fieldset class="emp-grid cl-plain-fieldset"<?= array_intersect(['branding','digital_marketing','printing','other'],$selectedCategories)?'':' disabled' ?>>
+        <p class="emp-card-sub">Branding notes for the team. Employees can download the client logo.</p>
+        <fieldset class="emp-grid cl-plain-fieldset"<?= in_array('branding',$selectedCategories,true)?'':' disabled' ?>>
             <?php foreach (CLIENT_DESIGN_FIELDS as $key=>[$label,$limit]): ?>
                 <label<?= $key==='design_rules'?' class="emp-full"':'' ?>><?= h($label) ?><textarea name="<?= h($key) ?>" rows="2" maxlength="<?= $limit ?>"><?= h($value($key)) ?></textarea></label>
             <?php endforeach; ?>
-            <label>Intro video<input type="file" name="design_intro" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm">
-                <?php if (isset($designAssets['intro'])): ?><a href="download-asset.php?id=<?= (int) $designAssets['intro']['id'] ?>">Download <?= h($designAssets['intro']['original_file_name']) ?></a><?php endif; ?>
-            </label>
         </fieldset>
     </section>
 

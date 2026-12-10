@@ -1,5 +1,5 @@
 <?php
-// Client "Project details" view. Receives $client, $socialLinks and $developmentServices from client-profile.php.
+// Client "Project details" view. Receives $client and $socialLinks from client-profile.php.
 /** "2 yrs 10 months" since the start date. */
 function cdv_partner_for(?string $date): string
 {
@@ -100,7 +100,6 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
         <a href="#lead-source-and-quote"><?= icon('document') ?> First meeting &amp; quote</a>
         <?php if ($cdIsMarketing): ?><a href="#monthly-plan"><?= icon('chart') ?> Monthly plan</a>
         <a href="#meeting-details"><?= icon('calendar') ?> Meetings</a><?php endif; ?>
-        <?php if ($developmentServices): ?><a href="#development-services"><?= icon('code') ?> Development</a><?php endif; ?>
         <?php if ($cdHasAccounts): ?><a href="#project-accounts"><?= icon('lock') ?> Accounts</a><?php endif; ?>
     </nav>
 
@@ -152,7 +151,7 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
     $intakeForDirector = false;
     require __DIR__.'/client-intake-summary.php';
     ?>
-    <?php if (array_intersect(['branding','digital_marketing','printing','other'],$cdCategories)) client_design_details($client); ?>
+    <?php if (in_array('branding',$cdCategories,true)) client_design_details($client); ?>
     <?php client_services_details($client,false); ?>
 
     <?php if ($cdIsMarketing): ?><section class="pd-card" id="monthly-plan" aria-labelledby="monthly-plan-heading">
@@ -185,13 +184,6 @@ $cdHasSecrets=(bool)array_filter($socialLinks,static fn($l)=>!empty($l['password
             <?php extra_meeting_history((int) $client['id'], false); ?>
         </div>
     </section><?php endif; ?>
-
-    <?php if ($developmentServices): ?>
-        <section class="pd-card" id="development-services" aria-labelledby="development-services-heading">
-            <div class="pd-card-head"><h2 id="development-services-heading"><?= icon('code') ?> Development services</h2></div>
-            <?php require __DIR__.'/client-development-list.php'; ?>
-        </section>
-    <?php endif; ?>
 
     <?php if ($cdHasAccounts): ?><section class="pd-card" id="project-accounts" aria-labelledby="project-accounts-heading">
         <div class="pd-card-head">
