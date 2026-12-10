@@ -1,10 +1,11 @@
 <?php
 require_once __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/invoice.php';
-$user=require_roles(['admin']);
+$user=require_roles(['admin','client']);
 $id=positive_id($_GET['id']??null);
-$document=one('SELECT document_path,document_name FROM invoices WHERE id=? AND deleted_at IS NULL',[$id]);
+$document=one('SELECT i.document_path,i.document_name,c.user_id AS client_user_id FROM invoices i JOIN clients c ON c.id=i.client_id WHERE i.id=? AND i.deleted_at IS NULL AND c.deleted_at IS NULL',[$id]);
 if (!$document || empty($document['document_path'])) fail(404,'Invoice document not found.');
+if ($user['role']==='client' && (int)$document['client_user_id']!==(int)$user['id']) fail(404,'Invoice document not found.');
 $path=invoice_document_resolve((string)$document['document_path']);
 if (!$path) fail(404,'Invoice document is not available.');
 $mime=(new finfo(FILEINFO_MIME_TYPE))->file($path);

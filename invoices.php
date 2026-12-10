@@ -450,7 +450,7 @@ error_message($error);
         <div class="table-scroll"><table><thead><tr><th>Quotation no.</th><th>Date</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status</th><th>Actions</th></tr></thead><tbody>
             <?php if (!$invoices) empty_row(7, $search !== '' ? 'No quotations match “'.$search.'”.' : 'No quotations yet. Use “New quotation”.'); foreach ($invoices as $inv): $expired = $inv['status'] === 'pending' && $inv['due_date'] && $inv['due_date'] < date('Y-m-d'); ?>
                 <tr>
-                    <td><strong><?= h($inv['invoice_no']) ?></strong><?php if (!empty($inv['document_path'])): ?><br><a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>">Attached PDF</a><?php endif; ?></td>
+                    <td><strong><?= h($inv['invoice_no']) ?></strong><?php if (!empty($inv['document_path'])): ?><br><a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>&amp;mode=view" target="_blank" rel="noopener">View attachment</a> · <a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>">Download</a><?php endif; ?></td>
                     <td><?= h(date('d M Y', strtotime($inv['invoice_date']))) ?></td>
                     <td><?= h($inv['client_name']) ?></td>
                     <td><?= h(rupees_label($inv['total'])) ?></td>
@@ -472,7 +472,7 @@ error_message($error);
         <div class="table-scroll"><table><thead><tr><th>Invoice no.</th><th>Date</th><th>Client</th><th>Total</th><th>Balance</th><th>Due date</th><th>Status</th><th>Actions</th></tr></thead><tbody>
             <?php if (!$invoices) empty_row(8, $search !== '' ? 'No invoices match “'.$search.'”.' : ($filterStatus !== '' ? 'No '.strtolower(INVOICE_STATUSES[$filterStatus]).' invoices.' : 'No invoices yet. Use “New invoice”.')); foreach ($invoices as $inv): $overdue = $inv['status'] === 'unpaid' && $inv['due_date'] && $inv['due_date'] < date('Y-m-d'); $due = $inv['status'] === 'cancelled' ? 0 : (float) $inv['total'] - $received($inv); ?>
                 <tr>
-                    <td><strong><?= h($inv['invoice_no']) ?></strong><?php if (!empty($inv['document_path'])): ?><br><a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>">Attached file</a><?php endif; ?></td>
+                    <td><strong><?= h($inv['invoice_no']) ?></strong><?php if (!empty($inv['document_path'])): ?><br><a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>&amp;mode=view" target="_blank" rel="noopener">View attachment</a> · <a class="ot-help" href="invoice-document.php?id=<?= (int)$inv['id'] ?>">Download</a><?php endif; ?></td>
                     <td><?= h(date('d M Y', strtotime($inv['invoice_date']))) ?></td>
                     <td><?= h($inv['client_name']) ?></td>
                     <td><?= h(rupees_label($inv['total'])) ?></td>

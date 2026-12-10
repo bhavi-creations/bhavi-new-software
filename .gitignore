@@ -22,3 +22,6 @@
 !/uploads/video/
 /uploads/video/*
 !/uploads/video/.htaccess
+
+# Uploaded task files (videos etc.) must never go to git
+/includes/uploads/

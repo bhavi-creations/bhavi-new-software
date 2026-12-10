@@ -105,7 +105,7 @@ hr{margin:34px -16px 34px;border:0;border-top:1px solid #c9ced6}
 </style>
 </head>
 <body>
-<div class="bar"><button type="button" onclick="window.print()">Print / Save as PDF</button><a href="<?= h($back) ?>">Back</a></div>
+<div class="bar"><button type="button" onclick="window.print()">Print / Save as PDF</button><?php if (!empty($invoice['document_path'])): ?><a href="invoice-document.php?id=<?= (int)$invoice['id'] ?>&amp;mode=view" target="_blank" rel="noopener">View attachment</a><a href="invoice-document.php?id=<?= (int)$invoice['id'] ?>">Download attachment</a><?php endif; ?><a href="<?= h($back) ?>">Back</a></div>
 <main class="sheet">
     <?php if (!$isQuote && $invoice['status'] !== 'unpaid'): ?><div class="stamp <?= h($invoice['status']) ?>"><?= h(strtoupper(INVOICE_STATUSES[$invoice['status']] ?? '')) ?></div><?php endif; ?>
     <?php if ($isQuote && in_array($invoice['status'], ['accepted', 'converted'], true)): ?><div class="stamp paid">ACCEPTED</div><?php endif; ?>
