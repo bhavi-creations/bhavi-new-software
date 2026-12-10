@@ -32,7 +32,7 @@ function admin_common_pages(): array
     return [
         'index.php', 'login.php', 'authenticate.php', 'logout.php', 'change-password.php',
         'notifications-poll.php', 'notifications-mark-read.php', 'notification-open.php', 'manager-notification.php',
-        'wish-seen.php', 'employee-photo.php', 'client-logo.php', 'download-asset.php',
+        'wish-seen.php', 'employee-photo.php', 'client-logo.php', 'download-asset.php', 'upload-chunk.php',
     ];
 }
 

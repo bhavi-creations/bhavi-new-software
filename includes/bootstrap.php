@@ -6,6 +6,7 @@ require_once __DIR__ . '/credentials.php';
 require_once __DIR__ . '/persistent-login.php';
 require_once __DIR__ . '/page-access.php';
 require_once __DIR__ . '/admin-scope.php';
+require_once __DIR__ . '/chunk-upload.php';
 
 date_default_timezone_set('Asia/Kolkata');
 if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -18,6 +19,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     ini_set('session.use_strict_mode', '1');
     session_start();
 }
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') chunked_files_apply(); // big files already sent in pieces (upload-chunk.php)
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: SAMEORIGIN');

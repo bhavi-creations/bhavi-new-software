@@ -172,9 +172,9 @@ function requirement_files_html(array $files, bool $withHeading = true, bool $st
         // Lost from the server folder (and no backup copy): say so, and let the MD / a manager put it back.
         $out .= '<li class="is-missing"><s>' . $name . '</s><span>File missing on server</span>';
         if ($staffActions) {
-            $out .= '<form method="post" enctype="multipart/form-data" class="inline-form rq-replace-form">' . csrf_field()
+            $out .= '<form method="post" enctype="multipart/form-data" class="inline-form rq-replace-form" data-upload-progress>' . csrf_field()
                 . '<input type="hidden" name="action" value="replace_requirement_file"><input type="hidden" name="file_id" value="' . $id . '">'
-                . '<label class="rq-file-btn">⬆ Upload this file<input type="file" name="replacement" required hidden onchange="this.form.submit()"></label></form>'
+                . '<label class="rq-file-btn">⬆ Upload this file<input type="file" name="replacement" required hidden onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()"></label></form>'
                 . '<form method="post" class="inline-form">' . csrf_field()
                 . '<input type="hidden" name="action" value="ask_resend_file"><input type="hidden" name="file_id" value="' . $id . '">'
                 . '<button type="submit" class="button secondary">Ask client to send again</button></form>';

@@ -495,9 +495,14 @@ function save_assignment_attachments(
 
 
 
+        // Files the browser already sent in pieces (big videos) are not bound by upload_max_filesize.
+        $sentInPieces =
+            !is_uploaded_file($file['tmp_name'])
+            && upload_is_valid($file['tmp_name']);
+
         if (
             $file['size'] >
-            $maxFileSize
+            ($sentInPieces ? CHUNK_UPLOAD_MAX_FILE : $maxFileSize)
         ) {
 
             throw new InvalidArgumentException(
@@ -628,7 +633,7 @@ function save_assignment_attachments(
 
 
         if (
-            !move_uploaded_file(
+            !upload_move(
                 $file['tmp_name'],
                 $absolutePath
             )

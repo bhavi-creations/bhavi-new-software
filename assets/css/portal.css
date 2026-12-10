@@ -5432,6 +5432,24 @@ tr.sc-soon td{background:#f3fbf6}
 .cr-upload-more{display:inline-flex;align-items:center;gap:6px;justify-self:start;padding:8px 14px;border:1px solid var(--cr-brand);border-radius:10px;background:#fff;color:var(--cr-brand);font:700 12.5px "Plus Jakarta Sans",system-ui,sans-serif;cursor:pointer}
 .cr-upload-more svg{width:14px;height:14px}
 .cr-upload-more[hidden]{display:none}
+.cr-pending-files{display:flex;flex-wrap:wrap;gap:7px}
+.cr-pending-files:empty{display:none}
+.cr-pending-file{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:5px 8px;border:1px solid #a7f3d0;border-radius:999px;background:#ecfdf5;color:#065f46;font-size:11.5px;font-weight:700}
+.cr-pending-file>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cr-pending-file button{flex:0 0 auto;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:#d1fae5;color:#065f46;font-size:16px;line-height:1;cursor:pointer}
+.cr-upload-progress{position:fixed;inset:0;z-index:1500;display:grid;place-items:center;padding:16px;background:rgba(15,23,42,.58)}
+.cr-upload-progress[hidden]{display:none}
+.cr-upload-progress-box{width:min(480px,94vw);padding:22px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;box-shadow:0 22px 65px rgba(15,23,42,.3)}
+.cr-upload-progress-box h2{margin:0 0 8px;color:#172b49;font-size:18px}
+.cr-upload-progress-box>p[data-cr-progress-file]{margin:0 0 12px;color:#475569;font-size:13px;overflow-wrap:anywhere}
+.cr-upload-progress-track{height:12px;overflow:hidden;border-radius:999px;background:#e2e8f0}
+.cr-upload-progress-track i{display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,#1659ad,#3b82f6);transition:width .2s}
+.cr-upload-progress-meta{display:flex;justify-content:space-between;gap:12px;margin-top:8px;color:#64748b;font-size:12px}
+.cr-upload-progress-error{margin:12px 0 0;color:#b42318;font-size:13px;font-weight:700}
+.cr-upload-progress-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.cr-upload-progress-actions[hidden]{display:none}
+.cr-upload-progress-actions button{padding:8px 13px;border:1px solid #c9d5e8;border-radius:9px;background:#fff;color:#172b49;font:700 12.5px "Plus Jakarta Sans",system-ui,sans-serif;cursor:pointer}
+.cr-upload-progress-actions [data-cr-progress-retry]{border-color:#1659ad;background:#1659ad;color:#fff}
 @media(max-width:520px){.cr-upload-row{grid-template-columns:minmax(0,1fr) 34px}.cr-upload-no{grid-column:1/-1;justify-self:start}.cr-upload-btn{padding:7px 10px}}
 .mm-count .mm-count-badge strong,.mm-count .mm-count-badge small{color:inherit}
 .mm-count .mm-count-badge{color:#fff}

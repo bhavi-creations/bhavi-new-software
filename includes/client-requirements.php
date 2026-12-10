@@ -53,6 +53,143 @@ if ($isClient && !$clientRecord) fail(403,'Your client account is unavailable.')
 $clientFilter=is_staff()?(int)($_GET['client']??0):0;
 $error=null;
 
+/** Keep each request below this server's normal single-file and whole-request limits. */
+function client_requirement_chunk_bytes(): int
+{
+    $toBytes=static function(string $value): int {
+        $value=trim($value); $number=(float)$value;
+        return (int)($number*match(strtolower(substr($value,-1))) {'g'=>1024**3,'m'=>1024**2,'k'=>1024,default=>1});
+    };
+    $limits=array_filter([$toBytes((string)ini_get('upload_max_filesize')),$toBytes((string)ini_get('post_max_size'))],static fn($bytes)=>$bytes>0);
+    $limit=$limits?min($limits):2*1024*1024;
+    if ($limit<16*1024) return max(512,(int)floor($limit/2));
+    return max(8*1024,min(chunk_upload_piece_bytes(),$limit-64*1024));
+}
+
+/** Append one small piece of a large client-request file and register the finished file in this session. */
+function client_requirement_receive_chunk(): array
+{
+    $uploadId=(string)($_POST['upload_id']??'');
+    $offset=filter_var($_POST['offset']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    $size=filter_var($_POST['size']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $name=basename(str_replace('\\','/',(string)($_POST['name']??'')));
+    $name=preg_replace('/[\x00-\x1F\x7F]/u','',$name)?:'';
+    if (!preg_match('/^[a-f0-9]{32}$/',$uploadId) || $offset===false || $size===false || $name==='') throw new InvalidArgumentException('Invalid file upload. Choose the file again.');
+    if (strlen($name)>255) $name=substr($name,0,255);
+    if ($size>5*1024*1024*1024) throw new InvalidArgumentException('Each file must be 5 GB or smaller.');
+    $completed=$_SESSION['client_requirement_chunk_ids'][$uploadId]??null;
+    if ($completed) {
+        $pending=$_SESSION['client_requirement_uploads'][$completed['token']]??null;
+        if ($pending && $completed['name']===$name && (int)$completed['size']===$size && requirement_file_path(['file_path'=>(string)$pending['path']])) return ['done'=>true,'token'=>$completed['token'],'name'=>$name];
+        unset($_SESSION['client_requirement_chunk_ids'][$uploadId]);
+    }
+    $chunk=$_FILES['chunk']??null;
+    if (!$chunk || (int)($chunk['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK || !is_uploaded_file((string)($chunk['tmp_name']??''))) {
+        $code=(int)($chunk['error']??UPLOAD_ERR_NO_FILE);
+        if (in_array($code,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true)) throw new InvalidArgumentException('The upload part exceeded the server limit. Refresh the page and try again.');
+        throw new InvalidArgumentException('A part of "'.$name.'" did not arrive. Try again.');
+    }
+    $chunkSize=(int)($chunk['size']??0);
+    if ($chunkSize<1 || $chunkSize>client_requirement_chunk_bytes() || $offset+$chunkSize>$size) throw new InvalidArgumentException('Invalid upload part for "'.$name.'". Choose the file again.');
+
+    $base=requirement_upload_base();
+    $partsDir=$base.'/uploads/files/.parts';
+    if (!is_dir($partsDir) && !@mkdir($partsDir,0775,true) && !is_dir($partsDir)) throw new InvalidArgumentException('The temporary upload folder could not be created. Check uploads/files permissions.');
+    if (!is_writable($partsDir)) throw new InvalidArgumentException('The temporary upload folder is not writable. Check uploads/files permissions.');
+    if (!is_file($partsDir.'/.htaccess') && @file_put_contents($partsDir.'/.htaccess',"Require all denied\n")===false) throw new InvalidArgumentException('The temporary upload folder could not be secured. Check uploads/files permissions.');
+
+    if ($offset===0) {
+        foreach (glob($partsDir.'/*.part')?:[] as $oldPart) if (@filemtime($oldPart)<time()-86400) @unlink($oldPart);
+        if (empty($_SESSION['client_requirement_uploads'])) $_SESSION['client_requirement_uploads']=[];
+        foreach ($_SESSION['client_requirement_uploads'] as $token=>$pending) {
+            if ((int)($pending['at']??0)<time()-86400) {
+                $oldPath=requirement_file_path(['file_path'=>(string)($pending['path']??'')]);
+                if ($oldPath) @unlink($oldPath);
+                if (!empty($pending['upload_id'])) unset($_SESSION['client_requirement_chunk_ids'][$pending['upload_id']]);
+                unset($_SESSION['client_requirement_uploads'][$token]);
+            }
+        }
+    }
+    $part=$partsDir.'/'.$uploadId.'.part';
+    clearstatcache(true,$part);
+    $have=is_file($part)?(int)filesize($part):0;
+    if ($offset===0 && $have>0 && $have!==$chunkSize) { @unlink($part); $have=0; }
+    if ($have>$offset && $have<$offset+$chunkSize) {
+        $partial=@fopen($part,'c+b');
+        if (!$partial) throw new InvalidArgumentException('The part of "'.$name.'" could not be resumed. Check uploads/files permissions.');
+        flock($partial,LOCK_EX); ftruncate($partial,$offset); fflush($partial); flock($partial,LOCK_UN); fclose($partial); $have=$offset;
+    }
+    if ($have===$offset) {
+        $in=@fopen((string)$chunk['tmp_name'],'rb'); $out=@fopen($part,'c+b');
+        if (!$in || !$out) { if ($in) fclose($in); if ($out) fclose($out); throw new InvalidArgumentException('The part of "'.$name.'" could not be saved. Check uploads/files permissions and disk space.'); }
+        flock($out,LOCK_EX); fseek($out,$offset);
+        $copied=stream_copy_to_stream($in,$out);
+        fflush($out);
+        if ($copied!==$chunkSize) { ftruncate($out,$offset); flock($out,LOCK_UN); fclose($in); fclose($out); throw new InvalidArgumentException('The part of "'.$name.'" was incomplete. Check disk space and try again.'); }
+        flock($out,LOCK_UN); fclose($in); fclose($out);
+        $have+=$chunkSize;
+    } elseif ($have!==$offset+$chunkSize) {
+        throw new InvalidArgumentException('Upload of "'.$name.'" got out of order. Choose the file again.');
+    } // A retried part already reached disk; do not append it twice.
+    if ($have<$size) return ['done'=>false];
+    if ($have!==$size) throw new InvalidArgumentException('The uploaded size of "'.$name.'" did not match. Choose the file again.');
+
+    $mime=(string)((new finfo(FILEINFO_MIME_TYPE))->file($part)?:'application/octet-stream');
+    [$relative,$absolute]=requirement_upload_target($mime,$name);
+    if (!@rename($part,$absolute)) {
+        $in=@fopen($part,'rb'); $out=@fopen($absolute,'xb');
+        if (!$in || !$out || stream_copy_to_stream($in,$out)!==$size) {
+            if ($in) fclose($in); if ($out) fclose($out); if (is_file($absolute)) @unlink($absolute);
+            throw new InvalidArgumentException('"'.$name.'" could not be saved. Check destination folder permissions and disk space.');
+        }
+        fclose($in); fclose($out); @unlink($part);
+    }
+    clearstatcache(true,$absolute);
+    if (!is_file($absolute) || filesize($absolute)!==$size) { @unlink($absolute); throw new InvalidArgumentException('"'.$name.'" did not upload completely. Please try again.'); }
+    $type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'video/')?'video':(str_starts_with($mime,'text/')?'text':'other'));
+    $token=bin2hex(random_bytes(16));
+    $_SESSION['client_requirement_uploads'][$token]=['path'=>$relative,'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100),'type'=>$type,'at'=>time(),'upload_id'=>$uploadId];
+    $_SESSION['client_requirement_chunk_ids'][$uploadId]=['token'=>$token,'name'=>$name,'size'=>$size,'at'=>time()];
+    return ['done'=>true,'token'=>$token,'name'=>$name];
+}
+
+/** Resolve uploaded-file tokens from the current client's session, preserving them after form validation errors. */
+function client_requirement_pending_files(array $tokens,bool $strict=true): array
+{
+    if (count($tokens)>20) throw new InvalidArgumentException('Upload up to 20 files for each request.');
+    $out=[];
+    foreach (array_unique(array_map('strval',$tokens)) as $token) {
+        $pending=$_SESSION['client_requirement_uploads'][$token]??null;
+        if (!preg_match('/^[a-f0-9]{32}$/',$token) || !$pending) {
+            if ($strict) throw new InvalidArgumentException('An uploaded file expired. Please choose it again.');
+            continue;
+        }
+        $path=requirement_file_path(['file_path'=>(string)$pending['path']]);
+        if (!$path || (int)filesize($path)!==(int)$pending['size']) {
+            if ($strict) throw new InvalidArgumentException('"'.$pending['name'].'" is no longer available. Please choose it again.');
+            continue;
+        }
+        $out[]=['ready'=>(string)$pending['path'],'name'=>(string)$pending['name'],'size'=>(int)$pending['size'],'mime'=>(string)$pending['mime'],'type'=>(string)$pending['type'],'token'=>$token];
+    }
+    return $out;
+}
+
+// Chunk requests use a query flag so oversized POSTs can still receive a JSON error after PHP clears $_POST.
+if ($_SERVER['REQUEST_METHOD']==='POST' && (($_GET['upload_chunk']??'')==='1' || ($_POST['action']??'')==='upload_requirement_chunk')) {
+    header('Content-Type: application/json; charset=utf-8');
+    if (!$isClient) { http_response_code(403); echo json_encode(['error'=>'Only a client account can upload request files.']); exit; }
+    $contentLength=(int)($_SERVER['CONTENT_LENGTH']??0); $postLimit=trim((string)ini_get('post_max_size')); $postLimitBytes=(float)$postLimit;
+    $postUnit=strtolower(substr($postLimit,-1));
+    $postLimitBytes*=match($postUnit) {'g'=>1024**3,'m'=>1024**2,'k'=>1024,default=>1};
+    if (empty($_POST) && $contentLength>0 && $postLimitBytes>0 && $contentLength>$postLimitBytes) { http_response_code(413); echo json_encode(['error'=>'The server rejected this upload part because post_max_size is too small. Increase the subdomain PHP post_max_size and retry.']); exit; }
+    if (!is_string($_POST['csrf']??null) || !hash_equals(csrf_token(),$_POST['csrf'])) { http_response_code(419); echo json_encode(['error'=>'Your session expired. Refresh the page and try again.']); exit; }
+    try { $chunkResult=client_requirement_receive_chunk(); }
+    catch (Throwable $e) { http_response_code(400); $chunkResult=['error'=>mutation_error($e)]; }
+    while (ob_get_level()>0) ob_end_clean();
+    echo json_encode($chunkResult,JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
 /** Amount and date the client wrote in a payment proof ("Amount: ₹50000", "Paid on: 2026-11-11"). */
 function payment_proof_values(string $brief): array
 {
@@ -262,14 +399,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['repla
         }
         $up=$_FILES['replacement']??null;
         if (!$up || ($up['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE) throw new InvalidArgumentException('Choose the file to upload.');
-        if ($up['error']!==UPLOAD_ERR_OK || !is_uploaded_file($up['tmp_name'])) throw new InvalidArgumentException('The upload failed. Check the server upload limit and try again.');
+        if ($up['error']!==UPLOAD_ERR_OK || !upload_is_valid((string)$up['tmp_name'])) throw new InvalidArgumentException('The upload failed. Check the server upload limit and try again.');
         $size=(int)filesize($up['tmp_name']);
         $mime=substr((new finfo(FILEINFO_MIME_TYPE))->file($up['tmp_name'])?:'application/octet-stream',0,100);
         $name=preg_replace('/[\x00-\x1F\x7F]/u','',basename(str_replace('\\','/',(string)$up['name'])))?:'client-file';
         if (strlen($name)>255) $name=substr($name,0,255);
         $type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'video/')?'video':(str_starts_with($mime,'text/')?'text':'other'));
         [$relative,$absolute]=requirement_upload_target($mime,$name);
-        if (!move_uploaded_file($up['tmp_name'],$absolute)) throw new InvalidArgumentException('The file could not be saved. Check disk space and folder permissions.');
+        if (!upload_move((string)$up['tmp_name'],$absolute)) throw new InvalidArgumentException('The file could not be saved. Check disk space and folder permissions.');
         $savedPath=$absolute;
         clearstatcache(true,$absolute);
         if (!is_file($absolute) || filesize($absolute)!==$size) throw new InvalidArgumentException('“'.$name.'” did not upload completely. Please try again.');
@@ -285,18 +422,18 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['repla
     }
 }
 
-if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['confirm_payment','reject_payment','assign_requirement','share_requirement','complete_requirement','replace_requirement_file','ask_resend_file'],true)) {
-    require_roles(['client']); check_csrf(); $storedFiles=[];
+if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['confirm_payment','reject_payment','assign_requirement','share_requirement','complete_requirement','replace_requirement_file','ask_resend_file','upload_requirement_chunk'],true)) {
+    require_roles(['client']); check_csrf(); $storedFiles=[]; $usedChunkTokens=[];
     try {
         if (($_POST['action']??'')!=='submit_requirement') throw new InvalidArgumentException('Invalid request.');
         $requestTypes=client_request_types();
-        // One request can carry several tasks: the form posts tasks[n][type|due_date|urgent|remark] with files in task_files_n[].
+        // One request can carry several tasks: files arrive in small parts and their session tokens post with each task.
         // Older forms post a single set of fields (request_type / department_id, remark, due_date, files[]).
         $rawTasks=[];
         if (isset($_POST['tasks']) && is_array($_POST['tasks'])) {
-            foreach ($_POST['tasks'] as $key=>$task) if (is_array($task) && preg_match('/^\d{1,3}$/',(string)$key)) $rawTasks[]=['in'=>$task,'files'=>$_FILES['task_files_'.$key]??null,'typeKey'=>'type'];
+            foreach ($_POST['tasks'] as $key=>$task) if (is_array($task) && preg_match('/^\d{1,3}$/',(string)$key)) $rawTasks[]=['key'=>(string)$key,'in'=>$task,'files'=>$_FILES['task_files_'.$key]??null,'tokens'=>$_POST['uploaded_task_files'][$key]??[],'typeKey'=>'type'];
             if (!$rawTasks) throw new InvalidArgumentException('Add at least one task.');
-        } else $rawTasks[]=['in'=>$_POST,'files'=>$_FILES['files']??null,'typeKey'=>'request_type'];
+        } else $rawTasks[]=['key'=>'0','in'=>$_POST,'files'=>$_FILES['files']??null,'tokens'=>$_POST['uploaded_task_files'][0]??[],'typeKey'=>'request_type'];
         if (count($rawTasks)>10) throw new InvalidArgumentException('You can send up to 10 tasks at once.');
         $maxBytes=5*1024*1024*1024; $tasks=[]; $many=count($rawTasks)>1; $anyFiles=false;
         foreach ($rawTasks as $n=>$raw) {
@@ -319,7 +456,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
                 $dueDate=$paymentEntry?today():date_input('due_date',$in);
                 if ($dueDate<today()) throw new InvalidArgumentException('The requested completion date must be today or later.');
                 $urgent=!empty($in['urgent']);
-                $upload=$raw['files']; $files=[];
+                $upload=$raw['files'];
+                $files=client_requirement_pending_files(is_array($raw['tokens'])?$raw['tokens']:[]);
                 if ($upload && isset($upload['name']) && is_array($upload['name']) && count($upload['name'])>20) throw new InvalidArgumentException('Upload up to 20 files. Each file can be up to 5 GB.');
                 foreach (($upload && isset($upload['name']) && is_array($upload['name']))?$upload['name']:[] as $index=>$original) {
                     $uploadError=(int)($upload['error'][$index]??UPLOAD_ERR_NO_FILE);
@@ -337,6 +475,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
                     $type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'video/')?'video':(str_starts_with($mime,'text/')?'text':'other'));
                     $files[]=['tmp'=>$upload['tmp_name'][$index],'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100),'type'=>$type];
                 }
+                if (count($files)>20) throw new InvalidArgumentException('Upload up to 20 files. Each file can be up to 5 GB.');
                 $proofUrl=null;
                 if ($paymentEntry) [$remark,$proofUrl]=payment_proof_input($in,$files);
             } catch (InvalidArgumentException $e) {
@@ -354,11 +493,18 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
             query("INSERT INTO client_requirements (client_id,department_id,title,brief,due_date,status,created_by,payment_proof_url) VALUES (?,?,?,?,?,'assigned',?,?)",[$clientRecord['id'],$task['departmentId'],$title,$task['remark'],$task['due'],$user['id'],$task['proofUrl']]);
             $requirementId=(int)db()->lastInsertId();
             foreach ($task['files'] as $file) {
-                [$relative,$absolute]=requirement_upload_target($file['mime'],$file['name']); // e.g. uploads/photos/client-1a2b….png
-                if (!move_uploaded_file($file['tmp'],$absolute)) throw new InvalidArgumentException('A file could not be saved. Check available disk space and storage permissions.');
+                if (isset($file['ready'])) {
+                    $relative=$file['ready'];
+                    $absolute=requirement_file_path(['file_path'=>$relative]);
+                    if (!$absolute) throw new InvalidArgumentException('"'.$file['name'].'" is no longer available. Please upload it again.');
+                    $usedChunkTokens[]=$file['token'];
+                } else {
+                    [$relative,$absolute]=requirement_upload_target($file['mime'],$file['name']); // e.g. uploads/photos/client-1a2b….png
+                    if (!move_uploaded_file($file['tmp'],$absolute)) throw new InvalidArgumentException('A file could not be saved. Check available disk space and storage permissions.');
+                    $storedFiles[]=$absolute;
+                }
                 clearstatcache(true,$absolute);
                 if (!is_file($absolute) || filesize($absolute)!==(int)$file['size']) throw new InvalidArgumentException('“'.$file['name'].'” did not upload completely. Please try again.');
-                $storedFiles[]=$absolute;
                 query('INSERT INTO requirement_files (requirement_id,file_type,description,original_file_name,file_path,mime_type,file_size_bytes,uploaded_by) VALUES (?,?,?,?,?,?,?,?)',[$requirementId,$file['type'],mb_substr('Uploaded on '.preg_replace('/[^A-Za-z0-9.:-]/','',(string)($_SERVER['HTTP_HOST']??'')).' · '.str_replace('\\','/',dirname(__DIR__)),0,255),$file['name'],$relative,$file['mime'],$file['size'],$user['id']]);
                 requirement_file_backup((int)db()->lastInsertId(),$absolute); // database copy, so the file still opens if the folder loses it
             }
@@ -367,6 +513,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
             query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message,requirement_id) SELECT u.id,?,'requirement',?,?,? FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.deleted_at IS NULL AND u.account_status='active' AND (u.role IN ('admin','manager') OR (u.role='employee' AND ep.department_id=?))",[$user['id'],$noticeTitle,$noticeMessage,$requirementId,$task['departmentId']]);
         }
         db()->commit();
+        foreach (array_unique($usedChunkTokens) as $token) {
+            $pending=$_SESSION['client_requirement_uploads'][$token]??null;
+            if (!empty($pending['upload_id'])) unset($_SESSION['client_requirement_chunk_ids'][$pending['upload_id']]);
+            unset($_SESSION['client_requirement_uploads'][$token]);
+        }
         $sentCount=count($tasks);
         if ($tasks[0]['type']==='payment') flash('Payment proof sent! We will check it and confirm the payment here.');
         else flash($sentCount>1?$sentCount.' requests sent! Our team will review them and update each status here.':($tasks[0]['type']!==''?'Request sent! Our team will review it and update the status here.':'Your request and files were sent to the selected department.'));
@@ -410,11 +561,18 @@ $crDefaultDue=date('Y-m-d',strtotime('+3 days'));
 $crQuick=['Tomorrow'=>date('Y-m-d',strtotime('+1 day')),'In 3 days'=>$crDefaultDue,'In a week'=>date('Y-m-d',strtotime('+7 days'))];
 // Tasks to show: what the client typed (after an error), else one empty task.
 // Nothing is pre-selected unless ?type=reel ("Request another …") asks for it.
-$crTasks=[];
+$crTasks=[]; $crPendingByTask=[];
 if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['tasks']) && is_array($_POST['tasks'])) {
-    foreach ($_POST['tasks'] as $task) if (is_array($task)) $crTasks[]=['type'=>(string)($task['type']??''),'due'=>(string)($task['due_date']??$crDefaultDue),'urgent'=>!empty($task['urgent']),'remark'=>(string)($task['remark']??'')];
+    foreach ($_POST['tasks'] as $postedKey=>$task) if (is_array($task)) {
+        $index=count($crTasks);
+        $crTasks[]=['type'=>(string)($task['type']??''),'due'=>(string)($task['due_date']??$crDefaultDue),'urgent'=>!empty($task['urgent']),'remark'=>(string)($task['remark']??'')];
+        $tokens=$_POST['uploaded_task_files'][$postedKey]??[];
+        $crPendingByTask[$index]=client_requirement_pending_files(is_array($tokens)?$tokens:[],false);
+    }
 } elseif ($_SERVER['REQUEST_METHOD']==='POST') {
     $crTasks[]=['type'=>(string)($_POST['request_type']??''),'due'=>(string)($_POST['due_date']??$crDefaultDue),'urgent'=>!empty($_POST['urgent']),'remark'=>(string)($_POST['remark']??'')];
+    $tokens=$_POST['uploaded_task_files'][0]??[];
+    $crPendingByTask[0]=client_requirement_pending_files(is_array($tokens)?$tokens:[],false);
 }
 if (!$crTasks) $crTasks[]=['type'=>is_string($_GET['type']??null)?$_GET['type']:'','due'=>$crDefaultDue,'urgent'=>false,'remark'=>''];
 $crTasks=array_slice($crTasks,0,10);
@@ -427,7 +585,7 @@ if ($crPlan && count($crPlan)>1) { $parts=explode(', ',$crPlanText); $last=array
 $crStatus=['assigned'=>['Received','is-received'],'in_progress'=>['In progress','is-progress'],'completed'=>['Completed ✓','is-done'],'cancelled'=>['Cancelled','is-cancelled']];
 
 /** One task block. $i is the form index ("__I__" inside the template that JS copies). */
-$crTaskBlock=static function (string $i, int $number, array $task) use ($crTypes,$crQuick,$crPlanText): string {
+$crTaskBlock=static function (string $i, int $number, array $task, array $pending=[]) use ($crTypes,$crQuick,$crPlanText): string {
     $type=$task['type']; ob_start(); ?>
     <div class="cr-task" data-cr-task data-index="<?= h($i) ?>">
         <div class="cr-task-head">
@@ -480,6 +638,7 @@ $crTaskBlock=static function (string $i, int $number, array $task) use ($crTypes
                             <button type="button" class="cr-upload-remove" data-cr-upload-remove title="Remove this file" aria-label="Remove this file">×</button>
                         </div>
                     </div>
+                    <div class="cr-pending-files" data-cr-pending><?php foreach ($pending as $file): ?><span class="cr-pending-file" data-cr-pending-file><span>Ready · <?= h($file['name']) ?></span><input type="hidden" name="uploaded_task_files[<?= h($i) ?>][]" value="<?= h($file['token']) ?>"><button type="button" data-cr-pending-remove aria-label="Remove <?= h($file['name']) ?>">×</button></span><?php endforeach; ?></div>
                     <button type="button" class="cr-upload-more" data-cr-upload-more><?= icon('plus') ?> Add more</button>
                 </div>
             </fieldset>
@@ -499,7 +658,7 @@ $crTaskBlock=static function (string $i, int $number, array $task) use ($crTypes
         <section class="cr-card">
             <form method="post" enctype="multipart/form-data" class="cr-form" data-cr-form><?= csrf_field() ?><input type="hidden" name="action" value="submit_requirement">
                 <div class="cr-tasks<?= count($crTasks)>1?' is-multi':'' ?>" data-cr-tasks data-next="<?= count($crTasks) ?>">
-                    <?php foreach ($crTasks as $index=>$task) echo $crTaskBlock((string)$index,$index+1,$task); ?>
+                    <?php foreach ($crTasks as $index=>$task) echo $crTaskBlock((string)$index,$index+1,$task,$crPendingByTask[$index]??[]); ?>
                 </div>
 
                 <div class="cr-footer" data-cr-footer<?= $crChosen===0?' hidden':'' ?>>
@@ -514,6 +673,9 @@ $crTaskBlock=static function (string $i, int $number, array $task) use ($crTypes
                 </div>
                 <template data-cr-template><?= $crTaskBlock('__I__',0,['type'=>'','due'=>$crDefaultDue,'urgent'=>false,'remark'=>'']) ?></template>
             </form>
+            <div class="cr-upload-progress" data-cr-progress hidden role="dialog" aria-modal="true" aria-labelledby="cr-upload-progress-title">
+                <div class="cr-upload-progress-box"><h2 id="cr-upload-progress-title">Uploading files</h2><p data-cr-progress-file></p><div class="cr-upload-progress-track"><i data-cr-progress-bar></i></div><div class="cr-upload-progress-meta"><span data-cr-progress-percent>0%</span><span data-cr-progress-size></span></div><p class="cr-upload-progress-error" data-cr-progress-error hidden></p><div class="cr-upload-progress-actions" data-cr-progress-actions hidden><button type="button" data-cr-progress-close>Close</button><button type="button" data-cr-progress-retry>Try again</button></div></div>
+            </div>
         </section>
 
         <aside class="cr-side">
@@ -595,13 +757,13 @@ $crTaskBlock=static function (string $i, int $number, array $task) use ($crTypes
             details.focus(); details.setSelectionRange(details.value.length, details.value.length);
         }));
         // Files: one file per box (Reel 1, Reel 2 …) with "Add more" for the next box.
-        const uploads = task.querySelector('[data-cr-uploads]'), upList = uploads.querySelector('[data-cr-upload-list]'), more = uploads.querySelector('[data-cr-upload-more]');
+        const uploads = task.querySelector('[data-cr-uploads]'), upList = uploads.querySelector('[data-cr-upload-list]'), pending = uploads.querySelector('[data-cr-pending]'), more = uploads.querySelector('[data-cr-upload-more]');
         const rows = () => Array.from(upList.querySelectorAll('[data-cr-upload-row]'));
         const word = () => { const t = (task.querySelector('[data-cr-type]:checked') || {}).value; return t === 'reel' ? 'Reel' : (t === 'poster' || t === 'carousel' ? 'Photo' : 'File'); };
         const relabel = () => {
             const all = rows();
             all.forEach((row, i) => { row.querySelector('[data-cr-upload-label]').textContent = word() + ' ' + (i + 1); row.querySelector('[data-cr-upload-remove]').hidden = all.length === 1 && !row.querySelector('[data-cr-files]').files.length; });
-            more.hidden = all.length >= 20;
+            more.hidden = all.length + pending.children.length >= 20;
         };
         const showName = row => { const f = row.querySelector('[data-cr-files]').files[0]; const name = row.querySelector('[data-cr-file-name]'); name.textContent = f ? f.name : 'No file chosen'; row.classList.toggle('has-file', !!f); };
         upList.addEventListener('change', e => { const row = e.target.closest('[data-cr-upload-row]'); if (row) { showName(row); relabel(); } });
@@ -610,6 +772,10 @@ $crTaskBlock=static function (string $i, int $number, array $task) use ($crTypes
             const row = btn.closest('[data-cr-upload-row]');
             if (rows().length === 1) { row.querySelector('[data-cr-files]').value = ''; showName(row); } else row.remove();
             relabel();
+        });
+        uploads.addEventListener('click', e => {
+            const btn = e.target.closest('[data-cr-pending-remove]');
+            if (btn) { btn.closest('[data-cr-pending-file]').remove(); relabel(); }
         });
         more.addEventListener('click', () => {
             if (rows().length >= 20) return;
@@ -648,6 +814,106 @@ $crTaskBlock=static function (string $i, int $number, array $task) use ($crTypes
         empty.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }));
 
+    if (window.fetch && window.FormData && window.crypto && window.crypto.getRandomValues) {
+        const progress = document.querySelector('[data-cr-progress]'), $p = selector => progress.querySelector(selector);
+        const csrf = form.querySelector('input[name="csrf"]').value;
+        const chunkSize = <?= client_requirement_chunk_bytes() ?>;
+        const uploadStates = new Map();
+        const keyOf = (input,file) => input.name+'|'+file.name+'|'+file.size+'|'+file.lastModified;
+        const uploadId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+        const prettySize = bytes => bytes>=1073741824?(bytes/1073741824).toFixed(2)+' GB':(bytes/1048576).toFixed(1)+' MB';
+        let busy = false;
+        const sendPart = async fd => {
+            for (let attempt=1;;attempt++) {
+                const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),120000);
+                try {
+                    const url=new URL(location.href); url.searchParams.set('upload_chunk','1');
+                    const response=await fetch(url.pathname+url.search,{method:'POST',body:fd,credentials:'same-origin',signal:controller.signal});
+                    const data=await response.json().catch(()=>({error:'Upload server returned an invalid response ('+response.status+').'}));
+                    if (!response.ok || data.error) {
+                        const error=new Error(data.error||'Upload failed ('+response.status+').');
+                        error.final=response.status>=400&&response.status<500;
+                        throw error;
+                    }
+                    return data;
+                } catch (error) {
+                    if (error.final || attempt>=8) throw error;
+                    await new Promise(resolve=>setTimeout(resolve,Math.min(15000,1500*attempt)));
+                } finally { clearTimeout(timer); }
+            }
+        };
+        const addReadyFile = (task,input,file,token) => {
+            const uploads=input.closest('[data-cr-uploads]'), chip=document.createElement('span');
+            chip.className='cr-pending-file'; chip.dataset.crPendingFile='';
+            const label=document.createElement('span'); label.textContent='Ready · '+file.name; chip.appendChild(label);
+            const hidden=document.createElement('input'); hidden.type='hidden'; hidden.name='uploaded_task_files['+task.dataset.index+'][]'; hidden.value=token; chip.appendChild(hidden);
+            const remove=document.createElement('button'); remove.type='button'; remove.dataset.crPendingRemove=''; remove.setAttribute('aria-label','Remove '+file.name); remove.textContent='×'; chip.appendChild(remove);
+            uploads.querySelector('[data-cr-pending]').appendChild(chip);
+            input.value='';
+            const row=input.closest('[data-cr-upload-row]');
+            if (row) { row.querySelector('[data-cr-file-name]').textContent='No file chosen'; row.classList.remove('has-file'); }
+            const more=uploads.querySelector('[data-cr-upload-more]');
+            more.hidden=uploads.querySelectorAll('[data-cr-upload-row]').length+uploads.querySelector('[data-cr-pending]').children.length>=20;
+        };
+        const uploadFile = async (task,input,file,onProgress) => {
+            if (!file.size) throw new Error('"'+file.name+'" is empty. Choose the file again.');
+            const key=keyOf(input,file);
+            let state=uploadStates.get(key);
+            if (!state) { state={id:uploadId(),offset:0}; uploadStates.set(key,state); }
+            while (state.offset<file.size) {
+                const end=Math.min(file.size,state.offset+chunkSize), fd=new FormData();
+                fd.append('csrf',csrf); fd.append('action','upload_requirement_chunk'); fd.append('upload_id',state.id);
+                fd.append('offset',String(state.offset)); fd.append('size',String(file.size)); fd.append('name',file.name);
+                fd.append('chunk',file.slice(state.offset,end),'chunk');
+                const result=await sendPart(fd);
+                state.offset=end; onProgress(state.offset);
+                if (result.done) state.token=result.token;
+            }
+            if (!state.token) throw new Error('The server did not finish saving "'+file.name+'". Try again.');
+            return state.token;
+        };
+        const runChunkedSubmit = async () => {
+            if (busy) return;
+            const jobs=[];
+            form.querySelectorAll('[data-cr-task]').forEach(task=>task.querySelectorAll('[data-cr-files]').forEach(input=>{
+                if (input.files.length) jobs.push({task,input,file:input.files[0]});
+            }));
+            if (!jobs.length) { form.submit(); return; }
+            const total=jobs.reduce((sum,job)=>sum+job.file.size,0);
+            let doneBytes=0;
+            busy=true; send.disabled=true; send.textContent='Uploading…';
+            progress.hidden=false; $p('[data-cr-progress-error]').hidden=true; $p('[data-cr-progress-actions]').hidden=true;
+            try {
+                for (let index=0;index<jobs.length;index++) {
+                    const job=jobs[index], state=uploadStates.get(keyOf(job.input,job.file));
+                    $p('[data-cr-progress-file]').textContent=(jobs.length>1?(index+1)+' of '+jobs.length+' · ':'')+job.file.name;
+                    const update=sent=>{
+                        const bytes=doneBytes+sent, percent=total?Math.floor(bytes/total*100):100;
+                        $p('[data-cr-progress-bar]').style.width=percent+'%';
+                        $p('[data-cr-progress-percent]').textContent=percent+'%';
+                        $p('[data-cr-progress-size]').textContent=prettySize(bytes)+' / '+prettySize(total);
+                    };
+                    if (state) update(state.offset); else update(0);
+                    const token=await uploadFile(job.task,job.input,job.file,update);
+                    addReadyFile(job.task,job.input,job.file,token);
+                    doneBytes+=job.file.size;
+                }
+                $p('[data-cr-progress-file]').textContent='Saving your request…';
+                busy=false; form.submit();
+            } catch (error) {
+                busy=false; send.disabled=false; send.textContent=tasks().length>1?'Send '+tasks().length+' requests →':'Send request →';
+                $p('[data-cr-progress-error]').textContent=error.message||'Upload stopped. Check your connection and try again.';
+                $p('[data-cr-progress-error]').hidden=false; $p('[data-cr-progress-actions]').hidden=false;
+            }
+        };
+        form.addEventListener('submit',event=>{
+            if (!form.reportValidity()) return;
+            event.preventDefault(); runChunkedSubmit();
+        });
+        $p('[data-cr-progress-close]').addEventListener('click',()=>{progress.hidden=true;});
+        $p('[data-cr-progress-retry]').addEventListener('click',()=>runChunkedSubmit());
+        window.addEventListener('beforeunload',event=>{if(busy){event.preventDefault();event.returnValue='';}});
+    }
     form.addEventListener('submit', () => {
         const uploading = Array.from(form.querySelectorAll('[data-cr-files]')).some(i => i.files.length);
         send.disabled = true; send.textContent = uploading ? 'Uploading…' : 'Sending…';

@@ -302,7 +302,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     $uploadError=(int)($upload['error'][$index]??UPLOAD_ERR_NO_FILE);
                     if ($uploadError===UPLOAD_ERR_NO_FILE) continue;
                     if ($uploadError===UPLOAD_ERR_INI_SIZE || $uploadError===UPLOAD_ERR_FORM_SIZE) throw new InvalidArgumentException('A file is larger than the server upload limit. The app allows up to 5 GB per message; hosting limits may be lower.');
-                    if ($uploadError!==UPLOAD_ERR_OK || !is_uploaded_file($upload['tmp_name'][$index]??'')) throw new InvalidArgumentException('A file upload failed. Check the server upload limits and try again.');
+                    if ($uploadError!==UPLOAD_ERR_OK || !upload_is_valid((string)($upload['tmp_name'][$index]??''))) throw new InvalidArgumentException('A file upload failed. Check the server upload limits and try again.');
                     $size=filesize($upload['tmp_name'][$index]);
                     if ($size===false || $size<0 || $size>$maxBytes) throw new InvalidArgumentException('Each attached file must be 5 GB or smaller.');
                     $totalBytes+=$size;
@@ -325,7 +325,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             foreach ($files as $file) {
                 $relative='storage/chat/'.bin2hex(random_bytes(24)).'.bin';
                 $absolute=__DIR__.'/'.$relative;
-                if (!move_uploaded_file($file['tmp'],$absolute)) throw new InvalidArgumentException('A file could not be stored. Check available disk space and chat storage permissions.');
+                if (!upload_move($file['tmp'],$absolute)) throw new InvalidArgumentException('A file could not be stored. Check available disk space and chat storage permissions.');
                 $storedFiles[]=$absolute;
                 query('INSERT INTO chat_attachments (message_id,original_file_name,storage_path,mime_type,file_size_bytes,uploaded_by) VALUES (?,?,?,?,?,?)',[$messageId,$file['name'],$relative,$file['mime'],$file['size'],$user['id']]);
             }
@@ -714,19 +714,30 @@ page_start('Chat','chat.php'); error_message($error);
     textarea?.addEventListener('input',grow);
     textarea?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();compose.requestSubmit();}});
     files?.addEventListener('change',()=>{fileNames.textContent=files.files.length?'📎 '+Array.from(files.files,f=>f.name).join(', '):'';});
-    if(compose)compose.addEventListener('submit',event=>{
+    let sending=false;
+    if(compose)compose.addEventListener('submit',async event=>{
         event.preventDefault();
-        if(!textarea.value.trim()&&!files.files.length)return;
-        const xhr=new XMLHttpRequest(),progress=document.getElementById('chat-upload-progress'),status=document.getElementById('chat-upload-status'),button=compose.querySelector('button[type="submit"]');
-        const data=new FormData(compose);
-        xhr.open('POST',compose.getAttribute('action')||('chat.php?id='+selectedId));button.disabled=true;
-        if(files.files.length){progress.hidden=false;status.textContent='Uploading…';}
-        xhr.upload.onprogress=e=>{if(e.lengthComputable&&files.files.length){progress.value=Math.round(e.loaded/e.total*100);status.textContent=`Uploading… ${progress.value}%`;}};
-        const done=msg=>{button.disabled=false;progress.hidden=true;status.textContent=msg||'';status.classList.toggle('is-error',!!msg);};
+        if(sending||(!textarea.value.trim()&&!files.files.length))return;
+        const progress=document.getElementById('chat-upload-progress'),status=document.getElementById('chat-upload-status'),button=compose.querySelector('button[type="submit"]');
+        let pieced=null;
+        const done=msg=>{sending=false;button.disabled=false;progress.hidden=true;status.textContent=msg||'';status.classList.toggle('is-error',!!msg);if(pieced){pieced.restore();pieced=null;}};
+        sending=true;button.disabled=true;
+        const big=Array.from(files.files).reduce((sum,f)=>sum+f.size,0)>=5*1024*1024;
+        if(files.files.length){progress.hidden=false;progress.value=0;status.classList.remove('is-error');status.textContent='Uploading…';}
+        // Big files (videos…) go up in small pieces first, so they never get stuck on the hosting size limits.
+        if(big&&window.bhaviChunkUploadReady&&window.bhaviChunkUploadReady()){
+            try{
+                pieced=await window.bhaviChunkUpload(compose,p=>{progress.value=Math.floor(p.loaded/p.total*100);status.textContent=`Uploading… ${progress.value}%`+(p.count>1?` (${p.index+1} of ${p.count})`:'');});
+                status.textContent='Sending…';
+            }catch(error){done((error&&error.message)||'Upload failed. Check the connection and try again.');return;}
+        }
+        const xhr=new XMLHttpRequest(),data=new FormData(compose);
+        xhr.open('POST',compose.getAttribute('action')||('chat.php?id='+selectedId));
+        if(!pieced)xhr.upload.onprogress=e=>{if(e.lengthComputable&&files.files.length){progress.value=Math.round(e.loaded/e.total*100);status.textContent=`Uploading… ${progress.value}%`;}};
         xhr.onload=()=>{
             const serverError=new DOMParser().parseFromString(xhr.responseText,'text/html').querySelector('.alert.error');
             if(serverError){done(serverError.textContent.trim());return;}
-            if(xhr.status>=200&&xhr.status<400){textarea.value='';grow();files.value='';fileNames.textContent='';done();refresh(true);refreshConversations();textarea.focus();}
+            if(xhr.status>=200&&xhr.status<400){done();textarea.value='';grow();files.value='';fileNames.textContent='';refresh(true);refreshConversations();textarea.focus();}
             else done(xhr.status===413?'Upload exceeds the server request size limit.':'Message or file could not be sent. Please try again.');
         };
         xhr.onerror=()=>done('Upload failed. Check the connection and try again.');

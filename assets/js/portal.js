@@ -199,50 +199,109 @@ document.querySelectorAll('[data-expires-at]').forEach(notification => {
   setTimeout(showCurrent, 350);
 })();
 
-// Big uploads (task videos…): send with a progress bar instead of a page that looks stuck.
-// Small uploads keep the normal form submit. The server's reply (or the page it redirects to) replaces this page.
-document.querySelectorAll('form[data-upload-progress]').forEach(form => form.addEventListener('submit', event => {
-  if (event.defaultPrevented || !window.FormData || !window.XMLHttpRequest) return;
-  const files = [...form.querySelectorAll('input[type=file]')].flatMap(input => [...(input.files || [])]);
+// Big files (long videos…) go to the server in small pieces (upload-chunk.php): no single request is too big
+// for the hosting limits, and a dropped connection only repeats one piece instead of the whole video.
+// bhaviChunkUpload(form, onProgress) sends every chosen file of the form that way, then swaps the file inputs
+// for "__chunked_files[]" tokens, so the normal form submit carries only text. The server
+// (includes/chunk-upload.php) puts the files back into $_FILES. Returns { restore() } to undo the swap.
+window.bhaviChunkUpload = async (form, onProgress) => {
+  const csrf = (form.querySelector('input[name="csrf"]') || {}).value || '';
+  const pieceBytes = Number(document.body.dataset.chunkBytes) || 2 * 1024 * 1024;
+  const inputs = [...form.querySelectorAll('input[type=file]')].filter(input => !input.disabled && input.name && input.files && input.files.length);
+  const jobs = inputs.flatMap(input => [...input.files].map(file => ({ input, file })));
+  const total = jobs.reduce((sum, job) => sum + job.file.size, 0) || 1;
+  const added = [];
+  const restore = () => { added.forEach(el => el.remove()); inputs.forEach(input => { input.disabled = false; }); };
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const sendPiece = async body => {
+    for (let attempt = 1; ; attempt++) {
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 180000);
+      try {
+        const response = await fetch('upload-chunk.php', { method: 'POST', body, credentials: 'same-origin', signal: controller.signal });
+        const data = await response.json().catch(() => ({ error: 'The server returned an invalid answer (' + response.status + ').' }));
+        if (!response.ok || data.error) {
+          const error = new Error(data.error || 'Upload failed (' + response.status + ').');
+          error.final = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429;
+          throw error;
+        }
+        return data;
+      } catch (error) {
+        if (error.final || attempt >= 8) throw error;
+        await new Promise(resolve => setTimeout(resolve, Math.min(15000, 1500 * attempt))); // wait for the network, then repeat this piece
+      } finally { clearTimeout(timer); }
+    }
+  };
+  let done = 0;
+  try {
+    for (let i = 0; i < jobs.length; i++) {
+      const { input, file } = jobs[i];
+      if (!file.size) throw new Error('"' + file.name + '" is empty. Choose the file again.');
+      const id = newId();
+      let token = '';
+      for (let offset = 0; offset < file.size;) {
+        const end = Math.min(file.size, offset + pieceBytes), body = new FormData();
+        body.append('csrf', csrf); body.append('upload_id', id); body.append('offset', String(offset));
+        body.append('size', String(file.size)); body.append('name', file.name);
+        body.append('chunk', file.slice(offset, end), 'chunk');
+        const result = await sendPiece(body);
+        offset = end;
+        if (result.done) token = result.token;
+        if (onProgress) onProgress({ loaded: done + offset, total, file, index: i, count: jobs.length });
+      }
+      if (!token) throw new Error('The server did not finish saving "' + file.name + '". Try again.');
+      done += file.size;
+      const hidden = document.createElement('input');
+      hidden.type = 'hidden'; hidden.name = '__chunked_files[]'; hidden.value = token + '|' + input.name;
+      form.appendChild(hidden); added.push(hidden);
+    }
+  } catch (error) { restore(); throw error; }
+  inputs.forEach(input => { input.disabled = true; }); // the files are on the server now; do not send them again
+  return { restore };
+};
+window.bhaviChunkUploadReady = () => !!(window.fetch && window.FormData && window.crypto && window.crypto.getRandomValues && window.AbortController && document.body && document.body.dataset.chunkBytes);
+
+// Forms marked data-upload-progress (assign work, re-upload a file…): when the chosen files are big, upload them
+// piece by piece with a progress bar, then submit the form normally. Small uploads keep the normal form submit.
+document.querySelectorAll('form[data-upload-progress]').forEach(form => form.addEventListener('submit', async event => {
+  if (event.defaultPrevented || !window.bhaviChunkUploadReady()) return;
+  const files = [...form.querySelectorAll('input[type=file]')].filter(input => !input.disabled).flatMap(input => [...(input.files || [])]);
   const total = files.reduce((sum, file) => sum + file.size, 0);
   if (total < 5 * 1024 * 1024) return;
   event.preventDefault();
-  let data;
-  try { data = new FormData(form, event.submitter || undefined); } catch (e) {
-    data = new FormData(form);
-    if (event.submitter && event.submitter.name) data.append(event.submitter.name, event.submitter.value);
-  }
-  const mb = bytes => (bytes / 1048576).toFixed(bytes < 104857600 ? 1 : 0) + ' MB';
+  const submitter = event.submitter;
+  const mb = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB' : (bytes / 1048576).toFixed(bytes < 104857600 ? 1 : 0) + ' MB';
   const box = document.createElement('div');
   box.className = 'upload-progress';
   box.setAttribute('role', 'status');
   box.innerHTML = '<div class="upload-progress-card"><strong>Uploading files…</strong><p data-up-text>Starting…</p><div class="upload-progress-bar"><span data-up-bar></span></div><small>Please keep this page open until it finishes.</small></div>';
   document.body.appendChild(box);
   const text = box.querySelector('[data-up-text]'), bar = box.querySelector('[data-up-bar]');
-  form.querySelectorAll('button[type=submit],button:not([type])').forEach(b => { b.disabled = true; });
-  const xhr = new XMLHttpRequest();
-  const target = form.getAttribute('action') || window.location.href;
-  xhr.open('POST', target);
-  xhr.upload.addEventListener('progress', e => {
-    if (!e.lengthComputable) return;
-    const pct = Math.min(100, Math.round(e.loaded / e.total * 100));
-    bar.style.width = pct + '%';
-    text.textContent = pct < 100 ? `${pct}% · ${mb(e.loaded)} of ${mb(e.total)}` : 'Upload complete — saving…';
-  });
-  const failed = message => {
-    text.textContent = message;
+  const buttons = [...form.querySelectorAll('button[type=submit],button:not([type])')];
+  buttons.forEach(b => { b.disabled = true; });
+  let uploading = true;
+  const guard = e => { if (uploading) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', guard);
+  try {
+    await window.bhaviChunkUpload(form, p => {
+      const pct = Math.min(100, Math.floor(p.loaded / p.total * 100));
+      bar.style.width = pct + '%';
+      text.textContent = (p.count > 1 ? (p.index + 1) + ' of ' + p.count + ' · ' : '') + pct + '% · ' + mb(p.loaded) + ' of ' + mb(p.total);
+    });
+    text.textContent = 'Upload complete — saving…';
+    if (submitter && submitter.name) {
+      const s = document.createElement('input'); s.type = 'hidden'; s.name = submitter.name; s.value = submitter.value; form.appendChild(s);
+    }
+    uploading = false;
+    window.removeEventListener('beforeunload', guard);
+    HTMLFormElement.prototype.submit.call(form);
+  } catch (error) {
+    uploading = false;
+    window.removeEventListener('beforeunload', guard);
+    text.textContent = (error && error.message) || 'Upload stopped — check your internet connection and try again.';
     box.classList.add('is-error');
-    form.querySelectorAll('button[type=submit],button:not([type])').forEach(b => { b.disabled = false; });
-    setTimeout(() => box.remove(), 6000);
-  };
-  xhr.addEventListener('load', () => {
-    if (xhr.status >= 500 || xhr.status === 0) { failed('Upload failed (server error ' + xhr.status + '). Please try again.'); return; }
-    if (xhr.responseURL && xhr.responseURL !== new URL(target, window.location.href).href) history.replaceState(null, '', xhr.responseURL);
-    document.open(); document.write(xhr.responseText); document.close();
-  });
-  xhr.addEventListener('error', () => failed('Upload stopped — check your internet connection and try again.'));
-  xhr.addEventListener('timeout', () => failed('Upload took too long. Try fewer or smaller files.'));
-  xhr.send(data);
+    buttons.forEach(b => { b.disabled = false; });
+    setTimeout(() => box.remove(), 8000);
+  }
 }));
 
 // Live alerts on every page: new chat messages and other notifications pop up (WhatsApp-style card with the
