@@ -63,7 +63,16 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $extra['printing_details']=in_array('printing',$categories,true)?json_encode(client_printing_input($_POST['printing']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):($record['printing_details']??null);
         $extra['service_guidelines']=json_encode(client_guidelines_input($_POST['guidelines']??null,$categories),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $extra['status_remark']=optional_text('status_remark',1000);
-        $extra['paid_ads']=$marketingMode?json_encode(client_paid_ads_input($_POST['paid_ads']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):($record['paid_ads']??null);
+        // Paid ads are optional: when switched off, the saved budget and entries are kept but hidden.
+        if (!$marketingMode) $extra['paid_ads']=$record['paid_ads']??null;
+        elseif (isset($_POST['paid_ads_on'])) $extra['paid_ads']=json_encode(client_paid_ads_input($_POST['paid_ads']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        else $extra['paid_ads']=json_encode(['enabled'=>false]+client_paid_ads($record??[]),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        // Website, domain & GMB: for Digital Marketing, Website, App and Software clients.
+        if ($marketingMode || array_intersect(['website','mobile_app','software'],$categories)) {
+            if (!is_string($_POST['domain_password']??'') || strlen($_POST['domain_password']??'')>1000) throw new InvalidArgumentException('Passwords must be 1,000 characters or fewer.');
+            $extra+=['domain_name'=>optional_text('domain_name',255),'domain_provider'=>optional_text('domain_provider',100),'domain_username'=>optional_text('domain_username',255),'domain_password_cipher'=>($_POST['domain_password']??'')!==''?credential_encrypt($_POST['domain_password']):($record['domain_password_cipher']??null),'domain_expiry'=>optional_date('domain_expiry'),'gmb_url'=>optional_text('gmb_url',2048),'gmb_access_granted'=>($_POST['gmb_access_granted']??'')==='1'?1:0];
+            if ($extra['gmb_url']!=='' && (!filter_var($extra['gmb_url'],FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($extra['gmb_url'],PHP_URL_SCHEME)??''),['http','https'],true))) throw new InvalidArgumentException('Enter a valid http:// or https:// GMB link.');
+        }
         $meetingOverride=null;
         $validSocialLinks=[];
         if (!$websiteMode) {
@@ -90,10 +99,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $clientType=$_POST['client_type']??'non-premium';
             if (!in_array($clientType,['premium','non-premium'],true)) throw new InvalidArgumentException('Select a valid client type.');
             $legacySocialUrl=$validSocialLinks[0]['url']??'';
-            foreach (['domain_password','gmb_password'] as $secretField) if (!is_string($_POST[$secretField]??'' ) || strlen($_POST[$secretField]??'')>1000) throw new InvalidArgumentException('Passwords must be 1,000 characters or fewer.');
-            $extra+=['client_type'=>$clientType,'ending_date'=>optional_date('ending_date'),'social_media_url'=>$legacySocialUrl,'gmb_url'=>optional_text('gmb_url',2048),'domain_name'=>optional_text('domain_name',255),'domain_provider'=>optional_text('domain_provider',100),'domain_username'=>optional_text('domain_username',255),'domain_password_cipher'=>($_POST['domain_password']??'')!==''?credential_encrypt($_POST['domain_password']):($record['domain_password_cipher']??null),'domain_expiry'=>optional_date('domain_expiry'),'gmb_username'=>optional_text('gmb_username',255),'gmb_password_cipher'=>($_POST['gmb_password']??'')!==''?credential_encrypt($_POST['gmb_password']):($record['gmb_password_cipher']??null),'gmb_access_granted'=>isset($_POST['gmb_access_granted'])?1:0];
+            if (!is_string($_POST['gmb_password']??'') || strlen($_POST['gmb_password']??'')>1000) throw new InvalidArgumentException('Passwords must be 1,000 characters or fewer.');
+            $extra+=['client_type'=>$clientType,'ending_date'=>optional_date('ending_date'),'social_media_url'=>$legacySocialUrl,'gmb_username'=>optional_text('gmb_username',255),'gmb_password_cipher'=>($_POST['gmb_password']??'')!==''?credential_encrypt($_POST['gmb_password']):($record['gmb_password_cipher']??null)];
             if ($extra['starting_date'] && $extra['ending_date'] && $extra['ending_date']<$extra['starting_date']) throw new InvalidArgumentException('Ending date cannot be before starting date.');
-            foreach (['social_media_url','gmb_url'] as $key) if ($extra[$key]!=='' && (!filter_var($extra[$key],FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($extra[$key],PHP_URL_SCHEME)??''),['http','https'],true))) throw new InvalidArgumentException('Enter valid http:// or https:// social media and GMB URLs.');
+            if ($extra['social_media_url']!=='' && (!filter_var($extra['social_media_url'],FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($extra['social_media_url'],PHP_URL_SCHEME)??''),['http','https'],true))) throw new InvalidArgumentException('Enter valid http:// or https:// social media URLs.');
             foreach (['monthly_reels','monthly_posters','monthly_carousels','monthly_blogs'] as $key) {
                 $number=filter_var($_POST[$key]??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>1000000]]);
                 if ($number===false) throw new InvalidArgumentException('Monthly work quantities must be whole numbers from 0 to 1,000,000.');
@@ -378,19 +387,24 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
     $adsBudget=is_scalar($adsDraft['monthly_budget']??null)?(string)$adsDraft['monthly_budget']:'';
     $adsRows=array_values(array_filter((array)($adsDraft['entries']??[]),'is_array')) ?: [['date'=>date('Y-m-d')]];
     $adsMonths=$record && !$formPosted?client_paid_ads_months(client_paid_ads($record)):[];
+    $adsOn=$formPosted?isset($_POST['paid_ads_on']):client_paid_ads($record??[])['enabled'];
     ?>
     <section class="emp-card cl-ads-card" data-cl-cats="digital_marketing"<?= $on?'':' hidden' ?>>
-        <h3>Paid ads</h3>
-        <p class="emp-card-sub">Set how much the client gives for paid ads every month, then add each day you ran ads — date, platform and amount.</p>
-        <fieldset class="cl-plain-fieldset" data-cl-ads data-month="<?= h(date('Y-m')) ?>" data-month-label="<?= h(date('F Y')) ?>"<?= $on?'':' disabled' ?>>
+        <h3>Paid ads <small class="cl-optional">(optional)</small></h3>
+        <label class="cl-ads-toggle"><input type="checkbox" name="paid_ads_on" value="1" data-cl-ads-on<?= $adsOn?' checked':'' ?>><span>This client runs paid ads</span></label>
+        <p class="emp-card-sub" data-cl-ads-hint<?= $adsOn?'':' hidden' ?>>Enter how many ads the client wants every month and the total amount for them, then add each day you ran an ad — date, platform and amount.</p>
+        <fieldset class="cl-plain-fieldset" data-cl-ads data-month="<?= h(date('Y-m')) ?>" data-month-label="<?= h(date('F Y')) ?>"<?= $on && $adsOn?'':' disabled' ?><?= $adsOn?'':' hidden' ?>>
             <div class="emp-grid">
-                <label>Monthly paid ads budget (₹)<input name="paid_ads[monthly_budget]" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. 2000" value="<?= h($adsBudget==='0.00'?'':$adsBudget) ?>" data-cl-ads-budget><small>Example: ₹2,000 every month</small></label>
+                <?php $adsCount=is_scalar($adsDraft['ad_count']??null)?(string)$adsDraft['ad_count']:''; ?>
+                <label>How many ads per month<input name="paid_ads[ad_count]" type="number" min="0" max="100000" step="1" placeholder="e.g. 10" value="<?= h($adsCount==='0'?'':$adsCount) ?>" data-cl-ads-count><small>Example: 10 ads every month</small></label>
+                <label>Total amount for these ads per month (₹)<input name="paid_ads[monthly_budget]" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. 20000" value="<?= h($adsBudget==='0.00'?'':$adsBudget) ?>" data-cl-ads-budget><small>Example: ₹20,000 for all 10 ads</small></label>
             </div>
             <div class="cl-print-summary cl-ads-summary">
-                <div><span>Monthly budget</span><strong data-ads-out="budget">₹0</strong></div>
+                <div><span>Total amount</span><strong data-ads-out="budget">₹0</strong></div>
                 <div><span>Spent in <?= h(date('F')) ?></span><strong data-ads-out="spent">₹0</strong></div>
                 <div class="is-profit"><span>Balance for <?= h(date('F')) ?></span><strong data-ads-out="balance">₹0</strong></div>
                 <div><span>Ads run in <?= h(date('F')) ?></span><strong data-ads-out="count">0</strong></div>
+                <div><span>Ads left in <?= h(date('F')) ?></span><strong data-ads-out="left">—</strong></div>
             </div>
             <div data-cl-items="paid-ads">
                 <h4 class="cl-ads-title">Date-wise paid ads</h4>
@@ -523,6 +537,27 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         </fieldset>
     </section>
     <?php endforeach; ?>
+    <?php $domainCats=['digital_marketing','website','mobile_app','software']; $on=(bool)array_intersect($domainCats,$selectedCategories);
+    $providerValue=(string)$value('domain_provider'); $providers=['Hostinger','GoDaddy','Other'];
+    $accessWithUs=$formPosted?(($_POST['gmb_access_granted']??'')==='1'):!empty($record['gmb_access_granted']); ?>
+    <section class="emp-card" id="domain-details" data-cl-cats="<?= h(implode(' ',$domainCats)) ?>"<?= $on?'':' hidden' ?>>
+        <h3>Website, domain &amp; GMB</h3>
+        <p class="emp-card-sub">Domain name, where it was bought, its login, expiry date, GMB link and who has the access.</p>
+        <fieldset class="emp-grid cl-plain-fieldset"<?= $on?'':' disabled' ?>>
+            <label>Domain name<input name="domain_name" maxlength="255" value="<?= h($value('domain_name')) ?>" placeholder="example.com"></label>
+            <label>Domain purchased from<select name="domain_provider"><option value="">Choose provider</option><?php foreach ($providers as $provider): ?><option value="<?= h($provider) ?>"<?= $providerValue===$provider?' selected':'' ?>><?= h($provider) ?></option><?php endforeach; if ($providerValue!=='' && !in_array($providerValue,$providers,true)): ?><option value="<?= h($providerValue) ?>" selected><?= h($providerValue) ?></option><?php endif; ?></select></label>
+            <label>Username<input name="domain_username" maxlength="255" value="<?= h($value('domain_username')) ?>" autocomplete="off"></label>
+            <div class="cl-pass-field"><label for="domain_password">Password</label><div class="password-wrapper"><input type="password" id="domain_password" name="domain_password" maxlength="1000" autocomplete="new-password" placeholder="<?= !empty($record['domain_password_cipher'])?'Leave blank to keep saved password':'' ?>"><button type="button" class="password-eye" data-password-toggle="domain_password" aria-controls="domain_password" aria-pressed="false" aria-label="Show password" title="Show password"><?= icon('eye') ?></button></div>
+                <?php if (!empty($record['domain_password_cipher'])): ?><details class="simple-details"><summary>View saved password</summary><div class="password-wrapper"><input type="password" id="saved-domain-password" aria-label="Saved domain password" value="<?= h(credential_decrypt($record['domain_password_cipher'])) ?>" readonly><button type="button" class="password-eye" data-password-toggle="saved-domain-password" aria-controls="saved-domain-password" aria-pressed="false" aria-label="Show password" title="Show password"><?= icon('eye') ?></button></div></details><?php endif; ?></div>
+            <label>Domain expiry date<input type="date" name="domain_expiry" value="<?= h($value('domain_expiry')) ?>"></label>
+            <label>GMB link<input type="url" name="gmb_url" maxlength="2048" value="<?= h($value('gmb_url')) ?>" placeholder="https://"></label>
+            <div class="emp-full cl-access-choice" role="radiogroup" aria-label="Who has the access">
+                <span>Access is with</span>
+                <label><input type="radio" name="gmb_access_granted" value="1"<?= $accessWithUs?' checked':'' ?>> Us</label>
+                <label><input type="radio" name="gmb_access_granted" value="0"<?= $accessWithUs?'':' checked' ?>> Client</label>
+            </div>
+        </fieldset>
+    </section>
     <section class="emp-card" id="design-guidelines" data-cl-cats="branding"<?= in_array('branding',$selectedCategories,true)?'':' hidden' ?>>
         <h3>Design guidelines</h3>
         <p class="emp-card-sub">Branding notes for the team. Employees can download the client logo.</p>
@@ -603,16 +638,10 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
             <label>Project age<input value="<?= h(project_age($value('starting_date') ?: null)) ?>" readonly class="emp-soft"></label>
         </div>
     </section>
-    <section class="panel form-section"><h2>Website, domain, GMB &amp; social media</h2><div class="fields">
-<div class="field"><label for="domain_name">Domain name</label><input id="domain_name" name="domain_name" maxlength="255" value="<?= h($value('domain_name')) ?>" placeholder="example.com"></div>
-<div class="field"><label for="domain_provider">Domain purchased from</label><select id="domain_provider" name="domain_provider"><option value="">Choose provider</option><?php foreach (['Hostinger','GoDaddy','Other'] as $provider): ?><option value="<?= h($provider) ?>" <?= $value('domain_provider')===$provider?'selected':'' ?>><?= h($provider) ?></option><?php endforeach; ?></select></div>
-<div class="field"><label for="domain_username">Domain account username</label><input id="domain_username" name="domain_username" maxlength="255" value="<?= h($value('domain_username')) ?>"></div>
-<div class="field"><label for="domain_password">Domain account password</label><div class="password-wrapper"><input type="password" id="domain_password" name="domain_password" autocomplete="new-password" placeholder="Leave blank to keep saved password"><button type="button" class="password-eye" data-password-toggle="domain_password" aria-controls="domain_password" aria-pressed="false" aria-label="Show password" title="Show password"><?= icon('eye') ?></button></div><?php if (!empty($record['domain_password_cipher'])): ?><details class="simple-details"><summary>View saved domain password</summary><div class="password-wrapper"><input type="password" id="saved-domain-password" value="<?= h(credential_decrypt($record['domain_password_cipher'])) ?>" readonly><button type="button" class="password-eye" data-password-toggle="saved-domain-password" aria-controls="saved-domain-password" aria-pressed="false" aria-label="Show password" title="Show password"><?= icon('eye') ?></button></div></details><?php endif; ?></div>
-<div class="field"><label for="domain_expiry">Domain expiry date</label><input type="date" id="domain_expiry" name="domain_expiry" value="<?= h($value('domain_expiry')) ?>"></div>
-<div class="field"><label for="gmb_url">Google Business Profile URL</label><input type="url" id="gmb_url" name="gmb_url" value="<?= h($value('gmb_url')) ?>" placeholder="https://" maxlength="2048"></div>
+    <section class="panel form-section"><h2>GMB login &amp; social media</h2><div class="fields">
 <div class="field"><label for="gmb_username">GMB login username / email</label><input id="gmb_username" name="gmb_username" maxlength="255" value="<?= h($value('gmb_username')) ?>"></div>
 <div class="field"><label for="gmb_password">GMB password</label><div class="password-wrapper"><input type="password" id="gmb_password" name="gmb_password" autocomplete="new-password" placeholder="Leave blank to keep saved password"><button type="button" class="password-eye" data-password-toggle="gmb_password" aria-controls="gmb_password" aria-pressed="false" aria-label="Show password" title="Show password"><?= icon('eye') ?></button></div><?php if (!empty($record['gmb_password_cipher'])): ?><details class="simple-details"><summary>View saved GMB password</summary><div class="password-wrapper"><input type="password" id="saved-gmb-password" value="<?= h(credential_decrypt($record['gmb_password_cipher'])) ?>" readonly><button type="button" class="password-eye" data-password-toggle="saved-gmb-password" aria-controls="saved-gmb-password" aria-pressed="false" aria-label="Show password" title="Show password"><?= icon('eye') ?></button></div></details><?php endif; ?></div>
-<div class="field full social-access-grid"><div class="gmb-access-field sa-access"><label>Access status</label><label class="gmb-access-check" for="gmb_access_granted"><input id="gmb_access_granted" type="checkbox" name="gmb_access_granted" value="1" <?= ($_SERVER['REQUEST_METHOD']==='POST'?isset($_POST['gmb_access_granted']):!empty($record['gmb_access_granted']))?'checked':'' ?>><span>Client has granted us access</span></label><p class="help">Check this when the client has shared Google Business Profile access with your team.</p></div>
+<div class="field full social-access-grid">
 <div class="sa-head"><label>Social media links</label><p class="help">Enter a platform name and its URL. Add as many as needed.</p></div><div id="social-link-rows"><?php
 $savedSocialLinks=$id?rows('SELECT id,platform_name AS platform,url,username,password_cipher FROM client_social_links WHERE client_id=? ORDER BY id',[$id]):[];
 $savedSocialPasswords=array_column($savedSocialLinks,'password_cipher','id');
@@ -752,8 +781,18 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
         });
         var out = function (k) { return box.querySelector('[data-ads-out="' + k + '"]'); };
         out('budget').textContent = rupees(budget); out('spent').textContent = rupees(spent); out('count').textContent = count;
+        var planned = Number(box.querySelector('[data-cl-ads-count]').value) || 0;
+        if (planned) out('count').textContent = count + ' of ' + planned;
+        out('left').textContent = planned ? (count > planned ? 'Over by ' + (count - planned) : planned - count) : '—';
         out('balance').textContent = budget - spent < 0 ? 'Over by ' + rupees(spent - budget) : rupees(budget - spent);
         out('balance').parentElement.classList.toggle('is-over', budget - spent < 0);
+    }
+    // Paid ads are optional: the budget and entries show only when "This client runs paid ads" is ticked.
+    function updateAdsSwitch() {
+        var sw = form.querySelector('[data-cl-ads-on]'), box = form.querySelector('[data-cl-ads]'); if (!sw || !box) return;
+        var hint = form.querySelector('[data-cl-ads-hint]');
+        box.hidden = !sw.checked; if (hint) hint.hidden = !sw.checked;
+        box.disabled = !sw.checked || !has('digital_marketing');
     }
     // "Other" in a type list: show the box to type a new name.
     function toggleOther(select) {
@@ -794,6 +833,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
             section.hidden = !on;
             section.querySelectorAll('fieldset.cl-plain-fieldset').forEach(function (f) { f.disabled = !on; });
         });
+        updateAdsSwitch();
         normalSections.forEach(function (section) {
             section.hidden = !marketing || (!isProject && section.hasAttribute('data-project-only'));
             section.disabled = !marketing || (section.tagName === 'BUTTON' && section.hidden);
@@ -834,6 +874,7 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     });
     form.addEventListener('change', function (event) {
         if (event.target.matches('[data-cl-type]')) toggleOther(event.target);
+        if (event.target.matches('[data-cl-ads-on]')) { updateAdsSwitch(); updateAds(); }
         if (['client_categories[]', 'services[]'].includes(event.target.name)) updateServices();
         update();
     });

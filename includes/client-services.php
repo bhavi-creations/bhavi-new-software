@@ -263,13 +263,19 @@ function client_paid_ads_input($input): array
         $entries[] = ['date' => $date, 'platform' => $platform, 'amount' => $money, 'note' => $note];
     }
     usort($entries, static fn($a, $b) => strcmp($a['date'], $b['date']));
-    return ['monthly_budget' => client_amount_input($input['monthly_budget'] ?? '', 'monthly paid ads budget') ?? '0.00', 'entries' => $entries];
+    $count = trim(is_scalar($input['ad_count'] ?? null) ? (string) $input['ad_count'] : '');
+    if ($count !== '' && filter_var($count, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 100000]]) === false) throw new InvalidArgumentException('Number of ads must be a whole number from 0 to 1,00,000.');
+    return ['enabled' => true, 'ad_count' => (int) $count, 'monthly_budget' => client_amount_input($input['monthly_budget'] ?? '', 'monthly paid ads budget') ?? '0.00', 'entries' => $entries];
 }
 
 function client_paid_ads(array $client): array
 {
     $ads = client_json($client['paid_ads'] ?? null);
-    return ['monthly_budget' => (string) ($ads['monthly_budget'] ?? '0.00'), 'entries' => array_values(array_filter((array) ($ads['entries'] ?? []), 'is_array'))];
+    $budget = (string) ($ads['monthly_budget'] ?? '0.00');
+    $entries = array_values(array_filter((array) ($ads['entries'] ?? []), 'is_array'));
+    // Paid ads are optional: older saves have no "enabled" flag, so they count as on when anything was entered.
+    $enabled = array_key_exists('enabled', $ads) ? (bool) $ads['enabled'] : (money_cents($budget) > 0 || $entries);
+    return ['enabled' => $enabled, 'ad_count' => max(0, (int) ($ads['ad_count'] ?? 0)), 'monthly_budget' => $budget, 'entries' => $entries];
 }
 
 /** Month-wise paid ads (newest first, this month always included): budget, spent, balance in paise. */
@@ -383,8 +389,8 @@ function client_services_details(array $client, bool $showMoney): void
             <?php endif; ?>
         <?php endif; ?>
         <?php $ads = client_paid_ads($client);
-        if ($showMoney && in_array('digital_marketing', $categories, true) && (money_cents($ads['monthly_budget']) > 0 || $ads['entries'])): ?>
-            <h3>Paid ads · <?= h(rupees_label($ads['monthly_budget'])) ?> per month</h3>
+        if ($showMoney && in_array('digital_marketing', $categories, true) && $ads['enabled'] && (money_cents($ads['monthly_budget']) > 0 || $ads['ad_count'] || $ads['entries'])): ?>
+            <h3>Paid ads · <?= $ads['ad_count'] ? h($ads['ad_count'] . ' ' . ($ads['ad_count'] === 1 ? 'ad' : 'ads') . ' for ') : '' ?><?= h(rupees_label($ads['monthly_budget'])) ?> per month</h3>
             <div class="table-scroll"><table><thead><tr><th>Month</th><th>Budget</th><th>Spent</th><th>Balance</th></tr></thead><tbody>
                 <?php foreach (client_paid_ads_months($ads) as $m): ?><tr><td><?= h(date('F Y', strtotime($m['month'] . '-01'))) ?></td><td><?= h(rupees_label($m['budget'] / 100)) ?></td><td><?= h(rupees_label($m['spent'] / 100)) ?></td><td><?= $m['balance'] < 0 ? 'Over by ' : '' ?><?= h(rupees_label(abs($m['balance']) / 100)) ?></td></tr><?php endforeach; ?>
             </tbody></table></div>

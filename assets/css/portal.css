@@ -5614,7 +5614,7 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
    keeps its card: Platform | URL, Username | Password, Remove. */
 .record-form .social-access-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row dense;gap:16px 24px;align-items:start}
 .social-access-grid>.sa-access{grid-column:1;grid-row:1}
-.social-access-grid>.sa-head{grid-column:2;grid-row:1}
+.social-access-grid>.sa-head{grid-column:1/-1;grid-row:1}
 .social-access-grid>.sa-head p{margin:4px 0 0}
 .social-access-grid #social-link-rows{display:contents}
 .social-access-grid .social-link-row{margin:0}
@@ -5723,6 +5723,13 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .cl-category-chips span{padding:11px 18px;font-size:13.5px;white-space:nowrap}
 .cl-plain-fieldset{min-inline-size:0;margin:0;padding:0;border:0}
 .cl-page [data-cl-cats][hidden],.cl-page [data-cl-other-type][hidden]{display:none!important}
+.cl-page [data-cl-ads][hidden],.cl-page [data-cl-ads-hint][hidden]{display:none!important}
+.cl-optional{font-size:12px;font-weight:500;color:var(--emp-muted)}
+.cl-page .cl-ads-toggle{display:inline-flex;align-items:center;gap:8px;margin:4px 0 10px;font-weight:600;cursor:pointer}
+.cl-access-choice{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px}
+.cl-access-choice>span{font-size:12.5px;font-weight:600}
+.cl-pass-field{display:grid;gap:6px;align-content:start}
+.cl-page .cl-access-choice label{display:inline-flex;align-items:center;gap:6px;font-weight:500;cursor:pointer}
 .cl-item-head,.cl-item-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.4fr) 32px;gap:10px;align-items:start}
 .cl-item-head{margin-bottom:6px;color:var(--emp-muted);font-size:12px;font-weight:600}
 .cl-item-row{margin-bottom:10px}
@@ -5831,7 +5838,7 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .ml-form select,.ml-form input{width:100%;box-sizing:border-box}
 @media(max-width:600px){.ml-form{grid-template-columns:minmax(0,1fr)}}
 /* Digital marketing paid ads */
-.cl-ads-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.cl-ads-summary{grid-template-columns:repeat(5,minmax(0,1fr))}
 .cl-ads-summary .is-over{border-color:#b42318;background:#fef3f2}
 .cl-ads-summary .is-over strong{color:#b42318}
 .cl-ads-title{margin:6px 0 8px;font-size:13px}
