@@ -12,6 +12,18 @@ if ($editId && !$record) fail(404,'Report not found.');
 if ($record) $date=$record['report_date'];
 $labels=['received_at'=>'Content received / collected on','started_at'=>'Work started on','sent_at'=>'Sent to client on WhatsApp','approved_at'=>'Client approved on','uploaded_at'=>'Uploaded to social media on'];
 $error=null;
+if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='send_report') {
+    // Send the month's work report to the client; they answer Satisfied / Okay / Not satisfied.
+    check_csrf();
+    require_once __DIR__.'/includes/paid-ads.php';
+    $sendMonth=paid_ads_month(is_string($_POST['month']??null)?$_POST['month']:date('Y-m'));
+    try {
+        if (!$client) throw new InvalidArgumentException('Select a client.');
+        report_feedback_send($client,$sendMonth,'work',client_text_value($_POST['md_note']??'',1000,'Message'));
+        flash('Work report for '.$sendMonth->format('F Y').' sent to the client.');
+    } catch (Throwable $e) { flash(mutation_error($e),'error'); }
+    redirect('admin-client-work-report.php?client_id='.$clientId.'&date='.$sendMonth->format('Y-m-d').'#send-report');
+}
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     check_csrf();
     try {
@@ -55,7 +67,8 @@ page_start('Client work report','admin-client-work-report.php'); error_message($
 ?>
 <section class="panel"><form method="get" class="fields"><div class="field"><label>Client<select name="client_id" required><option value="">Select client</option><?= options(rows('SELECT id,client_name FROM clients WHERE deleted_at IS NULL ORDER BY client_name'),'client_name',$clientId) ?></select></label></div><div class="field"><label>Select date<input name="date" type="date" value="<?= h($date) ?>" required></label></div><div class="field"><button class="primary">View calendar</button></div></form></section>
 <?php if ($client): ?>
-<section class="panel"><h2><?= h($client['client_name']) ?> — <?= h($month->format('F Y')) ?></h2><p class="help">Monthly completion counts work scheduled in this month with an upload date entered. Each report is one item.</p><div class="table-scroll"><table><thead><tr><th>Work</th><th>Monthly target</th><th>Uploaded</th><th>Remaining</th></tr></thead><tbody><?php foreach (['reel'=>'monthly_reels','poster'=>'monthly_posters','carousel'=>'monthly_carousels'] as $type=>$key): $done=$completed[$type]??0; ?><tr><td><?= h(ucfirst($type)) ?></td><td><?= (int)$client[$key] ?></td><td><?= $done ?></td><td><?= max(0,(int)$client[$key]-$done) ?></td></tr><?php endforeach; ?></tbody></table></div></section>
+<section class="panel"><h2><?= h($client['client_name']) ?> — <?= h($month->format('F Y')) ?></h2><p class="help">Monthly completion counts work scheduled in this month with an upload date entered. Each report is one item.</p><div class="table-scroll"><table><thead><tr><th>Work</th><th>Monthly target</th><th>Uploaded</th><th>Remaining</th></tr></thead><tbody><?php foreach (['reel'=>'monthly_reels','poster'=>'monthly_posters','carousel'=>'monthly_carousels'] as $type=>$key): $done=$completed[$type]??0; ?><tr><td><?= h(ucfirst($type)) ?></td><td><?= (int)$client[$key] ?></td><td><?= $done ?></td><td><?= max(0,(int)$client[$key]-$done) ?></td></tr><?php endforeach; ?></tbody></table></div><?php require_once __DIR__.'/includes/paid-ads.php'; $monthAds=paid_ads_totals(paid_ads_rows($clientId,$month)); if ($monthAds['count']): ?><p class="help">Paid ads this month: <?= $monthAds['count'] ?> · <?= h(rupees_label($monthAds['spent']/100)) ?> spent · <?= number_format($monthAds['leads']) ?> leads<?= $monthAds['pending']?' · '.h(rupees_label($monthAds['pending']/100)).' payment pending':'' ?> · <a href="paid-ads.php?client_id=<?= $clientId ?>&month=<?= $month->format('Y-m') ?>">Open paid ads</a></p><?php else: ?><p class="help"><a href="paid-ads.php?client_id=<?= $clientId ?>&month=<?= $month->format('Y-m') ?>">Add paid ads for this month</a></p><?php endif; ?></section>
+<?php report_feedback_staff_box($client,$month,'work','send_report'); ?>
 <section class="panel"><div class="toolbar"><a class="button secondary" href="?client_id=<?= $clientId ?>&date=<?= $month->modify('-1 month')->format('Y-m-d') ?>">Previous month</a><strong><?= h($month->format('F Y')) ?></strong><a class="button secondary" href="?client_id=<?= $clientId ?>&date=<?= $next->format('Y-m-d') ?>">Next month</a></div><div class="table-scroll"><table class="client-report-calendar"><thead><tr><?php foreach (['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] as $day): ?><th><?= $day ?></th><?php endforeach; ?></tr></thead><tbody><tr><?php
 $offset=(int)$month->format('N')-1; $days=(int)$month->format('t');
 for ($cell=0;$cell<(int)(ceil(($offset+$days)/7)*7);$cell++):

@@ -63,14 +63,12 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $extra['printing_details']=in_array('printing',$categories,true)?json_encode(client_printing_input($_POST['printing']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):($record['printing_details']??null);
         $extra['service_guidelines']=json_encode(client_guidelines_input($_POST['guidelines']??null,$categories),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $extra['status_remark']=optional_text('status_remark',1000);
-        // Paid ads are optional: when switched off, the saved budget and entries are kept but hidden.
-        if (!$marketingMode) $extra['paid_ads']=$record['paid_ads']??null;
-        elseif (isset($_POST['paid_ads_on'])) $extra['paid_ads']=json_encode(client_paid_ads_input($_POST['paid_ads']??null),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        else $extra['paid_ads']=json_encode(['enabled'=>false]+client_paid_ads($record??[]),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        // Paid ads moved to the Paid Ads page (sidebar): the client form no longer changes them.
+        $extra['paid_ads']=$record['paid_ads']??null;
         // Website, domain & GMB: for Digital Marketing, Website, App and Software clients.
         if ($marketingMode || array_intersect(['website','mobile_app','software'],$categories)) {
             if (!is_string($_POST['domain_password']??'') || strlen($_POST['domain_password']??'')>1000) throw new InvalidArgumentException('Passwords must be 1,000 characters or fewer.');
-            $extra+=['domain_name'=>optional_text('domain_name',255),'domain_provider'=>optional_text('domain_provider',100),'domain_username'=>optional_text('domain_username',255),'domain_password_cipher'=>($_POST['domain_password']??'')!==''?credential_encrypt($_POST['domain_password']):($record['domain_password_cipher']??null),'domain_expiry'=>optional_date('domain_expiry'),'gmb_url'=>optional_text('gmb_url',2048),'gmb_access_granted'=>($_POST['gmb_access_granted']??'')==='1'?1:0];
+            $extra+=['domain_name'=>optional_text('domain_name',255),'domain_provider'=>optional_text('domain_provider',100),'domain_owner'=>in_array($_POST['domain_owner']??'',['client','us'],true)?$_POST['domain_owner']:null,'domain_username'=>optional_text('domain_username',255),'domain_password_cipher'=>($_POST['domain_password']??'')!==''?credential_encrypt($_POST['domain_password']):($record['domain_password_cipher']??null),'domain_expiry'=>optional_date('domain_expiry'),'gmb_url'=>optional_text('gmb_url',2048),'gmb_access_granted'=>($_POST['gmb_access_granted']??'')==='1'?1:0];
             if ($extra['gmb_url']!=='' && (!filter_var($extra['gmb_url'],FILTER_VALIDATE_URL) || !in_array(strtolower(parse_url($extra['gmb_url'],PHP_URL_SCHEME)??''),['http','https'],true))) throw new InvalidArgumentException('Enter a valid http:// or https:// GMB link.');
         }
         $meetingOverride=null;
@@ -382,56 +380,6 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
     </section>
 
     <?php
-    $on=in_array('digital_marketing',$selectedCategories,true);
-    $adsDraft=$formPosted?(is_array($_POST['paid_ads']??null)?$_POST['paid_ads']:[]):client_paid_ads($record??[]);
-    $adsBudget=is_scalar($adsDraft['monthly_budget']??null)?(string)$adsDraft['monthly_budget']:'';
-    $adsRows=array_values(array_filter((array)($adsDraft['entries']??[]),'is_array')) ?: [['date'=>date('Y-m-d')]];
-    $adsMonths=$record && !$formPosted?client_paid_ads_months(client_paid_ads($record)):[];
-    $adsOn=$formPosted?isset($_POST['paid_ads_on']):client_paid_ads($record??[])['enabled'];
-    ?>
-    <section class="emp-card cl-ads-card" data-cl-cats="digital_marketing"<?= $on?'':' hidden' ?>>
-        <h3>Paid ads <small class="cl-optional">(optional)</small></h3>
-        <label class="cl-ads-toggle"><input type="checkbox" name="paid_ads_on" value="1" data-cl-ads-on<?= $adsOn?' checked':'' ?>><span>This client runs paid ads</span></label>
-        <p class="emp-card-sub" data-cl-ads-hint<?= $adsOn?'':' hidden' ?>>Enter how many ads the client wants every month and the total amount for them, then add each day you ran an ad — date, platform and amount.</p>
-        <fieldset class="cl-plain-fieldset" data-cl-ads data-month="<?= h(date('Y-m')) ?>" data-month-label="<?= h(date('F Y')) ?>"<?= $on && $adsOn?'':' disabled' ?><?= $adsOn?'':' hidden' ?>>
-            <div class="emp-grid">
-                <?php $adsCount=is_scalar($adsDraft['ad_count']??null)?(string)$adsDraft['ad_count']:''; ?>
-                <label>How many ads per month<input name="paid_ads[ad_count]" type="number" min="0" max="100000" step="1" placeholder="e.g. 10" value="<?= h($adsCount==='0'?'':$adsCount) ?>" data-cl-ads-count><small>Example: 10 ads every month</small></label>
-                <label>Total amount for these ads per month (₹)<input name="paid_ads[monthly_budget]" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. 20000" value="<?= h($adsBudget==='0.00'?'':$adsBudget) ?>" data-cl-ads-budget><small>Example: ₹20,000 for all 10 ads</small></label>
-            </div>
-            <div class="cl-print-summary cl-ads-summary">
-                <div><span>Total amount</span><strong data-ads-out="budget">₹0</strong></div>
-                <div><span>Spent in <?= h(date('F')) ?></span><strong data-ads-out="spent">₹0</strong></div>
-                <div class="is-profit"><span>Balance for <?= h(date('F')) ?></span><strong data-ads-out="balance">₹0</strong></div>
-                <div><span>Ads run in <?= h(date('F')) ?></span><strong data-ads-out="count">0</strong></div>
-                <div><span>Ads left in <?= h(date('F')) ?></span><strong data-ads-out="left">—</strong></div>
-            </div>
-            <div data-cl-items="paid-ads">
-                <h4 class="cl-ads-title">Date-wise paid ads</h4>
-                <div class="cl-item-head cl-ads-row"><span>Date</span><span>Platform</span><span>Amount (₹)</span><span>Note</span><span></span></div>
-                <div data-cl-item-rows>
-                    <?php foreach ($adsRows as $i=>$row): $platform=is_string($row['platform']??null)?$row['platform']:'meta'; ?>
-                    <div class="cl-item-row cl-ads-row" data-cl-item-row>
-                        <input type="date" name="paid_ads[entries][<?= $i ?>][date]" aria-label="Date" value="<?= h(is_string($row['date']??null)?$row['date']:'') ?>" data-cl-ads-date>
-                        <select name="paid_ads[entries][<?= $i ?>][platform]" aria-label="Platform"><?php foreach (CLIENT_AD_PLATFORMS as $pk=>$pl): ?><option value="<?= h($pk) ?>"<?= $platform===$pk?' selected':'' ?>><?= h($pl) ?></option><?php endforeach; ?></select>
-                        <input type="number" name="paid_ads[entries][<?= $i ?>][amount]" min="0.01" max="9999999999.99" step="0.01" placeholder="₹ 0" aria-label="Amount" value="<?= h(is_scalar($row['amount']??null)?(string)$row['amount']:'') ?>" data-cl-ads-amount>
-                        <input name="paid_ads[entries][<?= $i ?>][note]" maxlength="255" placeholder="e.g. Diwali offer post boost" aria-label="Note" value="<?= h(is_string($row['note']??null)?$row['note']:'') ?>">
-                        <button type="button" class="emp-link-btn" data-cl-remove-row aria-label="Remove entry">✕</button>
-                    </div>
-                    <?php endforeach; ?>
-                </div>
-                <button type="button" class="emp-link-btn" data-cl-add-row>+ Add paid ad</button>
-            </div>
-            <?php if (count($adsMonths)>1 || ($adsMonths && $adsMonths[0]['spent'])): ?>
-            <div class="table-scroll cl-ads-months"><table>
-                <thead><tr><th>Month</th><th>Budget</th><th>Spent</th><th>Balance</th></tr></thead>
-                <tbody><?php foreach ($adsMonths as $m): ?><tr><td><?= h(date('F Y',strtotime($m['month'].'-01'))) ?></td><td><?= h(rupees_label($m['budget']/100)) ?></td><td><?= h(rupees_label($m['spent']/100)) ?></td><td class="<?= $m['balance']<0?'fr-neg':'fr-pos' ?>"><?= $m['balance']<0?'Over by ':'' ?><?= h(rupees_label(abs($m['balance'])/100)) ?></td></tr><?php endforeach; ?></tbody>
-            </table></div>
-            <?php endif; ?>
-        </fieldset>
-    </section>
-
-    <?php
     // Type list (the MD can grow it from Website Details, or by choosing Other here).
     $typeSelect=static function (string $service,string $name,string $current,string $placeholder) use ($serviceTypes): void {
         $list=$serviceTypes[$service]??[];
@@ -545,6 +493,7 @@ page_start($record?'Edit client':'Add client','add-client.php'); error_message($
         <p class="emp-card-sub">Domain name, where it was bought, its login, expiry date, GMB link and who has the access.</p>
         <fieldset class="emp-grid cl-plain-fieldset"<?= $on?'':' disabled' ?>>
             <label>Domain name<input name="domain_name" maxlength="255" value="<?= h($value('domain_name')) ?>" placeholder="example.com"></label>
+            <?php $ownerValue=(string)$value('domain_owner'); ?><label>Domain is with<select name="domain_owner"><option value="">Choose</option><option value="client"<?= $ownerValue==='client'?' selected':'' ?>>Client (in the client's account)</option><option value="us"<?= $ownerValue==='us'?' selected':'' ?>>Us (Bhavi Creations account)</option></select><small>Whose account the domain is in</small></label>
             <label>Domain purchased from<select name="domain_provider"><option value="">Choose provider</option><?php foreach ($providers as $provider): ?><option value="<?= h($provider) ?>"<?= $providerValue===$provider?' selected':'' ?>><?= h($provider) ?></option><?php endforeach; if ($providerValue!=='' && !in_array($providerValue,$providers,true)): ?><option value="<?= h($providerValue) ?>" selected><?= h($providerValue) ?></option><?php endif; ?></select></label>
             <label>Username<input name="domain_username" maxlength="255" value="<?= h($value('domain_username')) ?>" autocomplete="off"></label>
             <div class="cl-pass-field"><label for="domain_password">Password</label><div class="password-wrapper"><input type="password" id="domain_password" name="domain_password" maxlength="1000" autocomplete="new-password" placeholder="<?= !empty($record['domain_password_cipher'])?'Leave blank to keep saved password':'' ?>"><button type="button" class="password-eye" data-password-toggle="domain_password" aria-controls="domain_password" aria-pressed="false" aria-label="Show password" title="Show password"><?= icon('eye') ?></button></div>
@@ -774,11 +723,8 @@ foreach ($socialDraft as $index=>$link): if (!is_array($link)) continue; $savedS
     // Paid ads: this month's budget, spent, balance and number of ads run.
     function updateAds() {
         var box = form.querySelector('[data-cl-ads]'); if (!box) return;
-        var month = box.dataset.month, budget = Number(box.querySelector('[data-cl-ads-budget]').value) || 0, spent = 0, count = 0;
-        box.querySelectorAll('[data-cl-item-row]').forEach(function (row) {
-            var d = row.querySelector('[data-cl-ads-date]').value, a = Number(row.querySelector('[data-cl-ads-amount]').value) || 0;
-            if (d.slice(0, 7) === month && a > 0) { spent += a; count++; }
-        });
+        // Spent and ads run this month come from the Paid Ads page (sent with the form).
+        var budget = Number(box.querySelector('[data-cl-ads-budget]').value) || 0, spent = Number(box.dataset.spent) || 0, count = Number(box.dataset.run) || 0;
         var out = function (k) { return box.querySelector('[data-ads-out="' + k + '"]'); };
         out('budget').textContent = rupees(budget); out('spent').textContent = rupees(spent); out('count').textContent = count;
         var planned = Number(box.querySelector('[data-cl-ads-count]').value) || 0;

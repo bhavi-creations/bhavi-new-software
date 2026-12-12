@@ -278,15 +278,13 @@ function client_paid_ads(array $client): array
     return ['enabled' => $enabled, 'ad_count' => max(0, (int) ($ads['ad_count'] ?? 0)), 'monthly_budget' => $budget, 'entries' => $entries];
 }
 
-/** Month-wise paid ads (newest first, this month always included): budget, spent, balance in paise. */
-function client_paid_ads_months(array $ads): array
+/** Month-wise paid ads (newest first, this month always included): budget, spent, balance in paise. Spent comes from the Paid Ads page. */
+function client_paid_ads_months(array $ads, int $clientId): array
 {
     $budget = money_cents($ads['monthly_budget']);
     $months = [date('Y-m') => 0];
-    foreach ($ads['entries'] as $entry) {
-        $month = substr((string) ($entry['date'] ?? ''), 0, 7);
-        if ($month === '') continue;
-        $months[$month] = ($months[$month] ?? 0) + money_cents((string) ($entry['amount'] ?? '0'));
+    foreach (rows("SELECT DATE_FORMAT(ad_date,'%Y-%m') AS month,SUM(amount) AS spent FROM client_paid_ads WHERE client_id=? AND deleted_at IS NULL GROUP BY DATE_FORMAT(ad_date,'%Y-%m')", [$clientId]) as $row) {
+        $months[$row['month']] = (int) round((float) $row['spent'] * 100);
     }
     krsort($months);
     $list = [];
@@ -388,18 +386,7 @@ function client_services_details(array $client, bool $showMoney): void
                 </div>
             <?php endif; ?>
         <?php endif; ?>
-        <?php $ads = client_paid_ads($client);
-        if ($showMoney && in_array('digital_marketing', $categories, true) && $ads['enabled'] && (money_cents($ads['monthly_budget']) > 0 || $ads['ad_count'] || $ads['entries'])): ?>
-            <h3>Paid ads · <?= $ads['ad_count'] ? h($ads['ad_count'] . ' ' . ($ads['ad_count'] === 1 ? 'ad' : 'ads') . ' for ') : '' ?><?= h(rupees_label($ads['monthly_budget'])) ?> per month</h3>
-            <div class="table-scroll"><table><thead><tr><th>Month</th><th>Budget</th><th>Spent</th><th>Balance</th></tr></thead><tbody>
-                <?php foreach (client_paid_ads_months($ads) as $m): ?><tr><td><?= h(date('F Y', strtotime($m['month'] . '-01'))) ?></td><td><?= h(rupees_label($m['budget'] / 100)) ?></td><td><?= h(rupees_label($m['spent'] / 100)) ?></td><td><?= $m['balance'] < 0 ? 'Over by ' : '' ?><?= h(rupees_label(abs($m['balance']) / 100)) ?></td></tr><?php endforeach; ?>
-            </tbody></table></div>
-            <?php if ($ads['entries']): ?>
-                <div class="table-scroll"><table><thead><tr><th>Date</th><th>Platform</th><th>Amount</th><th>Note</th></tr></thead><tbody>
-                    <?php foreach (array_reverse($ads['entries']) as $entry): ?><tr><td><?= h(date('d M Y', strtotime((string) $entry['date']))) ?></td><td><?= h(CLIENT_AD_PLATFORMS[$entry['platform'] ?? ''] ?? '—') ?></td><td><?= h(rupees_label($entry['amount'] ?? 0)) ?></td><td class="wrap"><?= h($entry['note'] ?? '') ?></td></tr><?php endforeach; ?>
-                </tbody></table></div>
-            <?php endif; ?>
-        <?php endif; ?>
+        <?php // Paid ads are on the Paid Ads page (sidebar), not in the client details. ?>
         <?php foreach (CLIENT_GUIDELINE_FIELDS as $service => $fields): if (!in_array($service, $categories, true) || empty($guidelines[$service])) continue; ?>
             <h3><?= h(CLIENT_CATEGORIES[$service]) ?> guidelines</h3>
             <dl class="details-list">

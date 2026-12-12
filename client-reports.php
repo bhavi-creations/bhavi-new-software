@@ -1,7 +1,21 @@
 <?php
 require_once __DIR__.'/includes/client-portal.php';
 require_once __DIR__.'/includes/client-reviews.php';
-$client=own_client(); $month=client_month(); $reports=client_month_reports((int)$client['id'],$month); $byDate=[];
+require_once __DIR__.'/includes/paid-ads.php';
+$client=own_client(true);
+if ($_SERVER['REQUEST_METHOD']==='POST') {
+    // Answer to the monthly work report the Managing Director sent (Satisfied / Okay / Not satisfied).
+    check_csrf();
+    $feedbackMonth=paid_ads_month(is_string($_POST['month']??null)?$_POST['month']:date('Y-m'));
+    try {
+        if (($_POST['action']??'')!=='report_feedback') throw new InvalidArgumentException('Unknown action.');
+        report_feedback_answer($client,$feedbackMonth,'work');
+        flash('Thank you! Your feedback was sent to the Managing Director.');
+    } catch (Throwable $e) { flash(mutation_error($e),'error'); }
+    redirect('client-reports.php?month='.$feedbackMonth->format('Y-m').'#feedback');
+}
+$month=client_month(); $reports=client_month_reports((int)$client['id'],$month); $byDate=[];
+$monthAdRows=paid_ads_rows((int)$client['id'],$month);$monthAds=paid_ads_totals(paid_ads_apply_shared($monthAdRows,paid_ads_payments($monthAdRows,true)));
 $monthlyReview = one(CLIENT_SUBMITTED_REVIEWS.' AND r.review_month=?', [$client['id'], $month->format('Y-m-d')]);
 foreach ($reports as $report) $byDate[$report['report_date']][]=$report;
 $monthEnd=$month->modify('last day of this month');
@@ -43,7 +57,17 @@ page_start('Work reports','client-reports.php');
         </nav>
     </header>
 
+    <?php report_feedback_client_box($client, $month, 'work'); ?>
+
     <?php client_review_card($monthlyReview, $month); ?>
+
+    <?php if ($monthAds['count']): ?>
+    <a class="pa-strip" href="client-paid-ads.php?month=<?= h($month->format('Y-m')) ?>">
+        <span class="pa-strip-icon"><?= icon('megaphone') ?></span>
+        <span><strong>Paid ads · <?= h($month->format('F Y')) ?></strong><small><?= $monthAds['count'] ?> <?= $monthAds['count']===1?'ad':'ads' ?> · <?= h(rupees_label($monthAds['spent']/100)) ?> spent · <?= number_format($monthAds['reach']) ?> reach · <?= number_format($monthAds['clicks']) ?> clicks · <?= number_format($monthAds['leads']) ?> leads<?= $monthAds['pending']?' · '.h(rupees_label($monthAds['pending']/100)).' payment pending':'' ?></small></span>
+        <em>View →</em>
+    </a>
+    <?php endif; ?>
 
     <div class="wr-targets">
         <?php foreach ($targets as $type=>[$column,$label]): $target=(int)$client[$column]; $done=$delivered[$type]??0; $pct=$target>0?min(100,round($done/$target*100)):($done>0?100:0); ?>

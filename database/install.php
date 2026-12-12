@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 79;
+const PORTAL_SCHEMA_VERSION = 85;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1052,6 +1052,171 @@ function portal_install(PDO $pdo, string $database): void
         $addColumn('invoices', 'document_path', 'VARCHAR(1024) NULL');
         $addColumn('invoices', 'document_name', 'VARCHAR(255) NULL');
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (79)');
+        // Paid ads: one row per ad (date, platform, reel / poster, amount, who paid, payment status, results, creative file).
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_paid_ads (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            ad_date DATE NOT NULL,
+            end_date DATE NULL,
+            platform VARCHAR(20) NOT NULL DEFAULT 'meta',
+            creative_type VARCHAR(20) NOT NULL DEFAULT 'poster',
+            title VARCHAR(255) NOT NULL DEFAULT '',
+            amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+            paid_by ENUM('client','company') NOT NULL DEFAULT 'client',
+            payment_status ENUM('paid','pending') NOT NULL DEFAULT 'paid',
+            payment_done_at DATETIME NULL,
+            payment_reminded_at DATETIME NULL,
+            reach INT UNSIGNED NOT NULL DEFAULT 0,
+            clicks INT UNSIGNED NOT NULL DEFAULT 0,
+            leads INT UNSIGNED NOT NULL DEFAULT 0,
+            notes TEXT NULL,
+            creative_path VARCHAR(1024) NULL,
+            creative_name VARCHAR(255) NULL,
+            creative_mime VARCHAR(120) NULL,
+            creative_size BIGINT UNSIGNED NULL,
+            created_by BIGINT UNSIGNED NOT NULL,
+            deleted_at DATETIME NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_paid_ads_client_date (client_id, ad_date),
+            INDEX idx_paid_ads_pending (payment_status, deleted_at),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (created_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        // A month's work report / paid ads report sent to the client, and the client's answer (satisfied / okay / not satisfied).
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_report_feedback (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            report_month DATE NOT NULL,
+            report_kind ENUM('work','paid_ads') NOT NULL,
+            sent_at DATETIME NOT NULL,
+            sent_by BIGINT UNSIGNED NOT NULL,
+            md_note VARCHAR(1000) NOT NULL DEFAULT '',
+            feedback ENUM('satisfied','okay','not_satisfied') NULL,
+            feedback_note VARCHAR(1000) NOT NULL DEFAULT '',
+            feedback_at DATETIME NULL,
+            UNIQUE KEY uq_client_report_feedback (client_id, report_month, report_kind),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (sent_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        // Date-wise ads typed in the client form before this page existed move here once (who paid was not recorded: client).
+        if (!(int) $pdo->query('SELECT COUNT(*) FROM portal_schema_versions WHERE version=80')->fetchColumn()) {
+            $move = $pdo->prepare("INSERT INTO client_paid_ads (client_id,ad_date,platform,creative_type,title,amount,paid_by,payment_status,notes,created_by) VALUES (?,?,?,'other',?,?,'client','paid','',?)");
+            foreach ($pdo->query("SELECT id,paid_ads,created_by FROM clients WHERE paid_ads IS NOT NULL AND paid_ads<>''")->fetchAll(PDO::FETCH_ASSOC) as $old) {
+                $ads = json_decode((string) $old['paid_ads'], true);
+                if (!is_array($ads) || empty($ads['entries']) || !is_array($ads['entries'])) continue;
+                foreach ($ads['entries'] as $entry) {
+                    $date = is_array($entry) && is_string($entry['date'] ?? null) ? $entry['date'] : '';
+                    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+                    if (!$parsed || $parsed->format('Y-m-d') !== $date || !is_numeric($entry['amount'] ?? null)) continue;
+                    $platform = is_string($entry['platform'] ?? null) && in_array($entry['platform'], ['meta', 'google', 'youtube', 'linkedin', 'other'], true) ? $entry['platform'] : 'meta';
+                    $move->execute([(int) $old['id'], $date, $platform, mb_substr(is_string($entry['note'] ?? null) ? $entry['note'] : '', 0, 255), round((float) $entry['amount'], 2), (int) $old['created_by']]);
+                }
+                unset($ads['entries']);
+                $pdo->prepare('UPDATE clients SET paid_ads=? WHERE id=?')->execute([json_encode($ads, JSON_UNESCAPED_UNICODE), (int) $old['id']]);
+            }
+        }
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (80)');
+        // Money for a client's paid ads: who gave it (client or Bhavi Creations), how much, when and how.
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_ad_funds (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            fund_date DATE NOT NULL,
+            given_by ENUM('client','company') NOT NULL DEFAULT 'client',
+            amount DECIMAL(12,2) NOT NULL,
+            payment_mode VARCHAR(20) NOT NULL DEFAULT '',
+            note VARCHAR(500) NOT NULL DEFAULT '',
+            created_by BIGINT UNSIGNED NOT NULL,
+            deleted_at DATETIME NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_ad_funds_client_date (client_id, fund_date),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (created_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        // Website, domain & GMB: whose account the domain is in (client or us).
+        $addColumn('clients', 'domain_owner', 'VARCHAR(10) NULL');
+        // Paid ads amount agreed with the client (they pay it in parts; remaining = amount − paid).
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_ad_accounts (
+            client_id BIGINT UNSIGNED PRIMARY KEY,
+            total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+            note VARCHAR(500) NOT NULL DEFAULT '',
+            updated_by BIGINT UNSIGNED NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB");
+        // Next payment(s): on which date how much the client will pay; "received" once it comes in.
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_ad_dues (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            due_date DATE NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            note VARCHAR(500) NOT NULL DEFAULT '',
+            status ENUM('upcoming','received') NOT NULL DEFAULT 'upcoming',
+            received_at DATETIME NULL,
+            created_by BIGINT UNSIGNED NOT NULL,
+            deleted_at DATETIME NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_ad_dues_client (client_id, status, due_date),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (created_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        // Link of the reel / poster the ad ran for (Instagram, Facebook, Drive…).
+        $addColumn('client_paid_ads', 'creative_link', 'VARCHAR(2048) NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (81)');
+        // 82: re-run for databases that recorded 81 before the paid ads amount, next payments, reel / poster link and domain owner were added.
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (82)');
+        // 83: each paid ad keeps how much the client has paid for it (balance = amount − paid) and the date the client will pay.
+        $addColumn('client_paid_ads', 'client_paid_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0');
+        $addColumn('client_paid_ads', 'pay_by_date', 'DATE NULL');
+        // A "paid" ad always has its full amount paid (safe to repeat: also covers ads moved by the 80 step later).
+        $pdo->exec("UPDATE client_paid_ads SET client_paid_amount=amount WHERE payment_status='paid' AND client_paid_amount<>amount");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (83)');
+        // 84: monthly paid ads planned in advance (budget, number of ads, who pays, date the client will pay).
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_ad_month_plans (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            plan_month DATE NOT NULL,
+            budget DECIMAL(12,2) NOT NULL DEFAULT 0,
+            ad_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            paid_by ENUM('client','company') NOT NULL DEFAULT 'client',
+            pay_by_date DATE NULL,
+            note VARCHAR(500) NOT NULL DEFAULT '',
+            created_by BIGINT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_ad_month_plan (client_id, plan_month),
+            INDEX idx_ad_month_plan_month (plan_month),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (created_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (84)');
+        // 85: each payment the client makes for an ad, with its date (many per ad). The client sees a payment
+        // once the Managing Director clicks Send (shared_at).
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_ad_payments (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            ad_id BIGINT UNSIGNED NOT NULL,
+            client_id BIGINT UNSIGNED NOT NULL,
+            pay_date DATE NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            note VARCHAR(500) NOT NULL DEFAULT '',
+            shared_at DATETIME NULL,
+            created_by BIGINT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_ad_payments_ad (ad_id, pay_date),
+            INDEX idx_ad_payments_client (client_id, shared_at),
+            FOREIGN KEY (ad_id) REFERENCES client_paid_ads(id),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (created_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        {
+            // What was already paid becomes one payment (already visible to the client, so shared). Safe to repeat:
+            // only ads with a paid amount and no payment rows (also old entries moved by the 80 step later).
+            $pdo->exec("INSERT INTO client_ad_payments (ad_id,client_id,pay_date,amount,note,shared_at,created_by)
+                SELECT id,client_id,LEAST(COALESCE(DATE(payment_done_at),ad_date),CURDATE()),client_paid_amount,'',NOW(),created_by
+                FROM client_paid_ads WHERE client_paid_amount>0 AND id NOT IN (SELECT ad_id FROM client_ad_payments)");
+        }
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (85)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);
