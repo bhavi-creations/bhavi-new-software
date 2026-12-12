@@ -598,7 +598,7 @@ function paid_ad_payments_list(array $payments, ?callable $hidden = null): strin
     foreach ($payments as $p) {
         $html .= '<li><span>' . h(date('d M Y', strtotime($p['pay_date']))) . '</span><b>' . h(rupees_label($p['amount'])) . '</b>';
         if ($hidden) {
-            $html .= $p['shared_at'] ? '<em class="is-sent" title="Client can see it">✓ Sent</em>' : '<em class="is-draft" title="Click Send so the client sees it">Not sent yet</em>';
+            $html .= $p['shared_at'] ? '<em class="is-sent" title="Client can see it">✓ Sent</em>' : '<em class="is-draft" title="Click Send to client so the client sees it">Not sent</em>';
             $html .= '<form method="post" class="pa-paydel" data-confirm="Delete this payment of ' . h(rupees_label($p['amount'])) . '?">' . $hidden((int) $p['ad_id']) . '<input type="hidden" name="action" value="delete_payment"><input type="hidden" name="payment_id" value="' . (int) $p['id'] . '"><button type="submit" title="Delete payment" aria-label="Delete payment">×</button></form>';
         }
         if ((string) $p['note'] !== '') $html .= '<small>' . h($p['note']) . '</small>';

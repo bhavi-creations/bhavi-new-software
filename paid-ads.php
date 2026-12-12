@@ -213,6 +213,10 @@ $planError = $error && ($_POST['action'] ?? '') === 'save_plan';
 $planRecord = $client && !empty($_GET['plan_edit']) ? $plan : null;
 // Plan form values: after a failed save the posted values, else the plan being edited.
 $pv = static fn(string $key, string $fallback = '') => $planError && is_scalar($_POST[$key] ?? null) ? (string) $_POST[$key] : $fallback;
+// Which form is open: only that form's fields show (no lists). Editing or a failed save keeps it open.
+$formMode = $record || $adError ? 'ad' : ($planRecord || $planError ? 'plan' : (in_array($_GET['form'] ?? '', ['ad', 'plan'], true) ? $_GET['form'] : ''));
+$formUrl = static fn(string $form) => 'paid-ads.php?' . ($clientId ? 'client_id=' . $clientId . '&' : '') . 'month=' . $month->format('Y-m') . '&tab=' . ($form === 'plan' ? 'advance' : ($tab === 'amount' ? 'month' : $tab)) . '&form=' . $form . '#' . $form . '-form';
+$closeUrl = ($clientId ? 'paid-ads.php?client_id=' . $clientId . '&month=' . $month->format('Y-m') . '&tab=' . $tab : 'paid-ads.php?month=' . $month->format('Y-m'));
 $planMonthDefault = $planRecord ? $month->format('Y-m') : ($month->format('Y-m') <= date('Y-m') ? date('Y-m', strtotime('first day of next month')) : $month->format('Y-m'));
 page_start('Paid ads', 'paid-ads.php');
 error_message($error);
@@ -220,7 +224,7 @@ error_message($error);
 <div class="pa-page">
 <header class="pa-head">
     <div><h1>Paid ads</h1><p class="help"><strong>This month</strong> shows only the chosen month. <strong>Advance</strong> shows ads and plans added ahead for next months. Add each payment the client makes with its date — the client sees it after you click <strong>Send to client</strong>.</p>
-        <div class="pa-head-actions"><a class="button primary" href="<?= $client && $tab === 'amount' ? h('paid-ads.php?client_id=' . $clientId . '&month=' . $month->format('Y-m') . '&tab=month') : '' ?>#ad-form"><?= icon('plus') ?> Add paid ad</a><a class="button secondary" href="<?= $client ? h('paid-ads.php?client_id=' . $clientId . '&tab=advance') : '' ?>#plan-form">📅 Plan a month in advance</a><?php if ($client): ?><a class="button secondary" href="<?= h('paid-ads.php?client_id=' . $clientId . '&month=' . $month->format('Y-m') . '&tab=month') ?>#send-report"><?= icon('send') ?> Send report to client</a><?php endif; ?></div>
+        <div class="pa-head-actions"><a class="button <?= $formMode === 'ad' ? 'primary is-open' : ($formMode ? 'secondary' : 'primary') ?>" href="<?= h($formUrl('ad')) ?>"<?= $formMode === 'ad' ? ' aria-current="true"' : '' ?>><?= icon('plus') ?> Add paid ad</a><a class="button <?= $formMode === 'plan' ? 'primary is-open' : 'secondary' ?>" href="<?= h($formUrl('plan')) ?>"<?= $formMode === 'plan' ? ' aria-current="true"' : '' ?>>📅 Plan a month in advance</a><?php if ($client): ?><a class="button secondary" href="<?= h('paid-ads.php?client_id=' . $clientId . '&month=' . $month->format('Y-m') . '&tab=month') ?>#send-report"><?= icon('send') ?> Send report to client</a><?php endif; ?></div>
     </div>
     <form method="get" class="pa-pick">
         <label><span>Client</span><select name="client_id" onchange="this.form.submit()"><option value="">All clients (overview)</option><?= options($clients, 'client_name', $clientId) ?></select></label>
@@ -234,7 +238,7 @@ error_message($error);
     </form>
 </header>
 
-<?php if ($client):
+<?php if ($client && !$formMode):
     $hidden = static fn(int $id = 0) => csrf_field() . '<input type="hidden" name="client_id" value="' . $clientId . '"><input type="hidden" name="month" value="' . h($month->format('Y-m')) . '"><input type="hidden" name="tab" value="' . h($tab) . '">' . ($id ? '<input type="hidden" name="id" value="' . $id . '">' : '');
     $advanceAds = paid_ads_advance_rows($clientId);
     $plansAhead = array_values(array_filter(paid_ads_plans_ahead($clientId), static fn($p) => $p['plan_month'] >= $nextMonthFirst));
@@ -265,7 +269,7 @@ error_message($error);
     <?php endif; ?>
 <?php endif; ?>
 
-<?php if (!$client || $tab !== 'amount'):
+<?php if ($formMode === 'ad'):
     $recordPays = $record ? (paid_ads_payments([$record])[(int) $record['id']] ?? []) : [];
     $formDate = $tab === 'advance' && !$client ? today() : ($tab === 'advance' ? $nextMonthFirst : ($month->format('Y-m') === date('Y-m') ? today() : $month->format('Y-m-d')));
 ?>
@@ -314,12 +318,12 @@ error_message($error);
                 <label class="pa-full"><span>Notes</span><textarea name="notes" rows="2" maxlength="2000" placeholder="e.g. Target: Hyderabad, 25–45 age, 5 days"><?= h($v('notes')) ?></textarea></label>
             </div>
         </details>
-        <div class="pa-form-actions"><button class="primary" type="submit"><?= icon('check') ?> <?= $record ? 'Save changes' : 'Save paid ad' ?></button><?php if ($record): ?> <a class="button secondary" href="<?= h($back('#ads')) ?>">Cancel</a><?php endif; ?></div>
+        <div class="pa-form-actions"><button class="primary" type="submit"><?= icon('check') ?> <?= $record ? 'Save changes' : 'Save paid ad' ?></button> <a class="button secondary" href="<?= h($closeUrl . ($client ? '#ads' : '')) ?>">Cancel</a></div>
     </form>
 </section>
 <?php endif; ?>
 
-<?php if (!$client || $tab === 'advance' || $planRecord): ?>
+<?php if ($formMode === 'plan'): ?>
 <section class="panel pa-form-panel pa-plan-panel" id="plan-form">
     <h2 class="pa-form-title">📅 <?= $planRecord ? 'Edit plan · ' . h($month->format('F Y')) : 'Plan a month in advance' ?></h2>
     <p class="help">Set a month's paid ads budget before the ads run — next month or later. Each month then shows <strong>planned · used · left</strong>. The client sees the plan too.</p>
@@ -347,11 +351,12 @@ error_message($error);
             <?php if (!$planRecord): ?><label><span>Repeat</span><select name="plan_repeat"><?php foreach (PAID_AD_PLAN_REPEAT as $k => $l): ?><option value="<?= $k ?>"<?= $pv('plan_repeat', '1') === (string) $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?></select></label><?php endif; ?>
             <label class="pa-wide"><span>Note <small>(optional)</small></span><input name="plan_note" maxlength="500" placeholder="e.g. Sankranti offer – 4 reels + 4 posters" value="<?= h($pv('plan_note', (string) ($planRecord['note'] ?? ''))) ?>"></label>
         </div>
-        <div class="pa-form-actions"><button class="primary" type="submit"><?= icon('check') ?> <?= $planRecord ? 'Save plan' : 'Save monthly plan' ?></button><?php if ($planRecord): ?> <a class="button secondary" href="<?= h($back('#plans')) ?>">Cancel</a><?php endif; ?></div>
+        <div class="pa-form-actions"><button class="primary" type="submit"><?= icon('check') ?> <?= $planRecord ? 'Save plan' : 'Save monthly plan' ?></button> <a class="button secondary" href="<?= h($closeUrl . ($client ? '#plans' : '')) ?>">Cancel</a></div>
     </form>
 </section>
 <?php endif; ?>
 
+<?php if (!$formMode): ?>
 <?php if (!$client):
     $overview = rows("SELECT c.id,c.client_name,c.paid_ads,COUNT(a.id) AS ads,COALESCE(SUM(a.amount),0) AS spent,
             COALESCE(SUM(CASE WHEN a.payment_status='pending' THEN a.amount-a.client_paid_amount END),0) AS pending,
@@ -485,6 +490,7 @@ error_message($error);
         </form>
         <?php ad_dues_list($dues, true, $clientId, $month->format('Y-m')); ?>
     </section>
+<?php endif; ?>
 <?php endif; ?>
 </div>
 <script>

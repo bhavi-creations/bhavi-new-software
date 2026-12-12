@@ -6189,3 +6189,4 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .pa-item-pays>span{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .pa-table td[data-label="Paid by"]{min-width:230px}
 @media (max-width:760px){.pa-tabs{flex-wrap:nowrap;overflow-x:auto}.pa-tab{flex:none;padding:9px 12px}.pa-unsent form,.pa-unsent button{width:100%}.pa-unsent button{justify-content:center}.pa-table td[data-label="Paid by"]{min-width:0}.pa-stack .pa-paycell{align-items:flex-end}.pa-stack .pa-paylist li{justify-content:flex-end}}
+.pa-cell{align-items:flex-start}
