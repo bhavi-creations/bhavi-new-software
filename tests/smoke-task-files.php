@@ -31,7 +31,7 @@ try {
     portal_install($pdo, $database);
     ok((int) val('SELECT MAX(version) FROM portal_schema_versions') === PORTAL_SCHEMA_VERSION, 'schema installed at v' . PORTAL_SCHEMA_VERSION);
     $hash = password_hash('Secret123!', PASSWORD_DEFAULT);
-    $pdo->prepare("INSERT INTO users (full_name,username,password_hash,role,must_change_password) VALUES ('Boss MD','md',?,'admin',0),('Ravi Kumar','ravi',?,'employee',0),('Sita Devi','sita',?,'employee',0),('Kiran Raju','kiran',?,'client',0)")->execute([$hash, $hash, $hash, $hash]);
+    $pdo->prepare("INSERT INTO users (full_name,username,password_hash,role,must_change_password) VALUES ('Boss MD','md',?,'admin',0),('Ravi Kumar','ravi',?,'employee',0),('Sita Devi','sita',?,'employee',0),('Kiran Raju','kiran',?,'client',0),('Team Manager','manager',?,'manager',0)")->execute([$hash, $hash, $hash, $hash, $hash]);
     $md = (int) val("SELECT id FROM users WHERE username='md'"); $ravi = (int) val("SELECT id FROM users WHERE username='ravi'"); $sita = (int) val("SELECT id FROM users WHERE username='sita'"); $kiran = (int) val("SELECT id FROM users WHERE username='kiran'");
     $dept = (int) val('SELECT id FROM departments ORDER BY id LIMIT 1');
     $pdo->prepare("INSERT INTO employee_profiles (user_id,department_id,designation,joining_date) VALUES (?,?,'Designer','2025-01-01'),(?,?,'Editor','2025-01-01')")->execute([$ravi, $dept, $sita, $dept]);
@@ -90,6 +90,70 @@ try {
     ok($sitaB->req('download-assignment-files.php?id=' . $t1)['status'] === 404, 'other employee blocked');
     ok($admin->req('download-assignment-files.php?id=' . $t2)['status'] === 200, 'MD can download all too');
     ok(str_contains($admin->req('manager-assigned-status.php')['body'], 'download-assignment-files.php?id=' . $t1), 'MD status dialog has Download all');
+
+    echo "Reassign an unfinished task with files and a daily report\n";
+    $statusPath = 'manager-assigned-status.php';
+    $formPath = $statusPath . '?reassign=' . $t1;
+    ok(str_contains($admin->req($statusPath)['body'], $formPath . '#reassign-task'), 'pending task has a Reassign action in Assigned work status');
+    ok(str_contains($admin->req('admin-dashboard.php')['body'], 'No task reassignment remarks yet.'), 'Managing Director dashboard shows an empty state before any reassignment');
+    $form = $admin->req($formPath)['body'];
+    ok(str_contains($form, 'Remark for Ravi Kumar') && str_contains($form, 'Save remark and reassign'), 'MD can open the reassignment form');
+    $remark = 'Poster still unfinished <review>';
+    $transfer = ['action' => 'reassign_assignment', 'id' => $t1, 'previous_employee_id' => $ravi, 'replacement_employee_id' => $sita, 'reassignment_remark' => $remark];
+    $manager = new B($base);
+    $manager->login('manager', 'Secret123!');
+    ok($manager->req($formPath)['status'] === 403 && $manager->post($statusPath, $transfer)['status'] === 403, 'manager cannot reassign or open the form');
+    ok($emp->post($statusPath, $transfer)['status'] === 403, 'employee cannot reassign');
+    $pdo->prepare("INSERT INTO employee_page_access (user_id,feature,granted_by) VALUES (?,'tasks',?)")->execute([$ravi, $md]);
+    ok($emp->req($statusPath)['status'] === 200 && $emp->post($statusPath, $transfer)['status'] === 403, 'employee with delegated task access cannot reassign');
+    $pdo->prepare("DELETE FROM employee_page_access WHERE user_id=? AND feature='tasks'")->execute([$ravi]);
+    ok(str_contains($admin->post($formPath, array_replace($transfer, ['reassignment_remark' => ' ']))['body'], 'valid reassignment remark'), 'blank remark is rejected');
+    ok(str_contains($admin->post($formPath, array_replace($transfer, ['replacement_employee_id' => $ravi]))['body'], 'Choose a different employee'), 'original employee is rejected');
+    $pdo->exec("UPDATE work_assignments SET status='completed' WHERE id=$t2");
+    ok(str_contains($admin->post($statusPath, array_replace($transfer, ['id' => $t2]))['body'], 'no longer pending'), 'completed task cannot be reassigned');
+
+    $emp->req('employee-assigned-work.php?task=' . $t1);
+    $update = ['action' => 'update_assignment', 'assignment_id' => $t1, 'task_status' => 'pending', 'time_spent_hours' => '15 min', 'remark' => 'Draft ready'];
+    ok($emp->post('employee-assigned-work.php?task=' . $t1, $update)['status'] === 303, 'original employee submitted pending work');
+    $priorEntryId = (int) val('SELECT id FROM daily_work_entries WHERE assignment_id=?', [$t1]);
+    $pdo->exec("UPDATE work_assignments SET started_at=NOW(), timer_resumed_at=NOW(), timer_accumulated_seconds=30 WHERE id=$t1");
+    $pdo->exec("UPDATE work_assignments SET priority='high', reference_link='https://example.com/brief' WHERE id=$t1");
+    $newDepartment = (int) val('SELECT id FROM departments WHERE id<>? ORDER BY id LIMIT 1', [$dept]);
+    $pdo->prepare('UPDATE employee_profiles SET department_id=? WHERE user_id=?')->execute([$newDepartment, $sita]);
+    $pdo->prepare("INSERT INTO client_requirements (client_id,department_id,title,brief,due_date,status,created_by) VALUES (?,?,'Poster request','Poster brief',CURDATE(),'in_progress',?)")->execute([$clientId, $dept, $kiran]);
+    $requestId = (int) $pdo->lastInsertId();
+    $pdo->prepare('UPDATE work_assignments SET requirement_id=? WHERE id=?')->execute([$requestId, $t1]);
+    $pdo->prepare('INSERT INTO requirement_assignments (requirement_id,employee_id,assigned_by) VALUES (?,?,?)')->execute([$requestId, $ravi, $md]);
+
+    $result = $admin->post($formPath, $transfer);
+    ok($result['status'] === 303, 'unfinished task with a report can be reassigned');
+    $newTask = (int) val('SELECT id FROM work_assignments WHERE reassigned_from_id=? AND employee_id=? AND deleted_at IS NULL', [$t1, $sita]);
+    $dashboard = $admin->req('admin-dashboard.php')['body'];
+    ok(str_contains($dashboard, 'Recent task reassignment remarks')
+        && str_contains($dashboard, 'From <strong>Ravi Kumar</strong> to <strong>Sita Devi</strong>')
+        && str_contains($dashboard, '<p class="admin-task-reassignment-remark">Poster still unfinished &lt;review&gt;</p>'), 'Managing Director sees the remark and both employees directly on the dashboard');
+    $assignedStatus = $admin->req($statusPath . '?employee=' . $sita)['body'];
+    ok(preg_match('/<div class="st-reassignment-remark">\s*<strong>Reassignment remark for Ravi Kumar<\/strong>\s*<p>Poster still unfinished &lt;review&gt;<\/p>/', $assignedStatus) === 1, 'remark is visible on the task row outside the details dialog');
+    ok($newTask && (int) val('SELECT department_id FROM work_assignments WHERE id=?', [$newTask]) === $newDepartment, 'replacement receives the task in their department');
+    ok((int) val('SELECT requirement_id FROM work_assignments WHERE id=?', [$newTask]) === $requestId && (int) val('SELECT employee_id FROM requirement_assignments WHERE requirement_id=?', [$requestId]) === $sita && (int) val('SELECT COUNT(*) FROM requirement_assignments WHERE requirement_id=?', [$requestId]) === 1, 'client request remains linked and direct access moves to the replacement');
+    ok((int) val('SELECT COUNT(*) FROM work_assignments cur JOIN work_assignments old ON old.id=cur.reassigned_from_id WHERE cur.id=? AND cur.title=old.title AND cur.client_id=old.client_id AND cur.description=old.description AND cur.work_date=old.work_date AND cur.priority=old.priority AND cur.reference_link=old.reference_link AND cur.editing_type=old.editing_type AND cur.started_at IS NULL AND cur.status=\'pending\' AND cur.time_spent_minutes=0', [$newTask]) === 1, 'same task details with fresh progress');
+    ok((int) val('SELECT assignment_id FROM daily_work_entries WHERE id=?', [$priorEntryId]) === $t1 && (int) val('SELECT COUNT(*) FROM work_assignments WHERE id=? AND deleted_at IS NOT NULL AND timer_resumed_at IS NULL AND timer_accumulated_seconds>=30', [$t1]) === 1, 'original report is retained and timer stops');
+    ok($names($newTask) === $names($t1) && $sitaB->req('download-assignment-files.php?id=' . $newTask)['body'] === $zip['body'], 'replacement can download all the same files');
+    ok($emp->req('download-assignment-files.php?id=' . $t1)['status'] === 404 && $emp->post('employee-assigned-work.php?task=' . $t1, $update)['status'] === 403, 'original employee can no longer open task files or submit progress');
+    ok((int) val("SELECT COUNT(*) FROM notifications WHERE recipient_id=? AND title='1 task assigned' AND message LIKE 'Diwali poster%'", [$sita]) === 1, 'replacement receives a task notification');
+    ok(!str_contains($sitaB->req('employee-assigned-work.php?task=' . $newTask)['body'], 'Poster still unfinished'), 'replacement cannot see the MD remark');
+    ok($admin->post($formPath, $transfer)['status'] === 200 && (int) val('SELECT COUNT(*) FROM work_assignments WHERE reassigned_from_id=?', [$t1]) === 1, 'a stale submission cannot create a second reassignment');
+
+    $secondTransfer = array_replace($transfer, ['id' => $newTask, 'previous_employee_id' => $sita, 'replacement_employee_id' => $ravi, 'reassignment_remark' => 'Returning to the original employee']);
+    ok($admin->post($statusPath, $secondTransfer)['status'] === 303, 'task can be reassigned again');
+    $history = $admin->req($statusPath . '?employee=' . $ravi)['body'];
+    ok(str_contains($history, 'Reassignment history') && str_contains($history, 'Poster still unfinished &lt;review&gt;') && str_contains($history, 'Returning to the original employee'), 'MD sees both escaped remarks in the active task history');
+    $dashboard = $admin->req('admin-dashboard.php')['body'];
+    $olderRemarkPosition = strpos($dashboard, 'Poster still unfinished &lt;review&gt;');
+    $newerRemarkPosition = strpos($dashboard, 'Returning to the original employee');
+    ok($olderRemarkPosition !== false && $newerRemarkPosition !== false && $newerRemarkPosition < $olderRemarkPosition, 'dashboard shows both transfers, most recent first');
+    ok(!str_contains($manager->req($statusPath)['body'], 'Poster still unfinished'), 'remarks are visible only to the MD');
+    ok(!str_contains($manager->req('manager-dashboard.php')['body'], 'Poster still unfinished'), 'manager dashboard keeps reassignment remarks private');
     echo "\nAll $checks checks passed.\n";
 } finally {
     if ($process) { proc_terminate($process); proc_close($process); }

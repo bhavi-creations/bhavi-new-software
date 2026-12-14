@@ -3,6 +3,7 @@ require_once __DIR__ . '/layout.php';
 require_once __DIR__ . '/office-timing.php';
 require_once __DIR__ . '/meeting-agenda.php';
 require_once __DIR__ . '/client-reviews.php';
+require_once __DIR__ . '/work.php';
 $user=require_roles([$expectedRole]);
 if (($_GET['view']??'')==='team') redirect('admin-employees.php');
 if (($_GET['view']??'')==='work') redirect('manager-dailywork.php');
@@ -41,6 +42,8 @@ $openClientRequests = count_value("SELECT COUNT(*) $clientRequestScope AND r.sta
 $recentClientRequests = rows("SELECT r.id,r.client_id,r.title,r.brief,r.status,r.created_at,c.client_name $clientRequestScope
     ORDER BY (r.status IN ('assigned','in_progress')) DESC,r.created_at DESC,r.id DESC LIMIT 8");
 $recentClientReviews = rows(ALL_CLIENT_SUBMITTED_REVIEWS.' LIMIT 5');
+$showReassignmentRemarks = empty($user['real_role']);
+$recentReassignments = $showReassignmentRemarks ? work_reassignment_rows(5) : [];
 $greeting=(int)date('G')<12?'Good morning':((int)date('G')<17?'Good afternoon':'Good evening');
 $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60).'h '.str_pad((string)($minutes%60),2,'0',STR_PAD_LEFT).'m'; };
 ?>
@@ -83,6 +86,26 @@ $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60
         <a class="admin-metric-card" href="manager-assigned-status.php"><span class="admin-metric-icon">✓</span><span class="admin-metric-label">Tasks completed</span><strong><?= (int)$todayWork['completed_count'] ?><small class="admin-metric-total"> / <?= (int)$todayWork['task_count'] ?></small></strong><span class="admin-metric-progress"><i style="width:<?= (int)$todayWork['task_count']?min(100,(int)round(100*(int)$todayWork['completed_count']/(int)$todayWork['task_count'])):0 ?>%"></i></span></a>
         <a class="admin-metric-card" href="admin-desk.php"><span class="admin-metric-icon">☑</span><span class="admin-metric-label">To Do</span><strong><?= count_value("SELECT COUNT(*) FROM todo_tasks WHERE user_id=? AND status='open'",[$user['id']]) ?></strong><small>Pending tasks · open your list</small></a>
     </section>
+
+    <?php if ($showReassignmentRemarks): ?>
+    <section class="admin-dashboard-card admin-task-reassignments" id="task-reassignment-remarks" aria-labelledby="task-reassignment-heading">
+        <div class="admin-card-heading">
+            <h2 id="task-reassignment-heading">Recent task reassignment remarks</h2>
+            <a href="manager-assigned-status.php">Assigned work status →</a>
+        </div>
+        <?php if (!$recentReassignments): ?><p class="admin-empty">No task reassignment remarks yet.</p><?php endif; ?>
+        <?php foreach ($recentReassignments as $reassignment): $timestamp = strtotime($reassignment['created_at']); ?>
+            <article class="admin-task-reassignment">
+                <div class="admin-task-reassignment-heading">
+                    <h3><?= h($reassignment['title']) ?></h3>
+                    <time datetime="<?= h(date('c', $timestamp)) ?>"><?= h(date('d M Y, g:i A', $timestamp)) ?></time>
+                </div>
+                <p class="admin-task-reassignment-employees">From <strong><?= h($reassignment['previous_employee_name']) ?></strong> to <strong><?= h($reassignment['new_employee_name']) ?></strong></p>
+                <p class="admin-task-reassignment-remark"><?= h($reassignment['reassignment_remark']) ?></p>
+            </article>
+        <?php endforeach; ?>
+    </section>
+    <?php endif; ?>
 
     <section class="admin-dashboard-card" id="client-requests">
         <div class="admin-card-heading">
@@ -150,6 +173,7 @@ $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60
                     <div><span><i class="late"></i>Late login <small>(after <?= h(office_time_label($officeDefault['start'])) ?>)</small></span><b><?= $lateCount ?></b><em><?= $pct($lateCount) ?>%</em><span class="admin-attendance-bar"><i class="late" style="width:<?= $pct($lateCount) ?>%"></i></span></div>
                     <div><span><i class="absent"></i>Absent</span><b><?= $absentCount ?></b><em><?= $pct($absentCount) ?>%</em><span class="admin-attendance-bar"><i class="absent" style="width:<?= $pct($absentCount) ?>%"></i></span></div>
                 </div>
+                <?php if (empty($user['real_role'])): ?><a class="admin-section-link" href="whatsapp-attendance.php">WhatsApp attendance →</a><?php endif; ?>
             </section>
             <section class="admin-dashboard-card admin-leaves-card">
                 <div class="admin-card-heading"><div><h2>Leave requests</h2><span class="admin-count-badge"><?= $leaveCount ?> pending</span></div><a href="manager-leave-requist.php?status=pending">View all</a></div>

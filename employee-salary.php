@@ -184,7 +184,7 @@ error_message($error);
         <?php foreach (array_reverse($calc['days']) as $day): if (in_array($day['status'], ['upcoming', 'not_joined'], true)) continue; ?>
             <tr class="is-<?= h($day['status']) ?>">
                 <td><strong><?= h(date('d M', strtotime($day['date']))) ?></strong> <small><?= h(date('D', strtotime($day['date']))) ?></small></td>
-                <td><span class="sal-status is-<?= h($day['status']) ?>"><?= h($statusLabels[$day['status']]) ?></span><?php if ($day['label'] !== ''): ?><small class="sal-sub"><?= h($day['label']) ?></small><?php endif; ?></td>
+                <td><span class="sal-status is-<?= h($day['status']) ?>"><?= h(ATTENDANCE_DAY_MARKS[$day['manual_mark'] ?? ''] ?? $statusLabels[$day['status']]) ?></span><?php if ($day['label'] !== ''): ?><small class="sal-sub"><?= h($day['label']) ?></small><?php endif; ?></td>
                 <td><?= $day['login'] ? h(date('g:i A', strtotime($day['login']))) : '—' ?></td>
                 <td><?= $day['logout'] ? h(date('g:i A', strtotime($day['logout']))) : ($day['status'] === 'missed_logout' ? '<span class="sal-bad">Not done</span>' : '—') ?></td>
                 <td><?= $day['worked'] ? h(work_duration_label($day['worked'])) : '—' ?></td>

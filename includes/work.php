@@ -164,7 +164,7 @@ function sync_assignment(int $id): void
 function requirement_task_finished(int $assignmentId): void
 {
     try {
-        $task=one('SELECT a.id,a.title,a.requirement_id,a.assigned_by,a.employee_id,u.full_name AS employee_name,c.client_name FROM work_assignments a JOIN users u ON u.id=a.employee_id LEFT JOIN client_requirements r ON r.id=a.requirement_id LEFT JOIN clients c ON c.id=r.client_id WHERE a.id=? AND a.requirement_id IS NOT NULL',[$assignmentId]);
+        $task=one('SELECT a.id,a.title,a.requirement_id,a.assigned_by,a.employee_id,u.full_name AS employee_name,c.client_name FROM work_assignments a JOIN users u ON u.id=a.employee_id LEFT JOIN client_requirements r ON r.id=a.requirement_id LEFT JOIN clients c ON c.id=r.client_id WHERE a.id=? AND a.deleted_at IS NULL AND a.requirement_id IS NOT NULL',[$assignmentId]);
         if (!$task) return;
         query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message,requirement_id) SELECT id,?,'requirement',?,?,? FROM users WHERE deleted_at IS NULL AND account_status='active' AND id<>? AND (role='admin' OR id<=>?)",
             [$task['employee_id'],'Client work done · '.($task['client_name']??'Client'),$task['title'].' finished by '.$task['employee_name'].'. Open Client requests and click Done to tell the client.',$task['requirement_id'],$task['employee_id'],$task['assigned_by']]);
@@ -227,6 +227,19 @@ function assignment_filter(array $user): array
 function assignment_rows(array $filter): array
 {
     return rows("SELECT a.*,u.full_name,d.name AS department_name,c.client_name,manager.full_name AS assigned_by_name,COALESCE(e.task_status,a.status) AS reported_status,COALESCE(e.time_spent_minutes,a.time_spent_minutes) AS reported_time,COALESCE(e.remark,a.employee_remark) AS reported_remark FROM work_assignments a JOIN users u ON u.id=a.employee_id JOIN departments d ON d.id=a.department_id LEFT JOIN clients c ON c.id=a.client_id JOIN users manager ON manager.id=a.assigned_by LEFT JOIN daily_work_entries e ON e.id=(SELECT latest.id FROM daily_work_entries latest JOIN daily_work_submissions sheet ON sheet.id=latest.submission_id WHERE latest.assignment_id=a.id ORDER BY sheet.work_date DESC,latest.updated_at DESC,latest.id DESC LIMIT 1) WHERE ".$filter['where']." ORDER BY a.work_date DESC,u.full_name,a.id",$filter['params']);
+}
+function work_reassignment_rows(?int $recentLimit = null): array
+{
+    $sql = 'SELECT next_task.id, next_task.reassigned_from_id, next_task.title, next_task.reassignment_remark, next_task.created_at,
+                   previous_employee.full_name AS previous_employee_name, new_employee.full_name AS new_employee_name
+            FROM work_assignments next_task
+            JOIN work_assignments previous_task ON previous_task.id=next_task.reassigned_from_id
+            JOIN users previous_employee ON previous_employee.id=previous_task.employee_id
+            JOIN users new_employee ON new_employee.id=next_task.employee_id';
+    if ($recentLimit !== null) {
+        $sql .= ' ORDER BY next_task.created_at DESC, next_task.id DESC LIMIT ' . $recentLimit;
+    }
+    return rows($sql);
 }
 function report_filter(bool $recentByDefault=false): array
 {

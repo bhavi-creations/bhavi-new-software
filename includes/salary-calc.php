@@ -11,6 +11,7 @@ require_once __DIR__ . '/finance.php';
 require_once __DIR__ . '/office-timing.php';
 
 const SALARY_DAYS_PER_MONTH = 30;
+const ATTENDANCE_DAY_MARKS = ['present' => 'Present (Full day)', 'off' => 'Off day'];
 
 /**
  * Duty hours per day. Without an employee: the office default set on the Office timings page (default 8).
@@ -215,6 +216,8 @@ function salary_month(array $employee, string $month): array
         $rate = $row ? salary_day_rate($row) : 0;
         $isWorking = (bool) ($schedule[(int) $d->format('N')] ?? ((int) $d->format('N') !== 7)) && !isset($holidays[$date]);
         $label = '';
+        $manualMark = null;
+        $mark = $marks[$date] ?? '';
         if ($date < $employee['joining_date'] || ($employee['relieving_date'] && $date > $employee['relieving_date'])) {
             $status = 'not_joined';
         } elseif ($session) {
@@ -222,6 +225,9 @@ function salary_month(array $employee, string $month): array
         } elseif ($date > $today) {
             $status = 'upcoming';
             if (isset($leaves[$date])) $label = $leaves[$date] . ' · approved leave';
+        } elseif (isset(ATTENDANCE_DAY_MARKS[$mark])) {
+            $manualMark = $status = $mark;
+            $label = 'Marked by Managing Director';
         } elseif (!$isWorking) {
             $status = isset($holidays[$date]) ? 'holiday' : 'off';
             $label = $holidays[$date] ?? '';
@@ -239,7 +245,7 @@ function salary_month(array $employee, string $month): array
         }
         if ($monthlyHours !== null) {
             // No cut for days without work; Sundays/holidays are not paid separately.
-            if (in_array($status, ['leave', 'absent', 'off', 'holiday'], true)) { $status = 'free'; $label = $label !== '' ? $label : 'No work'; }
+            if ($manualMark === null && in_array($status, ['leave', 'absent', 'off', 'holiday'], true)) { $status = 'free'; $label = $label !== '' ? $label : 'No work'; }
             if ($status === 'today') $status = 'free';
             if ($row) $rate = (int) round(money_cents((string) $row['amount']) / $monthlyHours); // per hour
         }
@@ -263,7 +269,7 @@ function salary_month(array $employee, string $month): array
             else { $adjust -= $value; $totals['manual_cut'] += $value; }
         }
         $days[] = [
-            'date' => $date, 'status' => $status, 'label' => $label, 'rate' => $rate, 'amount' => $amount, 'adjust' => $adjust,
+            'date' => $date, 'status' => $status, 'label' => $label, 'manual_mark' => $manualMark, 'rate' => $rate, 'amount' => $amount, 'adjust' => $adjust,
             'login' => $session['first_login'] ?? null, 'logout' => ($session && !(int) $session['open_sessions']) ? $session['last_logout'] : null,
             'worked' => (int) ($session['worked'] ?? 0), 'reviews' => $reviews[$date] ?? [], 'adjustments' => $manual[$date] ?? [],
         ];

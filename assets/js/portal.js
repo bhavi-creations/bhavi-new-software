@@ -118,7 +118,7 @@ document.querySelectorAll('[data-expires-at]').forEach(notification => {
 // Reset only the attendance display at midnight in the portal's timezone.
 // Portal authentication and yesterday's unfinished record stay intact.
 (() => {
-  const attendance = document.querySelector('[data-attendance-date]');
+  const attendance = document.querySelector('form.sidebar-attendance[data-attendance-date]');
   if (!attendance) return;
   function refreshDay() {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part => [part.type,part.value]));

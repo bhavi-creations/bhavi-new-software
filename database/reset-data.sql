@@ -12,6 +12,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 -- Attendance and leaves
 TRUNCATE TABLE employee_attendance_sessions;
 TRUNCATE TABLE employee_attendance_days;
+TRUNCATE TABLE employee_whatsapp_attendance;
 TRUNCATE TABLE attendance_reviews;
 TRUNCATE TABLE leave_requests;
 TRUNCATE TABLE holidays;

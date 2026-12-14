@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 88;
+const PORTAL_SCHEMA_VERSION = 91;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1278,6 +1278,28 @@ function portal_install(PDO $pdo, string $database): void
             }
         }
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (88)');
+        // 89: link reassigned tasks to the previous employee's assignment and save the MD's remark.
+        $addColumn('work_assignments', 'reassigned_from_id', 'BIGINT UNSIGNED NULL');
+        $addColumn('work_assignments', 'reassignment_remark', 'TEXT NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (89)');
+        // 90: monthly attendance totals verified by the Managing Director from the WhatsApp login group.
+        $pdo->exec("CREATE TABLE IF NOT EXISTS employee_whatsapp_attendance (
+            attendance_month DATE NOT NULL,
+            employee_id BIGINT UNSIGNED NOT NULL,
+            reviewed_through DATE NOT NULL,
+            present_days TINYINT UNSIGNED NOT NULL,
+            absent_days TINYINT UNSIGNED NOT NULL,
+            updated_by BIGINT UNSIGNED NOT NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (attendance_month, employee_id),
+            FOREIGN KEY (employee_id) REFERENCES employee_profiles(user_id),
+            FOREIGN KEY (updated_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (90)');
+        if (!(int) $pdo->query('SELECT COUNT(*) FROM portal_schema_versions WHERE version=91')->fetchColumn()) {
+            $pdo->exec("ALTER TABLE employee_attendance_days MODIFY status ENUM('pending','present','leave','off') NOT NULL");
+        }
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (91)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

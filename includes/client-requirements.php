@@ -634,7 +634,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                         </label>
                         <small class="cr-upload-count" data-cr-file-count aria-live="polite">No files selected</small>
                     </div>
-                    <div class="cr-pending-files" data-cr-attachments><?php foreach ($pending as $file): ?><span class="cr-pending-file"><span>Ready · <?= h($file['name']) ?></span><input type="hidden" name="uploaded_task_files[<?= h($i) ?>][]" value="<?= h($file['token']) ?>"><button type="button" data-cr-file-remove aria-label="Remove <?= h($file['name']) ?>">×</button></span><?php endforeach; ?></div>
+                    <div class="cr-pending-files" data-cr-attachments><?php foreach ($pending as $number=>$file): ?><span class="cr-pending-file"><span class="cr-file-number" data-cr-file-number>File <?= $number+1 ?></span><span data-cr-file-name>Ready · <?= h($file['name']) ?></span><input type="hidden" name="uploaded_task_files[<?= h($i) ?>][]" value="<?= h($file['token']) ?>"><button type="button" data-cr-file-remove aria-label="Remove <?= h($file['name']) ?>">×</button></span><?php endforeach; ?></div>
                     <small class="cr-upload-error" data-cr-file-error role="alert" hidden></small>
                 </div>
             </fieldset>
@@ -729,6 +729,9 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
 
         const updatePicker = () => {
             const total = attachments.children.length;
+            attachments.querySelectorAll('[data-cr-file-number]').forEach((number, index) => {
+                number.textContent = 'File ' + (index + 1);
+            });
             label.textContent = total ? 'Add more files' : 'Choose files';
             count.textContent = total ? total + (total === 1 ? ' file selected' : ' files selected') : 'No files selected';
         };
@@ -757,7 +760,11 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             for (const file of files) {
                 const chip = document.createElement('span');
                 chip.className = 'cr-pending-file cr-selected-file';
+                const number = document.createElement('span');
+                number.className = 'cr-file-number';
+                number.dataset.crFileNumber = '';
                 const name = document.createElement('span');
+                name.dataset.crFileName = '';
                 name.textContent = file.name;
                 name.title = file.name;
                 const remove = document.createElement('button');
@@ -765,7 +772,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                 remove.dataset.crFileRemove = '';
                 remove.setAttribute('aria-label', 'Remove ' + file.name);
                 remove.textContent = '×';
-                chip.append(name, remove);
+                chip.append(number, name, remove);
                 attachments.appendChild(chip);
                 queue.set(chip, file);
             }
@@ -902,7 +909,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             hidden.name = 'uploaded_task_files[' + task.dataset.index + '][]';
             hidden.value = token;
             chip.appendChild(hidden);
-            chip.querySelector('span').textContent = 'Ready · ' + file.name;
+            chip.querySelector('[data-cr-file-name]').textContent = 'Ready · ' + file.name;
             chip.classList.remove('cr-selected-file');
             attachmentQueues.get(task).delete(chip);
         };

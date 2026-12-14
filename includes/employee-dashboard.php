@@ -1047,7 +1047,7 @@ if (
 
                 // Optional: link this entry to one of the employee's assigned tasks.
                 if (!empty($_POST['assignment_id'])) {
-                    $linkedAssignment = one('SELECT id,client_id FROM work_assignments WHERE id=? AND employee_id=? AND deleted_at IS NULL', [positive_id($_POST['assignment_id']), $user['id']]);
+                    $linkedAssignment = one('SELECT id,client_id FROM work_assignments WHERE id=? AND employee_id=? AND deleted_at IS NULL FOR UPDATE', [positive_id($_POST['assignment_id']), $user['id']]);
                     if (!$linkedAssignment) {
                         throw new InvalidArgumentException('Choose one of your assigned tasks.');
                     }

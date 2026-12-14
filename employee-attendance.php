@@ -9,6 +9,7 @@ function attendance_duration_label($seconds): string
     return intdiv($minutes,60).'h '.str_pad((string)($minutes%60),2,'0',STR_PAD_LEFT).'m';
 }
 $isAdmin=$user['role']==='admin';
+$isManagingDirector=$isAdmin && empty($user['real_role']);
 if (!$isAdmin && isset($_GET['employee']) && (int)$_GET['employee']!==(int)$user['id']) fail(403,'You can only view your own attendance.');
 $selectedEmployeeId=$isAdmin?(isset($_GET['employee'])?positive_id($_GET['employee']):null):(int)$user['id'];
 if ($isAdmin && $selectedEmployeeId===null) {
@@ -26,11 +27,16 @@ if ($isAdmin && $selectedEmployeeId===null) {
         $markAction=$_POST['mark']??'';
         if (!one("SELECT u.id FROM users u JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.id=? AND u.role='employee' AND u.deleted_at IS NULL",[$markEmployee])) fail(404,'Employee not found.');
         if ($markAction==='clear') {
-            query('UPDATE employee_attendance_days SET marked_status=NULL,marked_by=NULL WHERE employee_id=? AND attendance_date=?',[$markEmployee,$viewDate]);
-            flash('Attendance mark removed.');
+            $saved = query("UPDATE employee_attendance_days SET marked_status=NULL,marked_by=NULL WHERE employee_id=? AND attendance_date=? AND marked_status IN ('leave','absent')",[$markEmployee,$viewDate]);
+            if ($saved->rowCount()) flash('Attendance mark removed.');
         } elseif (in_array($markAction,['leave','absent'],true)) {
-            query("INSERT INTO employee_attendance_days (employee_id,attendance_date,status,marked_status,marked_by) VALUES (?,?,'leave',?,?) ON DUPLICATE KEY UPDATE marked_status=VALUES(marked_status),marked_by=VALUES(marked_by)",[$markEmployee,$viewDate,$markAction,$user['id']]);
-            flash($markAction==='leave'?'Marked as leave.':'Marked as absent.');
+            $saved = query(
+                "INSERT INTO employee_attendance_days (employee_id,attendance_date,status,marked_status,marked_by) VALUES (?,?,'leave',?,?)
+                 ON DUPLICATE KEY UPDATE marked_by=IF(marked_status IN ('present','off'),marked_by,VALUES(marked_by)),
+                                         marked_status=IF(marked_status IN ('present','off'),marked_status,VALUES(marked_status))",
+                [$markEmployee,$viewDate,$markAction,$user['id']]
+            );
+            if ($saved->rowCount()) flash($markAction==='leave'?'Marked as leave.':'Marked as absent.');
         } else fail(422,'Choose a valid attendance action.');
         redirect('employee-attendance.php?'.http_build_query(array_filter(['date'=>$viewDate===today()?null:$viewDate,'cal'=>(int)($_POST['cal']??0)?:null])));
     }
@@ -45,14 +51,15 @@ if ($isAdmin && $selectedEmployeeId===null) {
         WHERE u.role='employee' AND u.account_status='active' AND u.deleted_at IS NULL ORDER BY u.full_name",
         [$viewDate,$viewDate,$viewDate,$viewDate,$viewDate,$viewDate,$viewDate,$viewDate]);
 
-    $stats=['logged'=>0,'on_time'=>0,'late'=>0,'absent'=>0,'logged_out'=>0];
+    $stats=['logged'=>0,'on_time'=>0,'late'=>0,'absent'=>0,'not_logged_in'=>0,'logged_out'=>0];
     foreach ($directory as &$employee) {
         $login=$employee['day_login'];
         $lateSeconds=$login?login_late_seconds($login,employee_timing($employee)):0;
-        $employee['state']=$login?($lateSeconds>0?'late':'on_time'):'absent';
+        $employee['manual_label'] = ATTENDANCE_DAY_MARKS[$employee['marked_status'] ?? ''] ?? null;
+        $employee['state']=$login?($lateSeconds>0?'late':'on_time'):($employee['manual_label'] ? $employee['marked_status'] : 'absent');
         $employee['late_seconds']=$lateSeconds;
         if ($login) { $stats['logged']++; $stats[$employee['state']]++; if ($employee['day_logout']) $stats['logged_out']++; }
-        else $stats['absent']++;
+        else { $stats['not_logged_in']++; if ($employee['state']==='absent') $stats['absent']++; }
     }
     unset($employee);
     usort($directory,static fn($a,$b)=>[$a['day_login']?0:1,$a['day_login']??'',$a['full_name']]<=>[$b['day_login']?0:1,$b['day_login']??'',$b['full_name']]);
@@ -77,14 +84,19 @@ if ($isAdmin && $selectedEmployeeId===null) {
         for ($d=$calFirst;$d<=$calLast;$d=$d->modify('+1 day')) {
             $date=$d->format('Y-m-d');
             $working=(bool)($schedule[(int)$d->format('N')]??((int)$d->format('N')!==7)) && !isset($holidays[$date]);
+            $manualLabel = null;
             if (isset($logins[$date])) $status=login_late_seconds($logins[$date],employee_timing($calEmployee))>0?'late':'present';
+            elseif ($date<=today() && isset(ATTENDANCE_DAY_MARKS[$marks[$date]??''])) {
+                $status = $marks[$date];
+                $manualLabel = ATTENDANCE_DAY_MARKS[$status];
+            }
             elseif (($marks[$date]??'')==='leave' || isset($leaveDays[$date])) $status='leave';
             elseif (($marks[$date]??'')==='absent') $status='absent';
             elseif (!$working) $status='off';
             elseif ($date<$calEmployee['joining_date'] || $date>=today()) $status='none';
             else $status='absent';
             if (isset($calCounts[$status])) $calCounts[$status]++;
-            $calDays[]=['date'=>$date,'day'=>(int)$d->format('j'),'status'=>$status];
+            $calDays[]=['date'=>$date,'day'=>(int)$d->format('j'),'status'=>$status,'manual_label'=>$manualLabel];
         }
     }
     $prevDate=(new DateTimeImmutable($viewDate))->modify('-1 day')->format('Y-m-d');
@@ -97,6 +109,7 @@ if ($isAdmin && $selectedEmployeeId===null) {
     <div><p class="emp-crumb">Dashboard / Attendance</p><h2 class="emp-title">Employee attendance</h2><p class="emp-sub">Office time <?= h(office_range_label($officeDefault['start'],$officeDefault['end'])) ?> · duty <?= h(duty_hours_label()) ?> · <?= $viewDate===today()?'Live status for today':'Attendance for '.h(date('d M Y',strtotime($viewDate))) ?></p></div>
     <div class="st-head-actions">
         <div class="at-date-nav"><a href="<?= h($link(['date'=>$prevDate])) ?>" aria-label="Previous day">‹</a><span><?= $viewDate===today()?'Today · ':'' ?><?= h(date('D, d M Y',strtotime($viewDate))) ?></span><?php if ($viewDate<today()): ?><a href="<?= h($link(['date'=>$nextDate===today()?null:$nextDate])) ?>" aria-label="Next day">›</a><?php else: ?><span class="at-disabled" aria-hidden="true">›</span><?php endif; ?></div>
+        <?php if ($isManagingDirector): ?><a class="emp-btn emp-btn-dark" href="whatsapp-attendance.php?month=<?= h(substr($viewDate, 0, 7)) ?>">WhatsApp attendance</a><?php endif; ?>
         <a class="emp-btn emp-btn-outline" href="download-attendance.php"><?= icon('download') ?> Monthly report</a>
     </div>
 </header>
@@ -105,7 +118,7 @@ if ($isAdmin && $selectedEmployeeId===null) {
     <div class="at-stat is-primary"><span>Logged in <?= $viewDate===today()?'today':'' ?></span><strong><?= $stats['logged'] ?><small> / <?= count($directory) ?></small></strong></div>
     <div class="at-stat"><span>On time</span><strong><?= $stats['on_time'] ?></strong></div>
     <div class="at-stat is-late"><span>Late</span><strong><?= $stats['late'] ?></strong></div>
-    <div class="at-stat is-absent"><span>Not logged in</span><strong><?= $stats['absent'] ?></strong></div>
+    <div class="at-stat is-absent"><span>Not logged in</span><strong><?= $stats['not_logged_in'] ?></strong></div>
     <div class="at-stat"><span>Logged out</span><strong><?= $stats['logged_out'] ?></strong></div>
 </section>
 
@@ -122,6 +135,9 @@ if ($isAdmin && $selectedEmployeeId===null) {
             <?php if ($employee['day_login']): ?>
                 <div class="at-time"><strong><?= h(date('g:i A',strtotime($employee['day_login']))) ?></strong><?php if ($lateMin>0): ?><span class="at-badge <?= $lateMin>=60?'is-bad':'' ?>">Late <?= $lateMin>=60?intdiv($lateMin,60).'h '.($lateMin%60).'m':$lateMin.'m' ?></span><?php else: ?><span class="at-badge is-ok">On time</span><?php endif; ?></div>
                 <div class="at-work"><span class="at-work-top"><span class="at-dot <?= $employee['day_logout']?'is-out':'' ?>"><?= $employee['day_logout']?'Logged out '.h(date('g:i A',strtotime($employee['day_logout']))):($viewDate===today()?'Working':'No logout') ?></span><b><?= h($durationLabel($seconds)) ?></b></span><span class="at-bar <?= $lateMin>0?'is-late':'' ?>"><i style="width:<?= $pct ?>%"></i></span></div>
+            <?php elseif ($employee['manual_label']): ?>
+                <div class="at-time"><strong><?= h($employee['manual_label']) ?></strong><small>Marked by Managing Director</small></div>
+                <div></div>
             <?php else: ?>
                 <div class="at-time"><strong class="at-missing"><?= $employee['marked_status']==='leave'?'On leave':($employee['marked_status']==='absent'?'Absent':'Not logged in') ?></strong><small><?= $employee['leave_info']?h(ucfirst($employee['leave_info'])):($employee['marked_status']?'Marked by Managing Director':'No leave applied') ?></small></div>
                 <div class="at-mark">
@@ -144,7 +160,7 @@ if ($isAdmin && $selectedEmployeeId===null) {
     <div class="at-cal-grid">
         <?php foreach (['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] as $i=>$wd): ?><span class="at-cal-wd<?= $i===0?' is-sun':'' ?>"><?= $wd ?></span><?php endforeach; ?>
         <?php for ($b=0;$b<(int)$calFirst->format('w');$b++): ?><span></span><?php endfor; ?>
-        <?php foreach ($calDays as $cd): ?><span class="at-day at-day-<?= $cd['status'] ?><?= $cd['date']===$viewDate?' is-today':'' ?>" title="<?= h(date('d M',strtotime($cd['date']))) ?> · <?= h(['present'=>'Present','late'=>'Late','absent'=>'Absent','leave'=>'Leave','off'=>'Sunday / Holiday','none'=>''][$cd['status']]) ?>"><?= $cd['day'] ?></span><?php endforeach; ?>
+        <?php foreach ($calDays as $cd): ?><span class="at-day at-day-<?= $cd['status'] ?><?= $cd['date']===$viewDate?' is-today':'' ?>" title="<?= h(date('d M',strtotime($cd['date']))) ?> · <?= h($cd['manual_label'] ?? ['present'=>'Present','late'=>'Late','absent'=>'Absent','leave'=>'Leave','off'=>'Sunday / Holiday','none'=>''][$cd['status']]) ?>"><?= $cd['day'] ?></span><?php endforeach; ?>
     </div>
     <div class="at-legend"><span><i class="present"></i>Present</span><span><i class="late"></i>Late</span><span><i class="absent"></i>Absent</span><span><i class="leave"></i>Leave</span><span><i class="off"></i>Sunday / Holiday</span></div>
     <div class="at-cal-counts"><div><strong class="c-present"><?= $calCounts['present'] ?></strong><small>Present</small></div><div><strong class="c-late"><?= $calCounts['late'] ?></strong><small>Late</small></div><div><strong class="c-absent"><?= $calCounts['absent'] ?></strong><small>Absent</small></div><div><strong class="c-leave"><?= $calCounts['leave'] ?></strong><small>Leave</small></div></div>
@@ -175,17 +191,70 @@ $month=$_GET['month']??$currentMonth;
 if (!is_string($month) || !preg_match('/^\d{4}-\d{2}$/D',$month) || DateTimeImmutable::createFromFormat('!Y-m',$month)?->format('Y-m')!==$month || $month>$currentMonth) {
     fail(422,'Choose a valid attendance month.');
 }
+$monthLink=static fn(string $m): string => 'employee-attendance.php?'.http_build_query(array_filter(['employee'=>$isAdmin?(int)$attendanceEmployee['id']:null,'month'=>$m]));
+$attendanceError = null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$isManagingDirector) fail(403, 'Only the Managing Director can edit attendance days.');
+    check_csrf();
+    try {
+        $date = date_input('attendance_date');
+        $mark = $_POST['attendance_mark'] ?? '';
+        if (!is_string($mark) || ($mark !== 'clear' && !isset(ATTENDANCE_DAY_MARKS[$mark]))) {
+            throw new InvalidArgumentException('Choose Present (Full day) or Off day.');
+        }
+        if (substr($date, 0, 7) !== $month || $date > today()) {
+            throw new InvalidArgumentException('Choose today or an earlier day in this calendar month.');
+        }
+
+        db()->beginTransaction();
+        // Employee login and logout lock the same profile before changing portal attendance.
+        $profile = one(
+            "SELECT ep.joining_date,ep.relieving_date FROM employee_profiles ep JOIN users u ON u.id=ep.user_id
+             WHERE u.id=? AND u.role='employee' AND u.deleted_at IS NULL FOR UPDATE",
+            [$selectedEmployeeId]
+        );
+        if (!$profile || $date < $profile['joining_date'] || ($profile['relieving_date'] && $date > $profile['relieving_date'])) {
+            throw new InvalidArgumentException('Choose a date during the employee’s employment.');
+        }
+        if (one('SELECT id FROM employee_attendance_sessions WHERE employee_id=? AND login_at>=? AND login_at<DATE_ADD(?, INTERVAL 1 DAY) LIMIT 1', [$selectedEmployeeId, $date, $date])) {
+            throw new InvalidArgumentException('This day already has a portal login.');
+        }
+
+        if ($mark === 'clear') {
+            query("DELETE FROM employee_attendance_days WHERE employee_id=? AND attendance_date=? AND marked_status IN ('present','off')", [$selectedEmployeeId, $date]);
+        } else {
+            query(
+                'INSERT INTO employee_attendance_days (employee_id,attendance_date,status,marked_status,marked_by) VALUES (?,?,?,?,?)
+                 ON DUPLICATE KEY UPDATE status=VALUES(status),marked_status=VALUES(marked_status),marked_by=VALUES(marked_by)',
+                [$selectedEmployeeId, $date, $mark, $mark, $user['id']]
+            );
+        }
+        db()->commit();
+        flash($mark === 'clear' ? 'Attendance returned to portal status.' : 'Attendance saved as ' . ATTENDANCE_DAY_MARKS[$mark] . '.');
+        redirect($monthLink($month) . '#attendance-' . $date);
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) db()->rollBack();
+        $attendanceError = mutation_error($e);
+    }
+}
 attendance_sync_reviews((int)$attendanceEmployee['id']);
 $calc=salary_month($attendanceEmployee,$month);
 // Keep the saved day status in step with the calendar (used by reports).
 foreach ($calc['days'] as $day) {
+    if ($day['manual_mark']) continue;
     $saved=['present'=>'present','leave'=>'leave','absent'=>'leave','missed_logout'=>'leave','today'=>'pending','working'=>'pending'][$day['status']]??null;
-    if ($saved) query('INSERT INTO employee_attendance_days (employee_id,attendance_date,status) VALUES (?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)',[$attendanceEmployee['id'],$day['date'],$saved]);
+    if ($saved) query(
+        "INSERT INTO employee_attendance_days (employee_id,attendance_date,status) VALUES (?,?,?)
+         ON DUPLICATE KEY UPDATE status=IF(?=0 AND marked_status IN ('present','off'),status,VALUES(status))",
+        [$attendanceEmployee['id'],$day['date'],$saved,(int) ($day['login'] !== null)]
+    );
 }
 $first=$calc['first'];
 $previousMonth=$first->modify('-1 month')->format('Y-m');
 $nextMonth=$first->modify('+1 month')->format('Y-m');
-$monthLink=static fn(string $m): string => 'employee-attendance.php?'.http_build_query(array_filter(['employee'=>$isAdmin?(int)$attendanceEmployee['id']:null,'month'=>$m]));
+$canEditWhatsAppMonth = $isManagingDirector
+    && $attendanceEmployee['joining_date'] <= min(today(), $first->modify('last day of this month')->format('Y-m-d'))
+    && (!$attendanceEmployee['relieving_date'] || $attendanceEmployee['relieving_date'] >= $first->format('Y-m-d'));
 page_start($isAdmin?$attendanceEmployee['full_name'].' · Attendance':'My attendance','employee-attendance.php');
 ?>
 <div class="emp-page am-page">
@@ -200,8 +269,9 @@ page_start($isAdmin?$attendanceEmployee['full_name'].' · Attendance':'My attend
         <form method="get"><?php if ($isAdmin): ?><input type="hidden" name="employee" value="<?= (int)$attendanceEmployee['id'] ?>"><?php endif; ?><input type="month" name="month" value="<?= h($month) ?>" max="<?= h($currentMonth) ?>" onchange="this.form.submit()" aria-label="Month"><noscript><button type="submit">View</button></noscript></form>
         <?php if ($nextMonth<=$currentMonth): ?><a href="<?= h($monthLink($nextMonth)) ?>" aria-label="Next month">›</a><?php else: ?><span aria-hidden="true">›</span><?php endif; ?>
     </div>
+    <?php if ($canEditWhatsAppMonth): ?><a class="emp-btn emp-btn-outline" href="whatsapp-attendance.php?month=<?= h($month) ?>&amp;employee=<?= (int)$attendanceEmployee['id'] ?>#whatsapp-entry">Manage WhatsApp attendance</a><?php endif; ?>
 </header>
-<?php attendance_month_view($attendanceEmployee,$calc,$isAdmin); ?>
+<?php attendance_month_view($attendanceEmployee,$calc,$isAdmin,$isManagingDirector,$attendanceError); ?>
 <?php if (!$isAdmin): ?><p class="am-actions"><a class="emp-btn emp-btn-outline" href="apply-leaves.php">Apply for leave</a> <a class="emp-btn emp-btn-outline" href="my-leave-requests.php">View leave requests</a></p><?php endif; ?>
 </div>
 <?php page_end(); ?>

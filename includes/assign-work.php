@@ -11,6 +11,11 @@ $error = null;
 $assignmentView = $assignmentView ?? 'new';
 
 $editId = (int) ($_GET['edit'] ?? 0);
+$canReassign = $user['role'] === 'admin' && empty($user['real_role']);
+$reassignId = $assignmentView === 'status' ? (int) ($_GET['reassign'] ?? 0) : 0;
+if ($reassignId && !$canReassign) {
+    fail(403, 'Only the Managing Director can reassign work.');
+}
 
 
 /* =========================================================
@@ -757,6 +762,83 @@ function assignment_attachments(
 
 
 
+function assignment_can_reassign(array $task): bool
+{
+    return $task['status'] === 'pending' && ($task['reported_status'] ?? 'pending') === 'pending' && !$task['completed_at'];
+}
+
+function reassign_work(int $taskId, int $previousEmployeeId, int $employeeId, string $remark, int $directorId): string
+{
+    db()->beginTransaction();
+
+    $task = one('SELECT * FROM work_assignments WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$taskId]);
+    if (!$task || !assignment_can_reassign($task) || (int) $task['employee_id'] !== $previousEmployeeId) {
+        throw new InvalidArgumentException('This task has changed or is no longer pending. Open the current assignment and try again.');
+    }
+    if ($employeeId === $previousEmployeeId) {
+        throw new InvalidArgumentException('Choose a different employee.');
+    }
+
+    $employee = one(
+        "SELECT u.full_name, ep.department_id
+         FROM users u JOIN employee_profiles ep ON ep.user_id=u.id JOIN departments d ON d.id=ep.department_id
+         WHERE u.id=? AND u.role='employee' AND u.account_status='active' AND u.deleted_at IS NULL AND d.is_active=1
+         FOR UPDATE",
+        [$employeeId]
+    );
+    if (!$employee) {
+        throw new InvalidArgumentException('Choose an active employee.');
+    }
+    if ($task['requirement_id'] && one('SELECT id FROM work_assignments WHERE requirement_id=? AND employee_id=? AND deleted_at IS NULL', [$task['requirement_id'], $employeeId])) {
+        throw new InvalidArgumentException('This client request is already assigned to ' . $employee['full_name'] . '.');
+    }
+
+    // Start with fresh progress while preserving the former employee's linked daily reports.
+    query(
+        'INSERT INTO work_assignments (employee_id, department_id, client_id, title, description, editing_type,
+                                       reference_link, work_date, priority, requirement_id, assigned_by,
+                                       reassigned_from_id, reassignment_remark)
+         SELECT ?, ?, client_id, title, description, editing_type, reference_link, work_date, priority,
+                requirement_id, ?, id, ?
+         FROM work_assignments WHERE id=?',
+        [$employeeId, $employee['department_id'], $directorId, $remark, $taskId]
+    );
+    $newTaskId = (int) db()->lastInsertId();
+    query(
+        'INSERT INTO work_assignment_attachments (assignment_id, original_name, stored_name, file_path, mime_type, file_size, uploaded_by, created_at)
+         SELECT ?, original_name, stored_name, file_path, mime_type, file_size, uploaded_by, created_at
+         FROM work_assignment_attachments WHERE assignment_id=? ORDER BY id',
+        [$newTaskId, $taskId]
+    );
+    query(
+        'UPDATE work_assignments SET deleted_at=NOW(),
+         timer_accumulated_seconds=timer_accumulated_seconds+IF(timer_resumed_at IS NULL, 0, GREATEST(0, TIMESTAMPDIFF(SECOND, timer_resumed_at, NOW()))),
+         timer_resumed_at=NULL WHERE id=?',
+        [$taskId]
+    );
+
+    if ($task['requirement_id']) {
+        query('INSERT IGNORE INTO requirement_assignments (requirement_id,employee_id,assigned_by) VALUES (?,?,?)',
+            [$task['requirement_id'], $employeeId, $directorId]);
+        query(
+            'DELETE ra FROM requirement_assignments ra
+             WHERE ra.requirement_id=? AND ra.employee_id=? AND NOT EXISTS (
+                 SELECT 1 FROM work_assignments a
+                 WHERE a.requirement_id=ra.requirement_id AND a.employee_id=ra.employee_id AND a.deleted_at IS NULL
+             )',
+            [$task['requirement_id'], $previousEmployeeId]
+        );
+    }
+    query(
+        "INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message) VALUES (?,?,'general',?,?)",
+        [$employeeId, $directorId, '1 task assigned', $task['title'] . ' · ' . date('d M', strtotime($task['work_date']))]
+    );
+    db()->commit();
+
+    return $employee['full_name'];
+}
+
+
 /* =========================================================
    POST
 ========================================================= */
@@ -805,6 +887,23 @@ if (
         check_csrf();
 
         assignment_required_schema_check();
+
+        if (($_POST['action'] ?? '') === 'reassign_assignment') {
+            if (!$canReassign) {
+                fail(403, 'Only the Managing Director can reassign work.');
+            }
+            $taskId = positive_id($_POST['id'] ?? null);
+            $employeeId = positive_id($_POST['replacement_employee_id'] ?? null);
+            $employeeName = reassign_work(
+                $taskId,
+                positive_id($_POST['previous_employee_id'] ?? null),
+                $employeeId,
+                text_input('reassignment_remark', 5000),
+                (int) $user['id']
+            );
+            flash('Task reassigned to ' . $employeeName . '. Remark saved.');
+            redirect('manager-assigned-status.php?employee=' . $employeeId);
+        }
 
 
         /* =====================================================
@@ -1364,15 +1463,11 @@ if (
                 $taskItems[0];
 
 
-            query(
-                "SELECT id
-                 FROM work_assignments
-                 WHERE id=?
-                 FOR UPDATE",
-                [
-                    $editId
-                ]
-            );
+            $lockedRecord = one('SELECT * FROM work_assignments WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$editId]);
+            if (!$lockedRecord || (int) $lockedRecord['employee_id'] !== (int) $record['employee_id']) {
+                throw new InvalidArgumentException('This assignment has changed. Open the current assignment and try again.');
+            }
+            $record = $lockedRecord;
 
 
 
@@ -1859,9 +1954,9 @@ page_start(
 );
 
 
-error_message(
-    $error
-);
+if (!$reassignId) {
+    error_message($error);
+}
 
 
 
@@ -2004,6 +2099,8 @@ $assignedEmployees = [];
 $completedTasks = 0; $overdueTasks = 0; $olderPending = 0;
 $stCounts = ['all' => 0, 'pending' => 0, 'overdue' => 0, 'done' => 0];
 $stGroups = [];
+$reassignTask = null;
+$hasReassignmentHistory = false;
 foreach ($assignments as $assignment) {
     $eid = (int) $assignment['employee_id'];
     $done = $assignment['reported_status'] === 'completed';
@@ -2017,6 +2114,12 @@ foreach ($assignments as $assignment) {
     $stCounts['all']++; $stCounts[$state === 'done' ? 'done' : ($state === 'overdue' ? 'overdue' : 'pending')]++;
     $assignment['_state'] = $state; $assignment['_late'] = $daysLate;
     $stGroups[$assignment['work_date']][] = $assignment;
+    if ($reassignId === (int) $assignment['id']) {
+        $reassignTask = $assignment;
+    }
+    if ($assignment['reassigned_from_id']) {
+        $hasReassignmentHistory = true;
+    }
 }
 $stTotal = count($assignments);
 $stPending = $stTotal - $completedTasks;
@@ -2024,6 +2127,14 @@ $stPercent = $stTotal ? (int) round(100 * $completedTasks / $stTotal) : 0;
 $finishedEmployees = count(array_filter($assignedEmployees, static fn($e) => $e['total'] === $e['completed']));
 $stQuery = array_filter(['department' => $filterDepartment, 'employee' => $filterEmployee]);
 $stBase = 'manager-assigned-status.php';
+$stBack = $stBase . ($stQuery ? '?' . http_build_query($stQuery) : '');
+
+$reassignmentHistory = [];
+if ($canReassign && $hasReassignmentHistory) {
+    foreach (work_reassignment_rows() as $step) {
+        $reassignmentHistory[(int) $step['id']] = $step;
+    }
+}
 ?>
 <div class="emp-page st-page" data-st-page>
 <header class="emp-header">
@@ -2033,6 +2144,54 @@ $stBase = 'manager-assigned-status.php';
         <a class="emp-btn emp-btn-dark" href="manager-assign-work.php">＋ New assignment</a>
     </div>
 </header>
+
+<?php if ($reassignId): ?>
+    <section class="emp-card" id="reassign-task">
+        <div class="st-card-head"><h3>Reassign task</h3><a href="<?= h($stBack) ?>">Back to assigned work</a></div>
+        <?php error_message($error); ?>
+        <?php if ($reassignTask && assignment_can_reassign($reassignTask)): ?>
+            <?php
+            $activeDepartments = array_column($departmentList, 'id', 'id');
+            $replacements = [];
+            foreach ($employeeList as $employee) {
+                if ((int) $employee['id'] !== (int) $reassignTask['employee_id'] && isset($activeDepartments[$employee['department_id']])) {
+                    $replacements[] = ['id' => $employee['id'], 'label' => $employee['full_name'] . ' (' . $employee['department_name'] . ')'];
+                }
+            }
+            $sameAssignee = ($_POST['previous_employee_id'] ?? null) === (string) $reassignTask['employee_id'];
+            $selectedReplacement = $sameAssignee ? ($_POST['replacement_employee_id'] ?? '') : '';
+            $enteredRemark = $sameAssignee ? ($_POST['reassignment_remark'] ?? '') : '';
+            ?>
+            <p><strong><?= h($reassignTask['title']) ?></strong><br>Currently assigned to <?= h($reassignTask['full_name']) ?></p>
+            <?php if ($replacements): ?>
+                <form method="post">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="reassign_assignment">
+                    <input type="hidden" name="id" value="<?= (int) $reassignTask['id'] ?>">
+                    <input type="hidden" name="previous_employee_id" value="<?= (int) $reassignTask['employee_id'] ?>">
+                    <div class="fields">
+                        <div class="field full">
+                            <label for="replacement-employee">New employee</label>
+                            <select id="replacement-employee" name="replacement_employee_id" required>
+                                <option value="">Choose an employee</option>
+                                <?= options($replacements, 'label', is_string($selectedReplacement) ? $selectedReplacement : '') ?>
+                            </select>
+                        </div>
+                        <div class="field full">
+                            <label for="reassignment-remark">Remark for <?= h($reassignTask['full_name']) ?></label>
+                            <textarea id="reassignment-remark" name="reassignment_remark" maxlength="5000" rows="3" required><?= h(is_string($enteredRemark) ? $enteredRemark : '') ?></textarea>
+                        </div>
+                    </div>
+                    <button class="emp-btn emp-btn-dark" type="submit">Save remark and reassign</button>
+                </form>
+            <?php else: ?>
+                <p class="muted">No other active employees are available.</p>
+            <?php endif; ?>
+        <?php else: ?>
+            <p class="muted">This task is no longer available to reassign.</p>
+        <?php endif; ?>
+    </section>
+<?php endif; ?>
 
 <section class="st-stats">
     <div class="st-progress">
@@ -2082,9 +2241,21 @@ $stBase = 'manager-assigned-status.php';
             ?>
             <tbody class="st-group" data-st-group>
                 <tr class="st-group-row<?= $groupLate ? ' is-late' : '' ?>"><th colspan="6"><?= h($label) ?> <span>· <?= $groupLate ? $pendingHere . ' task' . ($pendingHere === 1 ? '' : 's') . ' still pending' : count($items) . ' task' . (count($items) === 1 ? '' : 's') ?></span></th></tr>
-                <?php foreach ($items as $assignment): $attachments = assignment_attachments((int) $assignment['id']); $state = $assignment['_state']; ?>
+                <?php foreach ($items as $assignment):
+                    $attachments = assignment_attachments((int) $assignment['id']);
+                    $state = $assignment['_state'];
+                    $latestReassignment = $reassignmentHistory[(int) $assignment['id']] ?? null;
+                ?>
                 <tr data-st-row data-state="<?= $state ?>">
-                    <td><strong class="st-task-title"><?= h($assignment['title']) ?></strong><small class="st-sub"><?= h($assignment['client_name'] ?: 'Internal work') ?> · Task <?= (int) $taskNumbers[$assignment['id']] ?><?php if (($assignment['priority'] ?? 'normal') !== 'normal'): ?> · <em class="st-priority st-priority-<?= h($assignment['priority']) ?>"><?= $assignment['priority'] === 'urgent' ? 'Urgent' : 'High' ?></em><?php endif; ?></small></td>
+                    <td>
+                        <strong class="st-task-title"><?= h($assignment['title']) ?></strong><small class="st-sub"><?= h($assignment['client_name'] ?: 'Internal work') ?> · Task <?= (int) $taskNumbers[$assignment['id']] ?><?php if (($assignment['priority'] ?? 'normal') !== 'normal'): ?> · <em class="st-priority st-priority-<?= h($assignment['priority']) ?>"><?= $assignment['priority'] === 'urgent' ? 'Urgent' : 'High' ?></em><?php endif; ?></small>
+                        <?php if ($latestReassignment): ?>
+                            <div class="st-reassignment-remark">
+                                <strong>Reassignment remark for <?= h($latestReassignment['previous_employee_name']) ?></strong>
+                                <p><?= h(mb_strimwidth($latestReassignment['reassignment_remark'], 0, 180, '…')) ?></p>
+                            </div>
+                        <?php endif; ?>
+                    </td>
                     <td><span class="st-person-cell"><span class="aw-avatar"><?= h($stInitials($assignment['full_name'])) ?></span><?= h($assignment['full_name']) ?></span></td>
                     <td><span class="st-chip"><?= h(ucwords(str_replace('_', ' ', $assignment['editing_type'] ?? 'Other')) ?: 'Other') ?></span></td>
                     <td><span class="st-files"><?php if (!empty($assignment['reference_link'])): ?><a class="st-chip st-chip-link" href="<?= h($assignment['reference_link']) ?>" target="_blank" rel="noopener">Link ↗</a><?php endif; ?><?php if ($attachments): ?><button type="button" class="st-chip st-chip-files" data-dialog="assignment-<?= (int) $assignment['id'] ?>"><?= count($attachments) ?> file<?= count($attachments) === 1 ? '' : 's' ?></button><?php endif; ?><?php if (empty($assignment['reference_link']) && !$attachments): ?><small class="muted">No link · No files</small><?php endif; ?></span></td>
@@ -2095,6 +2266,9 @@ $stBase = 'manager-assigned-status.php';
                         <?php endif; ?>
                         <button type="button" class="st-btn" data-dialog="assignment-<?= (int) $assignment['id'] ?>">Open</button>
                         <?php if ($user['role'] === 'admin'): ?>
+                            <?php if ($canReassign && assignment_can_reassign($assignment)): ?>
+                                <a class="st-btn" href="<?= h($stBase . '?' . http_build_query($stQuery + ['reassign' => (int) $assignment['id']]) . '#reassign-task') ?>">Reassign</a>
+                            <?php endif; ?>
                             <a class="icon-button" href="manager-assign-work.php?edit=<?= (int) $assignment['id'] ?>" title="Edit assignment" aria-label="Edit assignment"><?= icon('edit') ?></a>
                             <?php delete_button((int) $assignment['id'], 'delete_assignment', 'Delete this assignment?'); ?>
                         <?php endif; ?>
@@ -2113,7 +2287,7 @@ foreach ($assignments as $assignment) {
     $attachments = assignment_attachments((int) $assignment['id']);
     $files = [];
     foreach ($attachments as $attachment) $files[] = $attachment['original_name'];
-    detail_dialog('assignment-' . $assignment['id'], $assignment['title'], [
+    $details = [
         'Employee' => $assignment['full_name'],
         'Department' => $assignment['department_name'],
         'Client' => $assignment['client_name'],
@@ -2128,7 +2302,16 @@ foreach ($assignments as $assignment) {
         'Time spent' => format_work_duration($assignment['reported_time']),
         'Employee remark / issue' => $assignment['reported_remark'],
         'Assigned by' => $assignment['assigned_by_name'],
-    ]);
+    ];
+    $history = [];
+    for ($stepId = (int) $assignment['id']; isset($reassignmentHistory[$stepId]); $stepId = (int) $step['reassigned_from_id']) {
+        $step = $reassignmentHistory[$stepId];
+        $history[] = $step['previous_employee_name'] . ' · ' . date('d M Y, g:i A', strtotime($step['created_at'])) . "\n" . $step['reassignment_remark'];
+    }
+    if ($history) {
+        $details['Reassignment history'] = implode("\n\n", $history);
+    }
+    detail_dialog('assignment-' . $assignment['id'], $assignment['title'], $details);
     if ($attachments) {
         echo '<script>document.addEventListener("DOMContentLoaded",function(){var d=document.getElementById(' . json_encode('assignment-' . $assignment['id']) . ');if(!d)return;var p=document.createElement("div");p.className="st-dialog-files";';
         foreach ($attachments as $attachment) echo 'var a=document.createElement("a");a.href=' . json_encode('assignment-file.php?id=' . (int) $attachment['id']) . ';a.target="_blank";a.rel="noopener";a.textContent=' . json_encode($attachment['original_name']) . ';p.appendChild(a);';

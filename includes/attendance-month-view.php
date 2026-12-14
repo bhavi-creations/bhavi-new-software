@@ -5,7 +5,7 @@
 require_once __DIR__ . '/salary-calc.php';
 require_once __DIR__ . '/office-timing.php';
 
-function attendance_month_view(array $employee, array $calc, bool $isAdmin): void
+function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool $canEditDays, ?string $attendanceError): void
 {
     $rate = $calc['rate'];
     $timing = employee_timing(one('SELECT shift_start,shift_end,shift_label,shift_slots,shift_hours,monthly_hours FROM employee_profiles WHERE user_id=?', [$employee['id']]) ?: []);
@@ -87,12 +87,12 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin): voi
     </div>
     <div class="am-cards">
         <article class="am-card is-login">
-            <span>Login days</span>
+            <span>Present days</span>
             <strong><?= $calc['present'] ?> day<?= $calc['present'] === 1 ? '' : 's' ?></strong>
             <p><?= $calc['present'] ?> × <?= $money($rate) ?> = <b><?= $money($loginAmount) ?></b></p>
         </article>
         <article class="am-card is-off">
-            <span>Sundays &amp; holidays (paid)</span>
+            <span>Off days &amp; holidays (paid)</span>
             <strong><?= $calc['paid_off'] ?> day<?= $calc['paid_off'] === 1 ? '' : 's' ?></strong>
             <p><?= $calc['paid_off'] ?> × <?= $money($rate) ?> = <b><?= $money($offAmount) ?></b></p>
         </article>
@@ -117,7 +117,7 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin): voi
     <div class="am-total">
         <div>
             <span><?= $calc['is_current'] ? 'Salary till today' : 'Salary for these days' ?></span>
-            <p><?= $money($loginAmount) ?> login + <?= $money($offAmount) ?> holidays<?= $addTotal ? ' + ' . $money($addTotal) . ' added by Managing Director' : '' ?><?= $cutTotal ? ' − ' . $money($cutTotal) . ' cut by Managing Director' : '' ?></p>
+            <p><?= $money($loginAmount) ?> present days + <?= $money($offAmount) ?> days off<?= $addTotal ? ' + ' . $money($addTotal) . ' added by Managing Director' : '' ?><?= $cutTotal ? ' − ' . $money($cutTotal) . ' cut by Managing Director' : '' ?></p>
         </div>
         <strong><?= $money($tillToday) ?></strong>
     </div>
@@ -133,8 +133,10 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin): voi
 <?php endif; ?>
 
 <section class="am-cal-card">
+    <?php error_message($attendanceError); ?>
+    <?php if ($canEditDays): ?><p class="emp-card-sub">Select a date’s status to edit attendance for a day without a portal login.</p><?php endif; ?>
     <div class="am-legend">
-        <span class="is-present">Present</span><span class="is-late">Late login</span><span class="is-leave">Leave / absent (cut)</span><span class="is-missed_logout">Missed logout</span><span class="is-off">Sunday / holiday</span>
+        <span class="is-present">Present</span><span class="is-late">Late login</span><span class="is-leave">Leave / absent (cut)</span><span class="is-missed_logout">Missed logout</span><span class="is-off">Off day / holiday</span>
         <small><?php if (!empty($timing['hourly'])): ?>Hours plan <?= h($timing['text']) ?> · no late login<?php else: ?>Office time <?= h($timing['text']) ?> · login after <?= h(office_time_label($timing['start'])) ?> is late<?php endif; ?></small>
     </div>
     <div class="am-cal">
@@ -142,15 +144,27 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin): voi
         <?php for ($b = 1; $b < (int) $calc['first']->format('N'); $b++): ?><div class="am-blank" aria-hidden="true"></div><?php endfor; ?>
         <?php foreach ($calc['days'] as $day):
             $status = $day['status'];
+            $dayDate = $day['date'];
+            $formattedDate = date('D, d M', strtotime($dayDate));
+            $manualMark = $day['manual_mark'];
             // Late = first login after the start time (day shifts only; night shifts cross midnight).
             $late = empty($timing['hourly']) && $day['login'] && $timing['start'] < $timing['end'] && date('H:i', strtotime($day['login'])) > $timing['start'];
             $class = $status === 'holiday' ? 'off' : $status;
             if ($status === 'absent') $class = 'leave';
             if ($status === 'present' && $late) $class = 'late';
-            $isToday = $day['date'] === today();
+            $isToday = $dayDate === today();
+            $canEdit = $canEditDays && !$day['login'] && $status !== 'not_joined' && $dayDate <= today();
+            $badgeText = ATTENDANCE_DAY_MARKS[$manualMark ?? ''] ?? ($status === 'present' && $late ? 'Late login' : $statusText[$status]);
         ?>
-        <article class="am-day is-<?= h($class) ?><?= $isToday ? ' is-today' : '' ?><?= in_array($status, ['upcoming', 'not_joined'], true) && $day['label'] === '' ? ' is-empty' : '' ?><?= $status === 'upcoming' && $day['label'] !== '' ? ' is-planned' : '' ?>">
-            <header><b><?= (int) date('j', strtotime($day['date'])) ?></b><small><?= h(date('D, d M', strtotime($day['date']))) ?></small><?php if ($statusText[$status] !== ''): ?><i><?= h($status === 'present' && $late ? 'Late login' : $statusText[$status]) ?></i><?php endif; ?></header>
+        <article id="attendance-<?= h($dayDate) ?>" class="am-day is-<?= h($class) ?><?= $isToday ? ' is-today' : '' ?><?= in_array($status, ['upcoming', 'not_joined'], true) && $day['label'] === '' ? ' is-empty' : '' ?><?= $status === 'upcoming' && $day['label'] !== '' ? ' is-planned' : '' ?>">
+            <header>
+                <b><?= (int) substr($dayDate, -2) ?></b><small><?= h($formattedDate) ?></small>
+                <?php if ($canEdit): ?>
+                    <button type="button" class="am-edit-day" data-dialog="am-attendance-editor" data-attendance-edit-date="<?= h($dayDate) ?>" data-attendance-edit-label="<?= h(date('d M Y', strtotime($dayDate))) ?>" data-attendance-edit-mark="<?= h($manualMark) ?>" aria-label="<?= h($badgeText . ' · Edit attendance for ' . $formattedDate) ?>"><?= h($badgeText) ?></button>
+                <?php elseif ($badgeText !== ''): ?>
+                    <i><?= h($badgeText) ?></i>
+                <?php endif; ?>
+            </header>
             <?php if ($day['label'] !== ''): ?><p class="am-label"><?= h($day['label']) ?></p><?php endif; ?>
             <?php if ($day['login']): ?>
                 <p class="am-times"><span>In <b><?= h(date('g:i A', strtotime($day['login']))) ?></b></span><span>Out <b><?= $day['logout'] ? h(date('g:i A', strtotime($day['logout']))) : ($status === 'working' ? '—' : '<em class="am-bad">not done</em>') ?></b></span><?php if ($day['worked']): ?><span><?= h(work_duration_label($day['worked'])) ?></span><?php endif; ?></p>
@@ -172,5 +186,44 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin): voi
         <?php endforeach; ?>
     </div>
 </section>
+<?php if ($canEditDays): ?>
+    <dialog id="am-attendance-editor" class="detail-dialog" aria-labelledby="am-attendance-editor-title">
+        <div class="dialog-heading">
+            <h2 id="am-attendance-editor-title">Edit attendance for <span data-edit-date-label></span></h2>
+            <button type="button" data-close-dialog aria-label="Close attendance editor">×</button>
+        </div>
+        <p><?= h($employee['full_name']) ?></p>
+        <form method="post">
+            <?= csrf_field() ?>
+            <input type="hidden" name="attendance_date">
+            <div class="field">
+                <label for="am-attendance-mark">Attendance status</label>
+                <select name="attendance_mark" id="am-attendance-mark" required autofocus>
+                    <option value="">Choose a status</option>
+                    <?php foreach (ATTENDANCE_DAY_MARKS as $mark => $title): ?><option value="<?= h($mark) ?>"><?= h($title) ?></option><?php endforeach; ?>
+                    <option value="clear" hidden disabled>Use portal status</option>
+                </select>
+            </div>
+            <div class="am-edit-actions"><button class="emp-btn emp-btn-dark" type="submit">Save attendance</button></div>
+        </form>
+    </dialog>
+    <script>
+    (function () {
+        const editor = document.getElementById('am-attendance-editor');
+        const date = editor.querySelector('[name="attendance_date"]');
+        const dateLabel = editor.querySelector('[data-edit-date-label]');
+        const status = editor.querySelector('[name="attendance_mark"]');
+        const clearOption = status.querySelector('[value="clear"]');
+        document.querySelectorAll('[data-dialog="am-attendance-editor"]').forEach(button => {
+            button.addEventListener('click', () => {
+                date.value = button.dataset.attendanceEditDate;
+                dateLabel.textContent = button.dataset.attendanceEditLabel;
+                clearOption.hidden = clearOption.disabled = !button.dataset.attendanceEditMark;
+                status.value = button.dataset.attendanceEditMark;
+            });
+        });
+    })();
+    </script>
+<?php endif; ?>
 <?php
 }

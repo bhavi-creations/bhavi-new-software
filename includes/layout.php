@@ -133,6 +133,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
                 ['href' => 'departments.php', 'label' => 'Departments', 'icon' => 'briefcase'],
                 ['href' => 'admin-employees.php', 'label' => 'Employees', 'icon' => 'people'],
                 ['href' => 'employee-attendance.php', 'label' => 'Attendance', 'icon' => 'clock'],
+                ['href' => 'whatsapp-attendance.php', 'label' => 'WhatsApp Attendance', 'icon' => 'calendar'],
                 ['href' => 'attendance-approvals.php', 'label' => 'Attendance Approvals', 'icon' => 'check', 'badge' => $pendingReviews],
                 ['href' => 'manager-leave-requist.php', 'label' => 'Leave Requests', 'icon' => 'calendar', 'badge' => $pendingLeaves],
                 ['href' => 'admin-holidays.php', 'label' => 'Holidays', 'icon' => 'calendar'],
