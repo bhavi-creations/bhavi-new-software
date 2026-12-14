@@ -805,8 +805,8 @@ function reassign_work(int $taskId, int $previousEmployeeId, int $employeeId, st
     );
     $newTaskId = (int) db()->lastInsertId();
     query(
-        'INSERT INTO work_assignment_attachments (assignment_id, original_name, stored_name, file_path, mime_type, file_size, uploaded_by, created_at)
-         SELECT ?, original_name, stored_name, file_path, mime_type, file_size, uploaded_by, created_at
+        'INSERT INTO work_assignment_attachments (assignment_id, original_name, stored_name, file_path, mime_type, file_size, uploaded_by, created_at, source_requirement_path)
+         SELECT ?, original_name, stored_name, file_path, mime_type, file_size, uploaded_by, created_at, source_requirement_path
          FROM work_assignment_attachments WHERE assignment_id=? ORDER BY id',
         [$newTaskId, $taskId]
     );

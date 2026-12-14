@@ -99,8 +99,11 @@ function client_requirement_receive_chunk(): array
         if (empty($_SESSION['client_requirement_uploads'])) $_SESSION['client_requirement_uploads']=[];
         foreach ($_SESSION['client_requirement_uploads'] as $token=>$pending) {
             if ((int)($pending['at']??0)<time()-86400) {
-                $oldPath=requirement_file_path(['file_path'=>(string)($pending['path']??'')]);
-                if ($oldPath) @unlink($oldPath);
+                $relative=(string)($pending['path']??'');
+                if ($relative!=='' && !one('SELECT id FROM requirement_files WHERE file_path=? LIMIT 1',[$relative])) {
+                    $oldPath=requirement_file_path(['file_path'=>$relative]);
+                    if ($oldPath) @unlink($oldPath);
+                }
                 if (!empty($pending['upload_id'])) unset($_SESSION['client_requirement_chunk_ids'][$pending['upload_id']]);
                 unset($_SESSION['client_requirement_uploads'][$token]);
             }
@@ -311,7 +314,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='assign_requ
                 $stored=bin2hex(random_bytes(20)).'.'.$ext;
                 if (!copy($source,$absoluteDir.'/'.$stored)) throw new RuntimeException('Unable to copy the client file '.$file['original_file_name'].'.');
                 $copiedFiles[]=$absoluteDir.'/'.$stored;
-                query('INSERT INTO work_assignment_attachments (assignment_id,original_name,stored_name,file_path,mime_type,file_size,uploaded_by) VALUES (?,?,?,?,?,?,?)',[$assignmentId,'task-1-file-'.(++$n).'.'.$ext,$stored,$relativeDir.'/'.$stored,$file['mime_type'],$file['file_size_bytes'],$user['id']]);
+                query('INSERT INTO work_assignment_attachments (assignment_id,original_name,stored_name,file_path,mime_type,file_size,uploaded_by,source_requirement_path) VALUES (?,?,?,?,?,?,?,?)',[$assignmentId,'task-1-file-'.(++$n).'.'.$ext,$stored,$relativeDir.'/'.$stored,$file['mime_type'],$file['file_size_bytes'],$user['id'],$file['file_path']]);
             }
         }
         query('INSERT IGNORE INTO requirement_assignments (requirement_id,employee_id,assigned_by) VALUES (?,?,?)',[$requirementId,$employeeId,$user['id']]);
@@ -380,8 +383,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='share_requi
     }
 }
 
-// Admin / manager: a client file is missing on the server — upload it again (e.g. from WhatsApp), or ask the client to resend it.
-if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['replace_requirement_file','ask_resend_file'],true)) {
+// Admin / manager: restore a file from assigned work, upload it again, or ask the client to resend it.
+if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['replace_requirement_file','restore_requirement_file','ask_resend_file'],true)) {
     require_roles(['admin','manager']); check_csrf(); $savedPath=null; $largeBackup=null;
     try {
         $file=one('SELECT f.*,r.client_id,r.title,c.client_name,c.user_id AS client_user_id FROM requirement_files f JOIN client_requirements r ON r.id=f.requirement_id JOIN clients c ON c.id=r.client_id WHERE f.id=? AND c.deleted_at IS NULL',[positive_id($_POST['file_id']??null)]);
@@ -393,30 +396,47 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['repla
             flash('The client was asked to send “'.$file['original_file_name'].'” again.');
             redirect($back);
         }
-        $up=$_FILES['replacement']??null;
-        if (!$up || ($up['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE) throw new InvalidArgumentException('Choose the file to upload.');
-        if ($up['error']!==UPLOAD_ERR_OK || !upload_is_valid((string)$up['tmp_name'])) throw new InvalidArgumentException('The upload failed. Check the server upload limit and try again.');
-        $size=(int)filesize($up['tmp_name']);
-        $mime=substr((new finfo(FILEINFO_MIME_TYPE))->file($up['tmp_name'])?:'application/octet-stream',0,100);
-        $name=preg_replace('/[\x00-\x1F\x7F]/u','',basename(str_replace('\\','/',(string)$up['name'])))?:'client-file';
-        if (strlen($name)>255) $name=substr($name,0,255);
-        $type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'video/')?'video':(str_starts_with($mime,'text/')?'text':'other'));
-        [$relative,$absolute]=requirement_upload_target($mime,$name);
-        if (!upload_move((string)$up['tmp_name'],$absolute)) throw new InvalidArgumentException('The file could not be saved. Check disk space and folder permissions.');
-        $savedPath=$absolute;
+        $copy=null;
+        if ($_POST['action']==='restore_requirement_file') {
+            if (requirement_file_path($file)) throw new InvalidArgumentException('This file is already available.');
+            $copy=requirement_assignment_copies($file,true,positive_id($_POST['attachment_id']??null))[0]??null;
+            if (!$copy) throw new InvalidArgumentException('This assigned work copy is no longer available for this request.');
+            $size=(int)$file['file_size_bytes'];
+            $mime=$file['mime_type'];
+            $name=$file['original_file_name'];
+            $type=$file['file_type'];
+        } else {
+            $up=$_FILES['replacement']??null;
+            if (!$up || ($up['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE) throw new InvalidArgumentException('Choose the file to upload.');
+            if ($up['error']!==UPLOAD_ERR_OK || !upload_is_valid((string)$up['tmp_name'])) throw new InvalidArgumentException('The upload failed. Check the server upload limit and try again.');
+            $size=(int)filesize($up['tmp_name']);
+            $mime=substr((new finfo(FILEINFO_MIME_TYPE))->file($up['tmp_name'])?:'application/octet-stream',0,100);
+            $name=preg_replace('/[\x00-\x1F\x7F]/u','',basename(str_replace('\\','/',(string)$up['name'])))?:'client-file';
+            if (strlen($name)>255) $name=substr($name,0,255);
+            $type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'video/')?'video':(str_starts_with($mime,'text/')?'text':'other'));
+        }
+        [$relative,$savedPath]=requirement_upload_target($mime,$name);
+        $absolute=$savedPath;
+        $saved=$copy ? @copy($copy['path'],$absolute) : upload_move((string)$up['tmp_name'],$absolute);
+        if (!$saved) throw new InvalidArgumentException('The file could not be saved. Check disk space and folder permissions.');
         clearstatcache(true,$absolute);
-        if (!is_file($absolute) || filesize($absolute)!==$size) throw new InvalidArgumentException('“'.$name.'” did not upload completely. Please try again.');
+        if (!is_file($absolute) || filesize($absolute)!==$size) throw new InvalidArgumentException('“'.$name.'” could not be saved completely. Please try again.');
         db()->beginTransaction();
         $current=one('SELECT file_path FROM requirement_files WHERE id=? FOR UPDATE',[$file['id']]);
         if (!$current || $current['file_path']!==$file['file_path']) throw new InvalidArgumentException('This attachment changed. Reopen the request and try again.');
-        query('UPDATE requirement_files SET file_type=?,description=?,original_file_name=?,file_path=?,mime_type=?,file_size_bytes=? WHERE id=?',[$type,mb_substr('Uploaded again by '.$user['full_name'].' on '.preg_replace('/[^A-Za-z0-9.:-]/','',(string)($_SERVER['HTTP_HOST']??'')),0,255),$name,$relative,$mime,$size,$file['id']]);
+        if ($copy) {
+            $linked=query('UPDATE work_assignment_attachments f JOIN work_assignments a ON a.id=f.assignment_id SET f.source_requirement_path=? WHERE a.requirement_id=? AND a.client_id=? AND f.file_path=? AND f.source_requirement_path IS NULL',[$relative,$file['requirement_id'],$file['client_id'],$copy['file_path']]);
+            if (!$linked->rowCount()) throw new InvalidArgumentException('This assigned work copy changed. Reopen the request and try again.');
+        }
+        $description=($copy?'Restored from assigned work by ':'Uploaded again by ').$user['full_name'].' on '.preg_replace('/[^A-Za-z0-9.:-]/','',(string)($_SERVER['HTTP_HOST']??''));
+        query('UPDATE requirement_files SET file_type=?,description=?,original_file_name=?,file_path=?,mime_type=?,file_size_bytes=? WHERE id=?',[$type,mb_substr($description,0,255),$name,$relative,$mime,$size,$file['id']]);
         query('DELETE FROM requirement_file_chunks WHERE file_id=?',[$file['id']]);
         if (requirement_file_backup((int)$file['id'],$absolute) && $size>REQUIREMENT_BACKUP_MAX_BYTES) $largeBackup=[(int)$file['id'],$absolute];
         db()->commit();
         $savedPath=null;
         $largeBackup=null;
         requirement_remove_large_backup((int)$file['id'],(string)$file['file_path']);
-        flash('“'.$name.'” is uploaded. It can be downloaded now.');
+        flash($copy?'“'.$name.'” was restored from assigned work.':'“'.$name.'” is uploaded. It can be downloaded now.');
         redirect($back);
     } catch (Throwable $e) {
         if (db()->inTransaction()) db()->rollBack();
@@ -427,7 +447,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['repla
     }
 }
 
-if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['confirm_payment','reject_payment','assign_requirement','share_requirement','complete_requirement','replace_requirement_file','ask_resend_file','upload_requirement_chunk'],true)) {
+if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['confirm_payment','reject_payment','assign_requirement','share_requirement','complete_requirement','replace_requirement_file','restore_requirement_file','ask_resend_file','upload_requirement_chunk'],true)) {
     require_roles(['client']); check_csrf(); $storedFiles=[]; $usedChunkTokens=[]; $storedBackups=[];
     try {
         if (($_POST['action']??'')!=='submit_requirement') throw new InvalidArgumentException('Invalid request.');

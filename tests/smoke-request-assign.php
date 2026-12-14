@@ -145,6 +145,7 @@ try {
     ok(str_contains($admin->req('client-reuirement.php')['body'], 'Download all (2 files)') && is_file($disk), 'Download all still shown: files come back from the backup');
     ok($admin->req('download-requirement-files.php?id=' . $req['id'])['status'] === 200, 'Download all works after a file was deleted');
     // No backup and no file: clear message instead of an error page.
+    $pdo->prepare('UPDATE work_assignment_attachments SET source_requirement_path=NULL WHERE source_requirement_path=?')->execute([$f1[1]['file_path']]);
     $pdo->prepare('DELETE FROM requirement_file_chunks WHERE file_id=?')->execute([$f1[1]['id']]);
     $moved = $disk . '.bak'; rename($disk, $moved);
     $d = $admin->req('download-requirement-file.php?id=' . $f1[1]['id']);
@@ -193,20 +194,57 @@ try {
     $backupDir = $reqDir . '/storage/requirements/backups';
     $videoBackup = (glob($backupDir . '/' . $videoId . '-*.backup') ?: [null])[0];
     ok($videoBackup && filesize($videoBackup) === $videoSize && (int) val('SELECT COUNT(*) FROM requirement_file_chunks WHERE file_id=?', [$videoId]) === 0, 'large video has a full protected disk backup');
+    $sent = $admin->post('client-reuirement.php', [
+        'action' => 'assign_requirement', 'requirement_id' => $videoRow['requirement_id'], 'employee_id' => $ravi, 'work_date' => $due,
+    ]);
+    $assignedCopy = $pdo->query('SELECT f.* FROM work_assignment_attachments f JOIN work_assignments a ON a.id=f.assignment_id WHERE a.requirement_id=' . (int) $videoRow['requirement_id'])->fetch();
+    ok($sent['status'] === 303 && $assignedCopy['source_requirement_path'] === $videoRow['file_path'], 'assigned work records exactly which uploaded video it copied');
+    $employeeDownload = $emp->req('employee-assigned-work.php?task_file=' . $assignedCopy['id'] . '&mode=download');
+    ok($employeeDownload['status'] === 200 && hash('sha256', $employeeDownload['body']) === hash_file('sha256', $videoPath), 'employee downloads the full assigned video');
+    unset($employeeDownload);
+    $employeeDownload = $emp->req($videoUrl);
+    ok($employeeDownload['status'] === 200 && hash('sha256', $employeeDownload['body']) === hash_file('sha256', $videoPath), 'employee also downloads the full video from client requests');
+    unset($employeeDownload);
+    $range = ['Range: bytes=0-' . (strlen($videoHeader) - 1)];
+    ok(is_file($reqDir . '/' . $videoRow['file_path']) && is_file($videoBackup) && $admin->req($videoUrl . '&view=video', null, $range)['body'] === $videoHeader, 'the upload, backup and MD preview remain available after the employee downloads it');
     unlink($reqDir . '/' . $videoRow['file_path']);
-    $preview = $admin->req($videoUrl . '&view=video', null, ['Range: bytes=0-' . (strlen($videoHeader) - 1)]);
+    $preview = $admin->req($videoUrl . '&view=video', null, $range);
     ok($preview['status'] === 206 && $preview['body'] === $videoHeader && ($preview['headers']['content-type'] ?? '') === 'video/mp4', 'MD video preview supports ranges with only the backup present');
     $d = $cl->req($videoUrl);
     ok($d['status'] === 200 && hash('sha256', $d['body']) === hash_file('sha256', $videoPath), 'client downloads the complete video from the backup');
     unset($d);
     unlink($videoBackup);
+    $preview = $admin->req($videoUrl . '&view=video', null, $range);
+    ok($preview['status'] === 206 && $preview['body'] === $videoHeader, 'MD can watch the linked employee copy after losing the original and backup');
+    ok(!str_contains($admin->req('client-reuirement.php')['body'], $videoName . '</s>'), 'a request with a readable linked copy stays available in the list');
+
+    // Older assignments have the same file on disk without a stored link to the original path.
+    $pdo->prepare('UPDATE work_assignment_attachments SET source_requirement_path=NULL WHERE id=?')->execute([$assignedCopy['id']]);
+    $pdo->prepare('INSERT INTO work_assignment_attachments (assignment_id,original_name,stored_name,file_path,mime_type,file_size,uploaded_by)
+        SELECT ?,original_name,stored_name,file_path,mime_type,file_size,uploaded_by FROM work_assignment_attachments WHERE id=?')->execute([$a['id'], $assignedCopy['id']]);
+    $otherCopy = (int) $pdo->lastInsertId();
     $page = $admin->req('client-reuirement.php')['body'];
-    ok(str_contains($page, $videoName . '</s><span>File missing on server</span>'), 'MD sees the missing video and can replace it when there is no copy');
+    ok(str_contains($page, $videoName . '</s><span>File missing on server</span>') && str_contains($page, 'Restore from assigned work') && str_contains($page, 'assignment-file.php?id=' . $assignedCopy['id']), 'MD can preview and restore an older assigned work copy');
+    $restore = ['action' => 'restore_requirement_file', 'file_id' => $videoId];
+    ok($emp->post('client-reuirement.php', $restore + ['attachment_id' => $assignedCopy['id']])['status'] === 403, 'employee cannot restore files on the client request');
+    $admin->post('client-reuirement.php', $restore + ['attachment_id' => $otherCopy]);
+    ok(val('SELECT file_path FROM requirement_files WHERE id=?', [$videoId]) === $videoRow['file_path'], 'a copy attached to a different request is rejected');
+    $restored = $admin->post('client-reuirement.php', $restore + ['attachment_id' => $assignedCopy['id']]);
+    $restoredPath = val('SELECT file_path FROM requirement_files WHERE id=?', [$videoId]);
+    ok($restored['status'] === 303 && $restoredPath !== $videoRow['file_path'] && is_file($reqDir . '/' . $restoredPath) && hash_file('sha256', $reqDir . '/' . $restoredPath) === hash_file('sha256', $videoPath), 'MD restores the original video on the same request');
+    ok(val('SELECT source_requirement_path FROM work_assignment_attachments WHERE id=?', [$assignedCopy['id']]) === $restoredPath, 'the restored copy stays linked to this version');
+
+    unlink($reqDir . '/' . $restoredPath);
+    $restoredBackup = glob($backupDir . '/' . $videoId . '-*.backup')[0];
+    unlink($restoredBackup);
+    $pdo->prepare('UPDATE work_assignment_attachments SET source_requirement_path=? WHERE id=?')->execute([$videoRow['file_path'], $assignedCopy['id']]);
+    $page = $admin->req('client-reuirement.php')['body'];
+    ok(str_contains($page, $videoName . '</s><span>File missing on server</span>') && !str_contains($page, 'Restore from assigned work'), 'a task copy of a different version cannot replace the current file automatically');
     $replacement = $admin->post('client-reuirement.php', [
         'action' => 'replace_requirement_file', 'file_id' => $videoId, 'replacement' => new CURLFile($videoPath, 'video/mp4', $videoName),
     ]);
     $newPath = val('SELECT file_path FROM requirement_files WHERE id=?', [$videoId]);
-    ok($replacement['status'] === 303 && $newPath !== $videoRow['file_path'] && is_file($reqDir . '/' . $newPath), 'MD re-uploads the video on the original request');
+    ok($replacement['status'] === 303 && $newPath !== $restoredPath && is_file($reqDir . '/' . $newPath), 'MD re-uploads the video on the original request');
     unlink($reqDir . '/' . $newPath);
     ok($admin->req($videoUrl . '&view=video', null, ['Range: bytes=0-7'])['status'] === 206, 'the replacement video also plays from its backup');
 

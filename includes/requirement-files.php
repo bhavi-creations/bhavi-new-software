@@ -144,6 +144,43 @@ function requirement_remove_large_backup(int $fileId, string $path): void
     }
 }
 
+/** Copies made when this request was assigned. Older copies need staff confirmation. */
+function requirement_assignment_copies(array $file, bool $legacy = false, ?int $attachmentId = null): array
+{
+    $requirementId = (int) ($file['requirement_id'] ?? 0);
+    $size = (int) ($file['file_size_bytes'] ?? 0);
+    $mime = (string) ($file['mime_type'] ?? '');
+    if (!$requirementId || $size <= 0) return [];
+    if ($legacy && !str_starts_with($mime, 'video/') && !preg_match('/\.(mp4|m4v|mov|webm|mkv|avi|3gp|mpeg|mpg|ogv|wmv)$/iD', (string) $file['original_file_name'])) return [];
+
+    $sql = 'SELECT f.id,f.original_name,f.file_path,u.full_name AS employee_name
+            FROM work_assignments a JOIN client_requirements r ON r.id=a.requirement_id AND r.client_id=a.client_id
+            JOIN work_assignment_attachments f ON f.assignment_id=a.id JOIN users u ON u.id=a.employee_id
+            WHERE a.requirement_id=? AND f.file_size=? AND f.mime_type=?';
+    $params = [$requirementId, $size, $mime];
+    if ($legacy) {
+        $sql .= " AND f.source_requirement_path IS NULL AND f.original_name LIKE 'task-1-file-%'";
+    } else {
+        $sql .= ' AND f.source_requirement_path=?';
+        $params[] = $file['file_path'];
+    }
+    if ($attachmentId !== null) {
+        $sql .= ' AND f.id=?';
+        $params[] = $attachmentId;
+    }
+    $root = @realpath(__DIR__ . '/uploads/work-assignments');
+    if (!$root) return [];
+    $prefix = $root . DIRECTORY_SEPARATOR;
+    $copies = [];
+    foreach (rows($sql . ' ORDER BY a.deleted_at IS NOT NULL,f.id DESC', $params) as $copy) {
+        $relative = ltrim(str_replace('\\', '/', $copy['file_path']), '/');
+        $path = @realpath(__DIR__ . '/' . $relative);
+        if (!$path || !str_starts_with($path, $prefix) || !requirement_file_has_size($path, $size)) continue;
+        $copies[$path] ??= $copy + ['path' => $path];
+    }
+    return array_values($copies);
+}
+
 /** Absolute path of the file, or null when it is not on the server. */
 function requirement_file_path(array $file): ?string
 {
@@ -167,7 +204,7 @@ function requirement_file_path(array $file): ?string
         $path = @realpath($candidate);
         if ($inRoot($path)) { requirement_file_keep_backup($file, $path); return $path; }
     }
-    return requirement_large_backup_path($file) ?? requirement_file_restore($file);
+    return requirement_large_backup_path($file) ?? requirement_file_restore($file) ?? (requirement_assignment_copies($file)[0]['path'] ?? null);
 }
 
 /** Save a backup in the database for small files and on protected disk for larger files. */
@@ -277,6 +314,18 @@ function requirement_files_html(array $files, bool $withHeading = true, bool $st
         // Lost from the server folder (and no backup copy): say so, and let the MD / a manager put it back.
         $out .= '<li class="is-missing"><s>' . $name . '</s><span>File missing on server</span>';
         if ($staffActions) {
+            $copies = requirement_assignment_copies($file, true);
+            if ($copies) {
+                $out .= '<details class="rq-video-preview"><summary>Restore from assigned work</summary>';
+                foreach ($copies as $copy) {
+                    $out .= '<form method="post" class="inline-form">' . csrf_field()
+                        . '<input type="hidden" name="action" value="restore_requirement_file"><input type="hidden" name="file_id" value="' . $id . '">'
+                        . '<input type="hidden" name="attachment_id" value="' . (int) $copy['id'] . '">'
+                        . '<a href="assignment-file.php?id=' . (int) $copy['id'] . '" target="_blank" rel="noopener">' . h($copy['employee_name'] . ' · ' . $copy['original_name']) . '</a>'
+                        . '<button type="submit" class="button secondary">Use this copy</button></form>';
+                }
+                $out .= '</details>';
+            }
             $out .= '<form method="post" enctype="multipart/form-data" class="inline-form rq-replace-form" data-upload-progress>' . csrf_field()
                 . '<input type="hidden" name="action" value="replace_requirement_file"><input type="hidden" name="file_id" value="' . $id . '">'
                 . '<label class="rq-file-btn">⬆ Upload this file<input type="file" name="replacement" required hidden onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()"></label></form>'

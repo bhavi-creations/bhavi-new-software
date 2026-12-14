@@ -16,11 +16,11 @@ if ($user['role']==='client') {
 $path=requirement_file_path($file);
 if (!$path) {
     if ($preview) fail(404,'Request video is missing from storage.');
-    error_log('No readable upload or backup for request file #'.(int)$file['id'].' path '.$file['file_path']);
-    $message='“'.$file['original_file_name'].'” is not on the server any more, so it cannot be downloaded. '.($user['role']==='client'?'Please send this file again with a new request.':'On the Client requests page use “Upload this file” (if you have it) or “Ask client to send again”.');
+    error_log('No readable upload, backup, or linked assignment copy for request file #'.(int)$file['id'].' path '.$file['file_path']);
+    $message='“'.$file['original_file_name'].'” is not on the server any more, so it cannot be downloaded. '.($user['role']==='client'?'Please send this file again with a new request.':'In Client requests, check “Restore from assigned work” if available, or use “Upload this file” with a saved copy.');
     if ($user['role']==='admin') {
         $where=requirement_upload_summary();
-        $message.=' No readable upload or backup was found. Details: this server has '.$where.'.'
+        $message.=' Details: this server has '.$where.'.'
             .((string)$file['description']!==''?' The file was '.lcfirst((string)$file['description']).'.':' (Uploaded before upload tracking was added.)');
     }
     flash($message,'error');

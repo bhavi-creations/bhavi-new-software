@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 92;
+const PORTAL_SCHEMA_VERSION = 93;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1302,6 +1302,8 @@ function portal_install(PDO $pdo, string $database): void
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (91)');
         $addColumn('employee_attendance_days', 'marked_remark', 'VARCHAR(500) NULL');
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (92)');
+        $addColumn('work_assignment_attachments', 'source_requirement_path', 'VARCHAR(255) NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (93)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

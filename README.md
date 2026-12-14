@@ -29,7 +29,7 @@ In PowerShell, set `$env:BHAVI_APP_ENV = 'live'` before running the installer. C
 
 PHP-FPM/FastCGI reads upload limits from `.user.ini`. Apache mod_php uses the conditional PHP module block in `.htaccess`, preserving XAMPP's upload limits. If your hosting provider prohibits `php_value` overrides, remove only that conditional block and set `upload_max_filesize=100M`, `post_max_size=2100M`, `max_file_uploads=21` in the hosting PHP panel or `php.ini`. Upload folders must be writable by PHP. Page links and asset paths are relative and support both a subdomain root and an application subdirectory.
 
-Preserve `uploads/` and `storage/requirements/backups/` with the database during deployments. Client request attachments over 30 MB use protected disk backups. For deployments that replace the application directory, set `BHAVI_REQUIREMENT_BACKUP_DIR` in the PHP environment to a private, persistent directory writable by PHP. If an older video is missing, look in the previous hosting backup or the employee's assigned work. Management can attach a recovered copy to the original request using **Upload this file**.
+Preserve `uploads/`, `storage/requirements/backups/` and `includes/uploads/work-assignments/` with the database during deployments. Client request attachments over 30 MB use protected disk backups. For deployments that replace the application directory, set `BHAVI_REQUIREMENT_BACKUP_DIR` in the PHP environment to a private, persistent directory writable by PHP. Client requests can also open a file from its linked assigned work copy. For older videos, management can preview a candidate in **Restore from assigned work** or use **Upload this file** with a copy from the employee or hosting backup.
 
 To install or update the schema from the terminal:
 
