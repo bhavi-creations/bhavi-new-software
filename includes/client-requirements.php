@@ -56,14 +56,9 @@ $error=null;
 /** Keep each request below this server's normal single-file and whole-request limits. */
 function client_requirement_chunk_bytes(): int
 {
-    $toBytes=static function(string $value): int {
-        $value=trim($value); $number=(float)$value;
-        return (int)($number*match(strtolower(substr($value,-1))) {'g'=>1024**3,'m'=>1024**2,'k'=>1024,default=>1});
-    };
-    $limits=array_filter([$toBytes((string)ini_get('upload_max_filesize')),$toBytes((string)ini_get('post_max_size'))],static fn($bytes)=>$bytes>0);
+    $limits=array_filter([chunk_upload_ini_bytes((string)ini_get('upload_max_filesize')),chunk_upload_ini_bytes((string)ini_get('post_max_size'))],static fn($bytes)=>$bytes>0);
     $limit=$limits?min($limits):2*1024*1024;
-    if ($limit<16*1024) return max(512,(int)floor($limit/2));
-    return max(8*1024,min(chunk_upload_piece_bytes(),$limit-64*1024));
+    return min(16*1024*1024,$limit>128*1024?$limit-64*1024:max(1,intdiv($limit,2)));
 }
 
 /** Append one small piece of a large client-request file and register the finished file in this session. */
@@ -86,11 +81,12 @@ function client_requirement_receive_chunk(): array
     $chunk=$_FILES['chunk']??null;
     if (!$chunk || (int)($chunk['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK || !is_uploaded_file((string)($chunk['tmp_name']??''))) {
         $code=(int)($chunk['error']??UPLOAD_ERR_NO_FILE);
-        if (in_array($code,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true)) throw new InvalidArgumentException('The upload part exceeded the server limit. Refresh the page and try again.');
+        if (in_array($code,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true)) throw new LengthException('The upload part exceeded the server limit.');
         throw new InvalidArgumentException('A part of "'.$name.'" did not arrive. Try again.');
     }
     $chunkSize=(int)($chunk['size']??0);
-    if ($chunkSize<1 || $chunkSize>client_requirement_chunk_bytes() || $offset+$chunkSize>$size) throw new InvalidArgumentException('Invalid upload part for "'.$name.'". Choose the file again.');
+    if ($chunkSize>client_requirement_chunk_bytes()) throw new LengthException('The upload part exceeded the server limit.');
+    if ($chunkSize<1 || $offset+$chunkSize>$size) throw new InvalidArgumentException('Invalid upload part for "'.$name.'". Choose the file again.');
 
     $base=requirement_upload_base();
     $partsDir=$base.'/uploads/files/.parts';
@@ -178,12 +174,12 @@ function client_requirement_pending_files(array $tokens,bool $strict=true): arra
 if ($_SERVER['REQUEST_METHOD']==='POST' && (($_GET['upload_chunk']??'')==='1' || ($_POST['action']??'')==='upload_requirement_chunk')) {
     header('Content-Type: application/json; charset=utf-8');
     if (!$isClient) { http_response_code(403); echo json_encode(['error'=>'Only a client account can upload request files.']); exit; }
-    $contentLength=(int)($_SERVER['CONTENT_LENGTH']??0); $postLimit=trim((string)ini_get('post_max_size')); $postLimitBytes=(float)$postLimit;
-    $postUnit=strtolower(substr($postLimit,-1));
-    $postLimitBytes*=match($postUnit) {'g'=>1024**3,'m'=>1024**2,'k'=>1024,default=>1};
+    $contentLength=(int)($_SERVER['CONTENT_LENGTH']??0);
+    $postLimitBytes=chunk_upload_ini_bytes((string)ini_get('post_max_size'));
     if (empty($_POST) && $contentLength>0 && $postLimitBytes>0 && $contentLength>$postLimitBytes) { http_response_code(413); echo json_encode(['error'=>'The server rejected this upload part because post_max_size is too small. Increase the subdomain PHP post_max_size and retry.']); exit; }
     if (!is_string($_POST['csrf']??null) || !hash_equals(csrf_token(),$_POST['csrf'])) { http_response_code(419); echo json_encode(['error'=>'Your session expired. Refresh the page and try again.']); exit; }
     try { $chunkResult=client_requirement_receive_chunk(); }
+    catch (LengthException $e) { http_response_code(413); $chunkResult=['error'=>$e->getMessage()]; }
     catch (Throwable $e) { http_response_code(400); $chunkResult=['error'=>mutation_error($e)]; }
     while (ob_get_level()>0) ob_end_clean();
     echo json_encode($chunkResult,JSON_INVALID_UTF8_SUBSTITUTE);
@@ -814,32 +810,53 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
         empty.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }));
 
-    if (window.fetch && window.FormData && window.crypto && window.crypto.getRandomValues) {
+    if (window.XMLHttpRequest && window.FormData && window.crypto && window.crypto.getRandomValues) {
         const progress = document.querySelector('[data-cr-progress]'), $p = selector => progress.querySelector(selector);
         const csrf = form.querySelector('input[name="csrf"]').value;
-        const chunkSize = <?= client_requirement_chunk_bytes() ?>;
+        const uploadUrl = new URL(location.href);
+        uploadUrl.searchParams.set('upload_chunk','1');
+        let chunkSize = <?= client_requirement_chunk_bytes() ?>;
         const uploadStates = new Map();
         const keyOf = (input,file) => input.name+'|'+file.name+'|'+file.size+'|'+file.lastModified;
         const uploadId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
         const prettySize = bytes => bytes>=1073741824?(bytes/1073741824).toFixed(2)+' GB':(bytes/1048576).toFixed(1)+' MB';
         let busy = false;
-        const sendPart = async fd => {
+        const requestPart = (fd,onProgress) => new Promise((resolve,reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST',uploadUrl.pathname+uploadUrl.search);
+            xhr.responseType='json';
+            let timer;
+            const waitForActivity = () => {
+                clearTimeout(timer);
+                timer=setTimeout(()=>xhr.abort(),120000);
+            };
+            xhr.upload.onprogress = event => {
+                waitForActivity();
+                if (event.lengthComputable && event.total) onProgress(event.loaded/event.total);
+            };
+            xhr.upload.onload = waitForActivity;
+            xhr.onload = () => {
+                const data=xhr.response;
+                if (xhr.status>=200 && xhr.status<300 && typeof data?.done==='boolean') { resolve(data); return; }
+                const error=new Error(data?.error || (xhr.status===413?'The server rejected this upload part because it was too large.':'Upload failed ('+xhr.status+'). Refresh the page if your session expired.'));
+                error.status=xhr.status;
+                reject(error);
+            };
+            xhr.onerror = () => reject(new Error('The connection stopped while uploading.'));
+            xhr.onabort = () => reject(new Error('The upload stalled. Check your connection and try again.'));
+            xhr.onloadend = () => clearTimeout(timer);
+            waitForActivity();
+            xhr.send(fd);
+        });
+        const sendPart = async (fd,onProgress) => {
             for (let attempt=1;;attempt++) {
-                const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),120000);
                 try {
-                    const url=new URL(location.href); url.searchParams.set('upload_chunk','1');
-                    const response=await fetch(url.pathname+url.search,{method:'POST',body:fd,credentials:'same-origin',signal:controller.signal});
-                    const data=await response.json().catch(()=>({error:'Upload server returned an invalid response ('+response.status+').'}));
-                    if (!response.ok || data.error) {
-                        const error=new Error(data.error||'Upload failed ('+response.status+').');
-                        error.final=response.status>=400&&response.status<500;
-                        throw error;
-                    }
-                    return data;
+                    return await requestPart(fd,onProgress);
                 } catch (error) {
-                    if (error.final || attempt>=8) throw error;
+                    if ((error.status>0 && error.status<500) || attempt>=8) throw error;
+                    onProgress(0);
                     await new Promise(resolve=>setTimeout(resolve,Math.min(15000,1500*attempt)));
-                } finally { clearTimeout(timer); }
+                }
             }
         };
         const addReadyFile = (task,input,file,token) => {
@@ -855,21 +872,34 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             const more=uploads.querySelector('[data-cr-upload-more]');
             more.hidden=uploads.querySelectorAll('[data-cr-upload-row]').length+uploads.querySelector('[data-cr-pending]').children.length>=20;
         };
-        const uploadFile = async (task,input,file,onProgress) => {
+        const uploadFile = async (input,file,onProgress) => {
             if (!file.size) throw new Error('"'+file.name+'" is empty. Choose the file again.');
+            if (file.size>5*1024**3) throw new Error('"'+file.name+'" is larger than 5 GB.');
             const key=keyOf(input,file);
             let state=uploadStates.get(key);
             if (!state) { state={id:uploadId(),offset:0}; uploadStates.set(key,state); }
             while (state.offset<file.size) {
-                const end=Math.min(file.size,state.offset+chunkSize), fd=new FormData();
+                const partBytes=Math.min(file.size-state.offset,chunkSize);
+                const end=state.offset+partBytes, fd=new FormData();
                 fd.append('csrf',csrf); fd.append('action','upload_requirement_chunk'); fd.append('upload_id',state.id);
                 fd.append('offset',String(state.offset)); fd.append('size',String(file.size)); fd.append('name',file.name);
                 fd.append('chunk',file.slice(state.offset,end),'chunk');
-                const result=await sendPart(fd);
-                state.offset=end; onProgress(state.offset);
+                let result;
+                try {
+                    result=await sendPart(fd,fraction=>onProgress(state.offset+Math.floor(fraction*partBytes)));
+                } catch (error) {
+                    if (error.status!==413 || partBytes<=16*1024) throw error;
+                    // Hosting proxies can impose a smaller limit than PHP advertises.
+                    chunkSize=Math.floor(partBytes/2);
+                    onProgress(state.offset);
+                    continue;
+                }
                 if (result.done) state.token=result.token;
+                state.offset=result.done?file.size:end;
+                onProgress(state.offset);
             }
             if (!state.token) throw new Error('The server did not finish saving "'+file.name+'". Try again.');
+            uploadStates.delete(key);
             return state.token;
         };
         const runChunkedSubmit = async () => {
@@ -894,7 +924,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                         $p('[data-cr-progress-size]').textContent=prettySize(bytes)+' / '+prettySize(total);
                     };
                     if (state) update(state.offset); else update(0);
-                    const token=await uploadFile(job.task,job.input,job.file,update);
+                    const token=await uploadFile(job.input,job.file,update);
                     addReadyFile(job.task,job.input,job.file,token);
                     doneBytes+=job.file.size;
                 }

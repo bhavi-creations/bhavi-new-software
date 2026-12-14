@@ -15,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     redirect('client-reports.php?month='.$feedbackMonth->format('Y-m').'#feedback');
 }
 $month=client_month(); $reports=client_month_reports((int)$client['id'],$month); $byDate=[];
-$monthAdRows=paid_ads_rows((int)$client['id'],$month);$monthAds=paid_ads_totals(paid_ads_apply_shared($monthAdRows,paid_ads_payments($monthAdRows,true)));
+$paidAdsReport = one("SELECT sent_at FROM client_report_feedback WHERE client_id=? AND report_month=? AND report_kind='paid_ads' AND paid_ads_snapshot IS NOT NULL", [$client['id'], $month->format('Y-m-d')]);
 $monthlyReview = one(CLIENT_SUBMITTED_REVIEWS.' AND r.review_month=?', [$client['id'], $month->format('Y-m-d')]);
 foreach ($reports as $report) $byDate[$report['report_date']][]=$report;
 $monthEnd=$month->modify('last day of this month');
@@ -61,10 +61,10 @@ page_start('Work reports','client-reports.php');
 
     <?php client_review_card($monthlyReview, $month); ?>
 
-    <?php if ($monthAds['count']): ?>
+    <?php if ($paidAdsReport): ?>
     <a class="pa-strip" href="client-paid-ads.php?month=<?= h($month->format('Y-m')) ?>">
         <span class="pa-strip-icon"><?= icon('megaphone') ?></span>
-        <span><strong>Paid ads · <?= h($month->format('F Y')) ?></strong><small><?= $monthAds['count'] ?> <?= $monthAds['count']===1?'ad':'ads' ?> · <?= h(rupees_label($monthAds['spent']/100)) ?> spent · <?= number_format($monthAds['reach']) ?> reach · <?= number_format($monthAds['clicks']) ?> clicks · <?= number_format($monthAds['leads']) ?> leads<?= $monthAds['pending']?' · '.h(rupees_label($monthAds['pending']/100)).' payment pending':'' ?></small></span>
+        <span><strong><?= h($month->format('F Y')) ?> Paid Ads Report</strong><small>Sent <?= h(date('j F Y', strtotime($paidAdsReport['sent_at']))) ?></small></span>
         <em>View →</em>
     </a>
     <?php endif; ?>

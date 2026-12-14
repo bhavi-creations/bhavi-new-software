@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 85;
+const PORTAL_SCHEMA_VERSION = 88;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1217,6 +1217,67 @@ function portal_install(PDO $pdo, string $database): void
                 FROM client_paid_ads WHERE client_paid_amount>0 AND id NOT IN (SELECT ad_id FROM client_ad_payments)");
         }
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (85)');
+        // 86: "More details" can be added many times — extra reels / posters for an ad, and details for a monthly plan.
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_ad_details (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            owner_type ENUM('ad','plan') NOT NULL,
+            owner_id BIGINT UNSIGNED NOT NULL,
+            client_id BIGINT UNSIGNED NOT NULL,
+            end_date DATE NULL,
+            platform VARCHAR(30) NOT NULL DEFAULT 'meta',
+            creative_type VARCHAR(30) NOT NULL DEFAULT 'reel',
+            title VARCHAR(255) NOT NULL DEFAULT '',
+            reach INT UNSIGNED NOT NULL DEFAULT 0,
+            clicks INT UNSIGNED NOT NULL DEFAULT 0,
+            leads INT UNSIGNED NOT NULL DEFAULT 0,
+            creative_link VARCHAR(2048) NULL,
+            creative_path VARCHAR(255) NULL,
+            creative_name VARCHAR(200) NULL,
+            creative_mime VARCHAR(120) NULL,
+            creative_size BIGINT UNSIGNED NULL,
+            notes TEXT NULL,
+            created_by BIGINT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_ad_details_owner (owner_type, owner_id),
+            INDEX idx_ad_details_client (client_id),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (created_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (86)');
+        // 87: dated ads and installments for a monthly budget, plus explicit sharing of ad links.
+        $addColumn('client_ad_month_plans', 'schedule_version', 'INT UNSIGNED NOT NULL DEFAULT 0');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_ad_schedule (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            plan_id BIGINT UNSIGNED NOT NULL,
+            scheduled_date DATE NOT NULL,
+            amount DECIMAL(12,2) NULL,
+            title VARCHAR(255) NOT NULL DEFAULT '',
+            INDEX idx_ad_schedule_plan (plan_id, scheduled_date),
+            FOREIGN KEY (plan_id) REFERENCES client_ad_month_plans(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB");
+        $addColumn('client_ad_dues', 'plan_id', 'BIGINT UNSIGNED NULL');
+        $addColumn('client_ad_dues', 'received_fund_id', 'BIGINT UNSIGNED NULL UNIQUE');
+        $addColumn('client_paid_ads', 'schedule_id', 'BIGINT UNSIGNED NULL UNIQUE');
+        $addColumn('client_paid_ads', 'shared_creative_link', 'VARCHAR(2048) NULL');
+        $addColumn('client_ad_payments', 'payment_mode', "VARCHAR(20) NOT NULL DEFAULT ''");
+        if (!(int) $pdo->query('SELECT COUNT(*) FROM portal_schema_versions WHERE version=87')->fetchColumn()) {
+            $pdo->exec('UPDATE client_paid_ads SET shared_creative_link=creative_link WHERE creative_link IS NOT NULL');
+        }
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (87)');
+        // 88: actual views and the approved contents of each sent paid ads report.
+        $addColumn('client_paid_ads', 'views', 'INT UNSIGNED NULL');
+        $addColumn('client_ad_details', 'views', 'INT UNSIGNED NULL');
+        $addColumn('client_report_feedback', 'paid_ads_snapshot', 'LONGTEXT NULL');
+        if (!(int) $pdo->query('SELECT COUNT(*) FROM portal_schema_versions WHERE version=88')->fetchColumn()) {
+            require_once dirname(__DIR__) . '/includes/paid-ads-report.php';
+            $sentReports = $pdo->query("SELECT id,client_id,report_month,sent_at FROM client_report_feedback WHERE report_kind='paid_ads' AND paid_ads_snapshot IS NULL")->fetchAll(PDO::FETCH_ASSOC);
+            $saveSnapshot = $pdo->prepare('UPDATE client_report_feedback SET paid_ads_snapshot=? WHERE id=? AND paid_ads_snapshot IS NULL');
+            foreach ($sentReports as $report) {
+                $month = new DateTimeImmutable($report['report_month']);
+                $saveSnapshot->execute([paid_ads_report_snapshot($pdo, (int) $report['client_id'], $month, $report['sent_at']), $report['id']]);
+            }
+        }
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (88)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

@@ -103,7 +103,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
     if (in_array($user['role'],['admin','manager','employee'],true)) { $nav['chat.php']='Chat'.($chatUnread?' ('.$chatUnread.')':''); $nav['zoom-meetings.php']='Zoom meetings'; }
     $nav['change-password.php'] = 'Change password';
     if (!is_staff() && $user['role']==='employee') $nav['apply-leaves.php']='Apply leave';
-    if ($user['role']==='client') $nav=['client-dashboard.php'=>'Dashboard','client-reuirement.php'=>'Request work','client-monthly-meeting.php'=>'Monthly meeting','client-meetings.php'=>'Shoots','chat.php'=>'Chat'.($chatUnread?' ('.$chatUnread.')':''),'manager-notification.php'=>'Notifications'.($unread?' ('.$unread.')':''),'client-details.php'=>'Details','client-payments.php'=>'Payments','client-reports.php'=>'Reports','change-password.php'=>'Change password'];
+    if ($user['role']==='client') $nav=['client-dashboard.php'=>'Dashboard','client-reuirement.php'=>'Request work','client-monthly-meeting.php'=>'Monthly meeting','client-meetings.php'=>'Shoots','chat.php'=>'Chat'.($chatUnread?' ('.$chatUnread.')':''),'manager-notification.php'=>'Notifications'.($unread?' ('.$unread.')':''),'client-details.php'=>'Details','client-payments.php'=>'Payments','client-paid-ads.php'=>'Paid Ads Reports','client-reports.php'=>'Reports','change-password.php'=>'Change password'];
     $adminNav = null;
     if ($user['role'] === 'admin') {
         // New work reports the admin has not seen yet (cleared when the Daily Work Report page is opened).
@@ -123,7 +123,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
                 ['href' => 'add-client.php', 'label' => 'Projects & Clients', 'icon' => 'folder'],
                 ['href' => 'website-details.php', 'label' => 'Website Details', 'icon' => 'code'],
                 ['href' => 'client-reuirement.php', 'label' => 'Client Requests', 'icon' => 'inbox'],
-                ['href' => 'paid-ads.php', 'label' => 'Paid Ads', 'icon' => 'megaphone', 'badge' => count_value("SELECT COUNT(*) FROM client_paid_ads WHERE deleted_at IS NULL AND payment_status='pending'")],
+                ['href' => 'paid-ads.php', 'label' => 'Paid Ads', 'icon' => 'megaphone', 'badge' => count_value("SELECT COUNT(*) FROM client_paid_ads WHERE deleted_at IS NULL AND payment_status='pending' AND schedule_id IS NULL")],
                 ['href' => 'client-follow-ups.php?view=clients&section=reviews', 'label' => 'Client Payments & Reviews', 'icon' => 'tasks', 'match' => ['client-follow-ups.php']],
                 ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meetings', 'icon' => 'people', 'badge' => count_value("SELECT COUNT(*) FROM client_meeting_changes WHERE status='pending'")],
                 ['href' => 'client-extra-meetings.php', 'label' => 'Extra meetings', 'icon' => 'calendar'],
@@ -248,7 +248,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
                 ['href' => 'client-details.php', 'label' => 'Project details', 'icon' => 'briefcase'],
                 ['href' => 'client-payments.php', 'label' => 'Payments', 'icon' => 'card'],
                 ['href' => 'client-reports.php', 'label' => 'Work reports', 'icon' => 'calendar', 'dot' => $newDeliveries > 0, 'dotTitle' => 'New work delivered'],
-                ['href' => 'client-paid-ads.php', 'label' => 'Paid ads', 'icon' => 'megaphone', 'badge' => $clientRow ? count_value("SELECT COUNT(*) FROM client_paid_ads WHERE client_id=? AND deleted_at IS NULL AND payment_status='pending'", [$clientRow['id']]) : 0, 'show' => $clientRow && count_value('SELECT (SELECT COUNT(*) FROM client_paid_ads WHERE client_id=? AND deleted_at IS NULL)+(SELECT COUNT(*) FROM client_ad_accounts WHERE client_id=? AND total_amount>0)+(SELECT COUNT(*) FROM client_ad_funds WHERE client_id=? AND deleted_at IS NULL)+(SELECT COUNT(*) FROM client_ad_month_plans WHERE client_id=?)', [$clientRow['id'], $clientRow['id'], $clientRow['id'], $clientRow['id']]) > 0],
+                ['href' => 'client-paid-ads.php', 'label' => 'Paid Ads Reports', 'icon' => 'megaphone'],
                 ['href' => 'client-review.php', 'label' => 'Review', 'icon' => 'check'],
                 ['href' => 'content-schedule.php', 'label' => 'Content', 'icon' => 'video'],
                 ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meeting', 'icon' => 'people'],
@@ -261,7 +261,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
             ],
         ];
     }
-    // Links marked 'show' => false (e.g. a client's Paid ads before any ad is added) stay hidden.
+    // Links marked 'show' => false stay hidden.
     if ($adminNav) foreach ($adminNav as $section => $items) $adminNav[$section] = array_values(array_filter($items, static fn($item) => !array_key_exists('show', $item) || $item['show']));
     $attendance = null;
     if ($user['role'] === 'employee') {

@@ -1,7 +1,164 @@
 <?php
 require_once __DIR__.'/includes/client-portal.php';
-require_once __DIR__.'/includes/invoice.php';
 $client=own_client();
+$paidAdsTab = ($_GET['tab'] ?? null) === 'paid_ads';
+$paymentTabs = static function (bool $paidAdsTab): void { ?>
+    <nav class="pp-payment-tabs" aria-label="Payment sections">
+        <a href="client-payments.php"<?= $paidAdsTab ? '' : ' aria-current="page"' ?>>Payments</a>
+        <a href="client-payments.php?tab=paid_ads"<?= $paidAdsTab ? ' aria-current="page"' : '' ?>>Paid Ads Payments</a>
+    </nav>
+<?php };
+
+if ($paidAdsTab) {
+    require_once __DIR__.'/includes/client-paid-ads-payments.php';
+    db()->beginTransaction();
+    try {
+        $ledger = client_paid_ads_payment_history((int) $client['id']);
+        db()->commit();
+    } catch (Throwable $e) {
+        db()->rollBack();
+        throw $e;
+    }
+    $budgets = $ledger['budgets'];
+    $singleBudget = count($budgets) === 1 ? reset($budgets) : null;
+    $selected = $_GET['budget'] ?? null;
+    if ($selected !== null && (!is_string($selected) || ($selected !== 'all' && !isset($budgets[$selected])))) {
+        fail(404, 'Paid ads budget unavailable.');
+    }
+    $details = $selected === 'all' ? $budgets : ($selected !== null ? [$selected => $budgets[$selected]] : []);
+    $results = $details ? client_paid_ads_budget_results((int) $client['id'], $budgets) : null;
+    $budgetUrl = static fn(string $key): string => 'client-payments.php?tab=paid_ads&budget=' . rawurlencode($key) . '#paid-ads-details';
+    $currency = static fn(?int $amount): string => $amount === null ? '—' : rupees_label($amount / 100);
+    $figures = static function (array $budget) use ($currency): void { ?>
+        <dl class="pp-ad-budget-figures">
+            <div><dt>Budget</dt><dd><?= h($currency($budget['budget'])) ?></dd></div>
+            <div><dt>Paid</dt><dd><?= h($currency($budget['paid'])) ?></dd></div>
+            <div><dt>Pending</dt><dd><?= h($currency($budget['pending'])) ?></dd></div>
+        </dl>
+    <?php };
+    $performanceFigures = static function (array $totals) use ($currency): void { ?>
+        <dl class="pp-ad-budget-figures pp-ad-performance-figures">
+            <div><dt>Ad spend</dt><dd><?= h($currency($totals['spent'])) ?></dd></div>
+            <div><dt>Reach</dt><dd><?= number_format((int) $totals['reach']) ?></dd></div>
+            <div><dt>Views</dt><dd><?= isset($totals['views']) ? number_format((int) $totals['views']) : '—' ?></dd></div>
+            <div><dt>Clicks</dt><dd><?= number_format((int) $totals['clicks']) ?></dd></div>
+            <div><dt>Leads</dt><dd><?= number_format((int) $totals['leads']) ?></dd></div>
+        </dl>
+    <?php };
+    $adRuns = static function (array $ads) use ($performanceFigures): void { ?>
+        <ul class="pp-ad-run-list" aria-label="Ads by date">
+            <?php foreach ($ads as $ad):
+                $end = $ad['end_date'];
+                $scheduledEnd = $end && $end > $ad['reported_on'];
+                ?>
+                <li class="pp-ad-run">
+                    <strong><?= h($ad['title'] ?: (PAID_AD_CREATIVES[$ad['creative_type']] ?? 'Paid ad')) ?></strong>
+                    <dl class="pp-ad-run-dates">
+                        <div><dt>Start date</dt><dd><time datetime="<?= h($ad['ad_date']) ?>"><?= h(date('d M Y', strtotime($ad['ad_date']))) ?></time></dd></div>
+                        <div><dt><?= $scheduledEnd ? 'Scheduled end date' : 'Ad end date' ?></dt><dd><?php if ($end): ?><time datetime="<?= h($end) ?>"><?= h(date('d M Y', strtotime($end))) ?></time><?php else: ?>Date pending<?php endif; ?></dd></div>
+                    </dl>
+                    <?php $performanceFigures($ad + ['spent' => money_cents((string) $ad['amount'])]); ?>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    <?php };
+    $paymentRows = static function (array $entries, bool $due = false) use ($currency): void {
+        if (!$entries): ?>
+            <div class="pp-empty"><strong><?= $due ? 'No scheduled payments due' : 'No paid ads payments recorded yet' ?></strong></div>
+        <?php endif;
+        foreach ($entries as $entry): ?>
+            <div class="pp-item pp-ad-payment">
+                <div class="pp-item-text">
+                    <strong><time datetime="<?= h($entry['date']) ?>"><?= h(date('d M Y', strtotime($entry['date']))) ?></time></strong>
+                    <small><?= h($entry['budget']) ?><?= $due && $entry['date'] < today() ? ' · Overdue' : '' ?><?= isset(AD_FUND_MODES[$entry['method'] ?? '']) ? ' · ' . h(AD_FUND_MODES[$entry['method']]) : '' ?></small>
+                </div>
+                <strong class="pp-amount"><?= h($currency($entry['amount'])) ?></strong>
+            </div>
+        <?php endforeach;
+    };
+    page_start('Paid Ads Payments', 'client-payments.php', false);
+    ?>
+    <div class="pp-page">
+        <header class="pp-head">
+            <div><p class="pp-crumb">Dashboard / Payments</p><h1 class="pp-title">Paid Ads Payments</h1></div>
+            <a class="pp-outline" href="client-paid-ads.php"><?= icon('document') ?> Paid Ads Reports</a>
+        </header>
+        <?php $paymentTabs(true); ?>
+
+        <section class="pp-hero pp-ads-summary<?= $singleBudget ? ' has-budget' : '' ?>" aria-label="Paid ads payment summary">
+            <?php if ($singleBudget): ?><div class="pp-figure pp-ads-agreed"><span><?= h($singleBudget['label']) ?></span><strong><?= h($currency($singleBudget['budget'])) ?></strong></div><?php endif; ?>
+            <div class="pp-figure"><span>Total paid</span><strong><?= h($currency($ledger['paid'])) ?></strong></div>
+            <div class="pp-figure pp-balance<?= $ledger['pending'] === 0 && !$ledger['pending_partial'] ? ' is-clear' : '' ?>">
+                <span>Pending</span><strong><?= h($currency($ledger['pending'])) ?></strong>
+                <?php if ($ledger['pending_partial']): ?><small><?= $ledger['pending'] === null ? 'Awaiting budget amount' : 'Known balances only' ?></small><?php endif; ?>
+            </div>
+        </section>
+
+        <div<?= $budgets ? ' class="pp-grid pp-ads-budget-layout"' : '' ?>>
+            <?php if ($budgets): ?>
+            <aside class="pp-card pp-budget-list" aria-labelledby="paid-ads-balances">
+                <div class="pp-card-head">
+                    <h2 id="paid-ads-balances"><a href="<?= h($budgetUrl('all')) ?>"<?= $selected === 'all' ? ' aria-current="true"' : '' ?>>Balances by budget <?= icon('chevron') ?></a></h2>
+                </div>
+                <?php foreach ($budgets as $key => $budget): ?>
+                    <a class="pp-ad-budget" href="<?= h($budgetUrl($key)) ?>"<?= $selected === $key ? ' aria-current="true"' : '' ?>>
+                        <span class="pp-ad-budget-title"><strong><?= h($budget['label']) ?></strong><?= icon('chevron') ?></span>
+                        <?php $figures($budget); ?>
+                    </a>
+                <?php endforeach; ?>
+            </aside>
+            <?php endif; ?>
+
+            <div class="pp-side pp-budget-details" id="paid-ads-details">
+                <?php if ($details): ?>
+                    <a class="pp-report-back" href="client-payments.php?tab=paid_ads#paid-ads-details">‹ All payment history</a>
+                    <?php if ($selected === 'all' && count($details) > 1 && $results['total']): ?>
+                        <section class="pp-card" aria-labelledby="paid-ads-results">
+                            <div class="pp-card-head"><h2 id="paid-ads-results">Total reported ad performance</h2></div>
+                            <div class="pp-ad-budget-totals"><?php $performanceFigures($results['total']); ?></div>
+                        </section>
+                    <?php endif; ?>
+                    <?php foreach ($details as $key => $budget): ?>
+                        <section class="pp-card" aria-labelledby="budget-<?= h($key) ?>">
+                            <div class="pp-card-head"><h2 id="budget-<?= h($key) ?>"><?= h($budget['label']) ?></h2></div>
+                            <div class="pp-ad-budget-totals"><?php $figures($budget); ?></div>
+                            <h3>Ad performance</h3>
+                            <?php $budgetAds = $results['ads'][$key] ?? []; ?>
+                            <?php if ($budgetAds): ?>
+                                <div class="pp-ad-budget-totals"><?php $performanceFigures(paid_ads_totals($budgetAds)); ?></div>
+                                <?php $adRuns($budgetAds); ?>
+                            <?php elseif ($key === 'package'): ?>
+                                <div class="pp-empty">Ad results appear under their monthly or individual ad budgets.</div>
+                            <?php else: ?>
+                                <div class="pp-empty">Ad results appear here once the Managing Director sends them in a report.</div>
+                            <?php endif; ?>
+                            <h3>Payment history</h3>
+                            <?php $paymentRows($budget['history']); ?>
+                            <h3>Scheduled payments due</h3>
+                            <?php $paymentRows($budget['upcoming'], true); ?>
+                        </section>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <section class="pp-card" aria-labelledby="paid-ads-history">
+                        <div class="pp-card-head"><h2 id="paid-ads-history">Payment history</h2><span><?= count($ledger['history']) ?> <?= count($ledger['history']) === 1 ? 'payment' : 'payments' ?></span></div>
+                        <?php $paymentRows($ledger['history']); ?>
+                    </section>
+                    <?php if ($ledger['upcoming']): ?>
+                    <section class="pp-card" aria-labelledby="paid-ads-due">
+                        <div class="pp-card-head"><h2 id="paid-ads-due">Scheduled payments due</h2></div>
+                        <?php $paymentRows($ledger['upcoming'], true); ?>
+                    </section>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+    <?php
+    page_end();
+    return;
+}
+
+require_once __DIR__.'/includes/invoice.php';
 $payments=rows("SELECT p.id,p.payment_date,p.amount,i.payment_id AS image_id,r.payment_proof_url,
     (SELECT MIN(f.id) FROM requirement_files f WHERE f.requirement_id=r.id AND f.file_type='image') AS client_image_id
     FROM client_payments p LEFT JOIN client_payment_images i ON i.payment_id=p.id
@@ -44,6 +201,7 @@ page_start('Payments','client-payments.php');
         </div>
         <a class="pp-outline" href="client-payment-statement.php" target="_blank" rel="noopener"><?= icon('download') ?> Download statement</a>
     </header>
+    <?php $paymentTabs(false); ?>
 
     <section class="pp-hero" aria-label="Payment summary">
         <div class="pp-ring" role="img" aria-label="<?= $percent ?>% paid">

@@ -1,112 +1,95 @@
 <?php
-// Client: monthly paid ads report — This month (only the chosen month), Advance (ads and plans for next months)
-// and the package amount. Payments show with their dates once the Managing Director sends them.
+// Client Paid Ads contains the monthly reports published for this account.
 require_once __DIR__ . '/includes/client-portal.php';
 require_once __DIR__ . '/includes/paid-ads.php';
 $client = own_client(true);
 $clientId = (int) $client['id'];
-$month = paid_ads_month(is_string($_POST['month'] ?? null) ? $_POST['month'] : null);
+$report = null;
+$snapshot = null;
 $error = null;
+$requestedMonth = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['month'] ?? '') : ($_GET['month'] ?? null);
+
+if ($requestedMonth !== null) {
+    if (!is_string($requestedMonth) || !preg_match('/^\d{4}-(?:0[1-9]|1[0-2])$/D', $requestedMonth)) fail(404, 'Paid ads report unavailable.');
+    $month = paid_ads_month($requestedMonth);
+    $report = report_feedback_row($clientId, $month, 'paid_ads');
+    if (!$report || empty($report['paid_ads_snapshot'])) fail(404, 'Paid ads report unavailable.');
+    $snapshot = json_decode($report['paid_ads_snapshot'], true, 512, JSON_THROW_ON_ERROR);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     check_csrf();
     try {
         if (($_POST['action'] ?? '') !== 'report_feedback') throw new InvalidArgumentException('Unknown action.');
         report_feedback_answer($client, $month, 'paid_ads');
         flash('Thank you! Your feedback was sent to the Managing Director.');
-        redirect('client-paid-ads.php?month=' . $month->format('Y-m') . '#feedback');
+        redirect('client-paid-ads.php?month=' . $requestedMonth . '#feedback');
     } catch (Throwable $e) { $error = mutation_error($e); }
 }
-$nextMonthFirst = date('Y-m-01', strtotime('first day of next month'));
-// Paid / balance only from payments the Managing Director has sent.
-$monthAds = paid_ads_rows($clientId, $month);
-$monthPays = paid_ads_payments($monthAds, true);
-$ads = paid_ads_apply_shared($monthAds, $monthPays);
-$totals = paid_ads_totals($ads);
-$advanceRaw = paid_ads_advance_rows($clientId);
-$advancePays = paid_ads_payments($advanceRaw, true);
-$advanceAds = paid_ads_apply_shared($advanceRaw, $advancePays);
-$plan = paid_ads_plan($clientId, $month);
-$plansAhead = array_values(array_filter(paid_ads_plans_ahead($clientId), static fn($p) => $p['plan_month'] >= $nextMonthFirst));
-$summary = ad_account_summary($clientId); $funds = ad_funds_rows($clientId); $dues = array_values(array_filter(ad_dues_rows($clientId), static fn($d) => $d['status'] === 'upcoming'));
-$hasAmount = $summary['total'] || $funds || $dues;
-$tab = is_string($_GET['tab'] ?? null) && in_array($_GET['tab'], ['month', 'advance', 'amount'], true) ? $_GET['tab'] : 'month';
-if ($tab === 'amount' && !$hasAmount) $tab = 'month';
-$pending = array_values(array_filter($ads, static fn($a) => paid_ad_balance($a) > 0));
-$pendingTotal = array_sum(array_map('paid_ad_balance', $pending));
-$prev = $month->modify('-1 month'); $next = $month->modify('+1 month');
-$tabUrl = static fn(string $t) => 'client-paid-ads.php?month=' . $month->format('Y-m') . '&tab=' . $t;
-page_start('Monthly paid ads report', 'client-paid-ads.php');
+
+$reports = $report ? [] : rows("SELECT report_month,sent_at FROM client_report_feedback WHERE client_id=? AND report_kind='paid_ads' AND paid_ads_snapshot IS NOT NULL ORDER BY report_month DESC", [$clientId]);
+$title = $report ? $month->format('F Y') . ' Paid Ads Report' : 'Paid Ads Reports';
+page_start($title, 'client-paid-ads.php', false);
 error_message($error);
 ?>
 <div class="pa-page pa-client">
     <header class="wr-head">
         <div>
-            <p class="wr-crumb">Dashboard / Paid ads</p>
-            <h1 class="wr-title">Monthly paid ads report</h1>
-            <p class="wr-sub">Every ad we ran for you — date, amount, who paid, your payments with dates, your balance, the reel or poster and its results.</p>
+            <?php if ($report): ?><a class="pa-report-back" href="client-paid-ads.php">‹ All Paid Ads Reports</a><?php endif; ?>
+            <h1 class="wr-title"><?= h($title) ?></h1>
+            <?php if ($report): ?><p class="wr-sub">Sent <?= h(date('j F Y', strtotime($report['sent_at']))) ?></p><?php endif; ?>
         </div>
-        <nav class="wr-month" aria-label="Choose month">
-            <a href="?month=<?= $prev->format('Y-m') ?>" aria-label="Previous month">‹</a>
-            <strong><?= h($month->format('F Y')) ?></strong>
-            <a href="?month=<?= $next->format('Y-m') ?>" aria-label="Next month">›</a>
-        </nav>
     </header>
 
-    <nav class="pa-tabs" aria-label="Paid ads view">
-        <a class="pa-tab<?= $tab === 'month' ? ' is-active' : '' ?>" href="<?= h($tabUrl('month')) ?>"<?= $tab === 'month' ? ' aria-current="page"' : '' ?>>📆 <?= $month->format('Y-m') === date('Y-m') ? 'This month' : 'Month' ?> <small><?= h($month->format('F Y')) ?></small></a>
-        <a class="pa-tab<?= $tab === 'advance' ? ' is-active' : '' ?>" href="<?= h($tabUrl('advance')) ?>"<?= $tab === 'advance' ? ' aria-current="page"' : '' ?>>⏩ Advance <small>next months</small><?php if (count($advanceAds) + count($plansAhead)): ?><span class="pa-tab-count"><?= count($advanceAds) + count($plansAhead) ?></span><?php endif; ?></a>
-        <?php if ($hasAmount): ?><a class="pa-tab<?= $tab === 'amount' ? ' is-active' : '' ?>" href="<?= h($tabUrl('amount')) ?>"<?= $tab === 'amount' ? ' aria-current="page"' : '' ?>>💰 Package amount</a><?php endif; ?>
-    </nav>
-
-<?php if ($tab === 'month'): ?>
-    <?php report_feedback_client_box($client, $month, 'paid_ads'); ?>
-
-    <?php if ($pending): ?>
-    <section class="pa-due" role="status">
-        <div><strong>⏳ Balance to pay · <?= h(rupees_label($pendingTotal / 100)) ?></strong>
-        <p>Balance for <?= count($pending) === 1 ? 'this ad' : 'these ' . count($pending) . ' ads' ?> in <?= h($month->format('F Y')) ?>. It will show <b>Payment done</b> once we receive your payment.</p></div>
-        <ul><?php foreach ($pending as $p): ?><li><span><?= h(date('d M Y', strtotime($p['ad_date']))) ?> · <?= $p['paid_by'] === 'company' ? 'Paid by Bhavi Creations' : h(PAID_AD_CREATIVES[$p['creative_type']] ?? 'Ad') ?> · ad <?= h(rupees_label($p['amount'])) ?><?= (float) $p['client_paid_amount'] > 0 ? ' · you paid ' . h(rupees_label($p['client_paid_amount'])) : '' ?><?= $p['pay_by_date'] ? ' · pay by ' . h(date('d M Y', strtotime($p['pay_by_date']))) : '' ?></span><strong><?= h(rupees_label(paid_ad_balance($p) / 100)) ?></strong></li><?php endforeach; ?></ul>
-        <a class="button secondary" href="client-payments.php">Go to Payments</a>
-    </section>
-    <?php endif; ?>
-
-    <h2 class="pa-client-name"><?= h($month->format('F Y')) ?> · summary</h2>
-    <?php paid_ads_summary($totals, $plan); ?>
-    <?php if ($plan): ?><p class="pa-plan-note">📅 Planned for <?= h($month->format('F Y')) ?>: <strong><?= h(rupees_label($plan['budget_rupees'])) ?></strong><?= $plan['ad_count'] ? ' · ' . $plan['ad_count'] . ' ads' : '' ?> · paid by <?= $plan['paid_by'] === 'company' ? 'Bhavi Creations' : 'you' ?><?= $plan['pay_by_date'] ? ' · you pay on ' . h(date('d M Y', strtotime($plan['pay_by_date']))) : '' ?><?= $plan['note'] !== '' ? ' · ' . h($plan['note']) : '' ?></p><?php endif; ?>
-
-    <section class="panel" id="ads">
-        <h2>Date-wise ads · <?= h($month->format('F Y')) ?></h2>
-        <?php if (!$ads): ?>
-            <div class="wr-empty"><span><?= icon('megaphone') ?></span><strong>No paid ads in <?= h($month->format('F Y')) ?></strong><small>Each ad appears here with its reel or poster, the amount and its results as soon as our team adds it.</small></div>
+    <?php if (!$report): ?>
+        <?php if (!$reports): ?><section class="panel"><p class="muted">Your monthly reports will appear here when the Managing Director sends them.</p></section>
         <?php else: ?>
-        <div class="pa-list"><?php foreach ($ads as $ad) paid_ads_client_card($ad, $monthPays[(int) $ad['id']] ?? []); ?></div>
+            <ul class="pa-published-reports">
+                <?php foreach ($reports as $sent): ?>
+                    <li><a class="pa-strip" href="client-paid-ads.php?month=<?= h(substr($sent['report_month'], 0, 7)) ?>">
+                        <span class="pa-strip-icon"><?= icon('document') ?></span>
+                        <span><strong><?= h(date('F Y', strtotime($sent['report_month']))) ?> Paid Ads Report</strong><small>Sent <?= h(date('j F Y', strtotime($sent['sent_at']))) ?></small></span>
+                        <em>Open report →</em>
+                    </a></li>
+                <?php endforeach; ?>
+            </ul>
         <?php endif; ?>
-    </section>
+    <?php else:
+        $metrics = [
+            ['Total budget', rupees_label($snapshot['budget'] / 100), 'is-main'],
+            ['Paid amount', rupees_label($snapshot['paid'] / 100), 'is-clear'],
+            ['Pending amount', rupees_label($snapshot['pending'] / 100), $snapshot['pending'] ? 'is-pending' : 'is-clear'],
+            ['Leads', number_format($snapshot['leads']), 'is-leads'],
+            ['Clicks', number_format($snapshot['clicks']), ''],
+            ['Views', $snapshot['views'] === null ? '—' : number_format($snapshot['views']), ''],
+        ];
+    ?>
+        <dl class="pa-report-metrics">
+            <?php foreach ($metrics as [$label, $value, $class]): ?>
+                <div class="pa-card <?= $class ?>"><dt><?= h($label) ?></dt><dd><strong><?= h($value) ?></strong></dd></div>
+            <?php endforeach; ?>
+        </dl>
 
-<?php elseif ($tab === 'advance'): ?>
-    <section class="panel" id="ads">
-        <h2>⏩ Paid ads planned in advance</h2>
-        <?php if (!$advanceAds): ?>
-            <div class="wr-empty"><span><?= icon('megaphone') ?></span><strong>Nothing added for next months yet</strong><small>Ads our team adds for <?= h(date('F Y', strtotime($nextMonthFirst))) ?> and later appear here.</small></div>
-        <?php else: ?>
-        <div class="pa-list"><?php foreach ($advanceAds as $ad) paid_ads_client_card($ad, $advancePays[(int) $ad['id']] ?? []); ?></div>
+        <?php if ($snapshot['installments']): ?>
+            <section class="panel" id="payments">
+                <h2>Payments received</h2>
+                <ul class="pa-paylist">
+                    <?php foreach ($snapshot['installments'] as $payment): ?>
+                        <li><span><?= h(date('j M Y', strtotime($payment['fund_date']))) ?></span><b><?= h(rupees_label($payment['amount'])) ?></b><?php if ($payment['payment_mode']): ?> <span><?= h(AD_FUND_MODES[$payment['payment_mode']] ?? '') ?></span><?php endif; ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </section>
         <?php endif; ?>
-    </section>
-    <?php if ($plansAhead): ?>
-    <section class="panel" id="plans">
-        <h2>📅 Monthly plans · next months</h2>
-        <?php paid_ads_plans_list($plansAhead, false, 'You', 'client-paid-ads.php?month=%s#ads'); ?>
-    </section>
+
+        <?php if ($snapshot['ads']): ?>
+            <section class="panel" id="ads">
+                <h2>Ads by date</h2>
+                <div class="pa-list">
+                    <?php foreach ($snapshot['ads'] as $ad) paid_ads_client_card($ad, $snapshot['payments'][(int) $ad['id']] ?? [], $requestedMonth); ?>
+                </div>
+            </section>
+        <?php endif; ?>
+        <?php report_feedback_client_box($client, $month, 'paid_ads', $report); ?>
     <?php endif; ?>
-
-<?php else: ?>
-    <section class="panel af-panel" id="money">
-        <h2>💰 Paid ads amount</h2>
-        <?php ad_account_cards($summary, true); ?>
-        <?php if ($dues): ?><h3 class="af-list-title">Next payment</h3><?php ad_dues_list($dues, false); ?><?php endif; ?>
-        <h3 class="af-list-title">Your payments</h3>
-        <?php ad_funds_list($funds, false); ?>
-    </section>
-<?php endif; ?>
 </div>
 <?php page_end(); ?>

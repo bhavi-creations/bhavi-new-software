@@ -71,19 +71,29 @@ if ($notification['submission_id']) {
     $destination=is_staff()
         ? 'client-meetings.php?tab='.(str_contains($title,'change requested')?'change':(str_contains($title,'confirmed')?'confirmed':'all'))
         : 'client-meetings.php';
-} elseif ($notification['notification_type']==='general' && preg_match('/^(work report ready|paid ads report ready|payment pending · paid ads|payment received · paid ads|next payment · paid ads|paid ads plan ·|client feedback ·)/u',$title,$paidAdsMatch)) {
+} elseif ($notification['notification_type']==='general' && $title==='paid ad link ready') {
+    $adId = preg_match('/Open ad #(\d+)/', $message, $adLinkMatch) ? (int) $adLinkMatch[1] : 0;
+    $ad = one("SELECT a.ad_date FROM client_paid_ads a JOIN clients c ON c.id=a.client_id JOIN client_report_feedback f ON f.client_id=c.id
+        AND f.report_kind='paid_ads' AND f.report_month=DATE_FORMAT(a.ad_date,'%Y-%m-01') AND f.paid_ads_snapshot IS NOT NULL
+        WHERE a.id=? AND a.deleted_at IS NULL AND c.user_id=? AND c.deleted_at IS NULL AND c.is_active=1", [$adId, $user['id']]);
+    $destination = $ad ? 'client-paid-ads.php?month=' . substr($ad['ad_date'], 0, 7) . '#ad-' . $adId : 'client-paid-ads.php';
+} elseif ($notification['notification_type']==='general' && preg_match('/^(work report ready|paid ads report ready|payment pending · paid ads|payment received · paid ads|paid ads installment received|next payment · paid ads|paid ads plan ·|client feedback ·)/u',$title,$paidAdsMatch)) {
     // Monthly reports, paid ads payments and the client's answer (Satisfied / Okay / Not satisfied).
     $noticeMonth=preg_match('/\((\d{4}-\d{2})/',$message,$m)?$m[1]:date('Y-m');
     if ($paidAdsMatch[1]==='client feedback ·') {
         $feedbackClient=one('SELECT id FROM clients WHERE user_id=? AND deleted_at IS NULL',[$notification['sender_id']]);
         $clientParam=$feedbackClient?(int)$feedbackClient['id']:0;
         $destination=str_contains($message,'Paid ads report')
-            ? 'paid-ads.php?client_id='.$clientParam.'&month='.$noticeMonth.'#send-report'
+            ? 'paid-ads.php?client_id='.$clientParam.'&month='.$noticeMonth.'&tab=report&view=sent#send-report'
             : 'admin-client-work-report.php?client_id='.$clientParam.'&date='.$noticeMonth.'-01#send-report';
     } elseif ($paidAdsMatch[1]==='work report ready') {
         $destination='client-reports.php?month='.$noticeMonth.'#feedback';
+    } elseif ($paidAdsMatch[1]==='paid ads report ready') {
+        $destination='client-paid-ads.php?month='.$noticeMonth;
+    } elseif (in_array($paidAdsMatch[1], ['payment pending · paid ads', 'payment received · paid ads', 'paid ads installment received', 'next payment · paid ads'], true)) {
+        $destination='client-payments.php?tab=paid_ads';
     } else {
-        $destination='client-paid-ads.php?month='.$noticeMonth.($paidAdsMatch[1]==='paid ads report ready'?'#feedback':'');
+        $destination='client-paid-ads.php';
     }
 } else {
     // Announcements and other messages: show the full message on the Notifications page.
