@@ -374,6 +374,24 @@ function paid_ad_dates(array $ad): string
     return $ad['end_date'] && $ad['end_date'] !== $ad['ad_date'] ? $from . ' – ' . date('d M', strtotime($ad['end_date'])) : date('d M Y', strtotime($ad['ad_date']));
 }
 
+/** Prefer the ad's end date, then use the latest recorded creative end date. */
+function paid_ad_report_end(array $ad, string $reportedOn): array
+{
+    $validDate = static function ($value) use ($ad): bool {
+        if (!is_string($value) || !preg_match('/^[1-9]\d{3}-\d{2}-\d{2}$/D', $value) || $value < $ad['ad_date']) return false;
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        return $parsed && $parsed->format('Y-m-d') === $value;
+    };
+
+    $end = $ad['end_date'] ?? null;
+    if ($validDate($end)) return ['date' => $end, 'label' => $end > $reportedOn ? 'Scheduled end date' : 'Ad end date'];
+
+    $creativeEnds = array_filter(array_column($ad['details'] ?? [], 'end_date'), $validDate);
+    if (!$creativeEnds) return ['date' => null, 'label' => 'Ad end date'];
+    $end = max($creativeEnds);
+    return ['date' => $end, 'label' => $end > $reportedOn ? 'Scheduled creative end date' : 'Latest creative end date'];
+}
+
 /* ===== Paid ads amount → client pays it in parts → remaining; next payment dates ===== */
 const AD_FUND_GIVERS = ['client' => 'Client paid', 'company' => 'Bhavi Creations put'];
 const AD_FUND_MODES = ['upi' => 'UPI / GPay / PhonePe', 'bank' => 'Bank transfer', 'cash' => 'Cash', 'cheque' => 'Cheque', 'card' => 'Card', 'other' => 'Other'];
@@ -683,16 +701,21 @@ function paid_ads_staff_table(array $ads, array $payments, array $client, callab
 }
 
 /** Client: one ad card with its dated payments (only those sent). */
-function paid_ads_client_card(array $ad, array $payments, string $reportMonth): void
+function paid_ads_client_card(array $ad, array $payments, string $reportMonth, string $reportedOn): void
 {
     if (!paid_ad_file_path($ad)) $ad['creative_path'] = null;
     $creativeUrl = 'paid-ad-creative.php?id=' . (int) $ad['id'] . '&month=' . $reportMonth;
+    $end = paid_ad_report_end($ad, $reportedOn);
     ?>
     <article class="pa-item" id="ad-<?= (int) $ad['id'] ?>">
         <?= paid_ad_preview($ad, $creativeUrl) ?>
         <div class="pa-item-body">
-            <div class="pa-item-top"><span class="wr-type"><?= h(PAID_AD_CREATIVES[$ad['creative_type']] ?? 'Ad') ?></span><small><?= h(paid_ad_dates($ad)) ?> · <?= h(CLIENT_AD_PLATFORMS[$ad['platform']] ?? 'Other') ?></small><?= paid_ad_planned_badge($ad) ?></div>
+            <div class="pa-item-top"><span class="wr-type"><?= h(PAID_AD_CREATIVES[$ad['creative_type']] ?? 'Ad') ?></span><small><?= h(CLIENT_AD_PLATFORMS[$ad['platform']] ?? 'Other') ?></small><?= paid_ad_planned_badge($ad) ?></div>
             <?php if ($ad['title'] !== ''): ?><strong class="pa-item-title"><?= h($ad['title']) ?></strong><?php endif; ?><?= paid_ad_link(['creative_link' => $ad['shared_creative_link']]) ?>
+            <dl class="pa-item-stats pa-item-dates">
+                <div><dt>Start date</dt><dd><time datetime="<?= h($ad['ad_date']) ?>"><?= h(date('j M Y', strtotime($ad['ad_date']))) ?></time></dd></div>
+                <div><dt><?= h($end['label']) ?></dt><dd><?php if ($end['date']): ?><time datetime="<?= h($end['date']) ?>"><?= h(date('j M Y', strtotime($end['date']))) ?></time><?php else: ?>Date pending<?php endif; ?></dd></div>
+            </dl>
             <div class="pa-item-money"><b><?= h(rupees_label($ad['amount'])) ?></b><?php if (empty($ad['schedule_id'])): ?><span class="pa-who<?= $ad['paid_by'] === 'company' ? ' is-us' : '' ?>"><?= $ad['paid_by'] === 'company' ? 'Paid by Bhavi Creations' : 'Paid by you' ?></span><?php endif; ?><?= paid_ad_payment_badge($ad, 'you') ?></div>
             <?php if ($payments): ?><div class="pa-item-pays"><span>Your payments</span><?= paid_ad_payments_list($payments) ?></div><?php endif; ?>
             <dl class="pa-item-stats"><div><dt>Views</dt><dd><?= isset($ad['views']) ? number_format((int) $ad['views']) : '—' ?></dd></div><div><dt>Clicks</dt><dd><?= number_format((int) $ad['clicks']) ?></dd></div><div><dt>Leads</dt><dd><?= number_format((int) $ad['leads']) ?></dd></div></dl>

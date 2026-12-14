@@ -85,7 +85,7 @@ error_message($error);
             <section class="panel" id="ads">
                 <h2>Ads by date</h2>
                 <div class="pa-list">
-                    <?php foreach ($snapshot['ads'] as $ad) paid_ads_client_card($ad, $snapshot['payments'][(int) $ad['id']] ?? [], $requestedMonth); ?>
+                    <?php foreach ($snapshot['ads'] as $ad) paid_ads_client_card($ad, $snapshot['payments'][(int) $ad['id']] ?? [], $requestedMonth, substr($report['sent_at'], 0, 10)); ?>
                 </div>
             </section>
         <?php endif; ?>

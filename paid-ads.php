@@ -9,7 +9,6 @@ $canSendReport = $user['role'] === 'admin' && empty($user['real_role']);
 $clientId = (int) ($_GET['client_id'] ?? $_POST['client_id'] ?? 0);
 $client = $clientId ? one('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL', [$clientId]) : null;
 if ($clientId && !$client) fail(404, 'Client not found.');
-$month = paid_ads_month(is_string($_POST['month'] ?? null) ? $_POST['month'] : null);
 $editId = (int) ($_GET['edit'] ?? 0);
 $record = $editId && $client ? one('SELECT * FROM client_paid_ads WHERE id=? AND client_id=? AND deleted_at IS NULL', [$editId, $clientId]) : null;
 if ($editId && !$record) fail(404, 'Paid ad not found.');
@@ -18,6 +17,11 @@ $slot = $slotId && $client ? paid_ad_schedule_slot($slotId, $clientId) : null;
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && $slotId && (!$slot || (!$record && $slot['ad_id']))) fail(404, 'Scheduled ad is unavailable.');
 $requestedTab = $_GET['tab'] ?? $_POST['tab'] ?? null;
 $tab = in_array($requestedTab, ['month', 'advance', 'amount', 'report'], true) ? $requestedTab : 'month';
+$requestedMonth = $_POST['month'] ?? $_GET['month'] ?? null;
+if ($tab === 'report' && $requestedMonth !== null && (!is_string($requestedMonth) || !preg_match('/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/D', $requestedMonth))) {
+    fail(400, 'Choose a valid report month.');
+}
+$month = paid_ads_month(is_string($requestedMonth) ? $requestedMonth : null);
 $sentReportRequested = $tab === 'report' && ($_GET['view'] ?? '') === 'sent';
 $nextMonthFirst = date('Y-m-01', strtotime('first day of next month'));
 $back = static fn(string $hash = '') => 'paid-ads.php?client_id=' . $clientId . '&month=' . $month->format('Y-m') . '&tab=' . $tab . $hash;
@@ -96,6 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $when = date('d M Y', strtotime($data['ad_date']));
             $paymentStatus = $scheduled ? 'Recorded under the monthly budget.' : (paid_ad_balance($saved) > 0 ? rupees_label(paid_ad_balance($saved) / 100) . ' is pending with ' . $client['client_name'] . '.' : 'Payment done.');
             flash(($ad ? 'Paid ad updated' : 'Paid ad added') . ' for ' . $when . '. ' . $paymentStatus);
+            if ($tab === 'report') redirect('paid-ads.php?tab=report&client_id=' . $clientId . '&month=' . substr($data['ad_date'], 0, 7) . '#monthly-report');
             redirect($adUrl($data['ad_date'], '#ad-' . $savedId));
         } elseif ($action === 'delete_ad' && $ad) {
             query('UPDATE client_paid_ads SET deleted_at=NOW(),schedule_id=NULL WHERE id=? AND client_id=?', [$adId, $clientId]);
@@ -304,8 +309,8 @@ error_message($error);
     <div><h1>Paid ads</h1><p class="help">Manage each client's ads, payments and month-end reports.</p>
         <div class="pa-head-actions"><a class="button <?= $formMode === 'ad' ? 'primary is-open' : ($formMode ? 'secondary' : 'primary') ?>" href="<?= h($formUrl('ad')) ?>"<?= $formMode === 'ad' ? ' aria-current="true"' : '' ?>><?= icon('plus') ?> Add paid ad</a><a class="button <?= $formMode === 'plan' ? 'primary is-open' : 'secondary' ?>" href="<?= h($formUrl('plan')) ?>"<?= $formMode === 'plan' ? ' aria-current="true"' : '' ?>><?= icon('calendar') ?> Plan ahead</a><?php if (!$formMode && $tab !== 'report'): ?><a class="button secondary" href="<?= h($reportUrl($clientId)) ?>"><?= icon('document') ?> Paid Ads Reports</a><?php endif; ?></div>
     </div>
-    <form method="get" class="pa-pick">
-        <label><span>Client</span><select name="client_id" onchange="this.form.submit()"><option value="">All clients (overview)</option><?= options($clients, 'client_name', $clientId) ?></select></label>
+    <form method="get" action="paid-ads.php" class="pa-pick">
+        <label><span>Client</span><select name="client_id"<?= $tab === 'report' ? '' : ' onchange="this.form.submit()"' ?>><option value="">All clients (overview)</option><?= options($clients, 'client_name', $clientId) ?></select></label>
         <?php if ($tab === 'report'): ?>
             <input type="hidden" name="tab" value="report">
             <?php if ($sentReportRequested): ?><input type="hidden" name="view" value="sent"><?php endif; ?>
@@ -313,11 +318,12 @@ error_message($error);
         <?php if ($formMode === 'schedule'): ?><input type="hidden" name="form" value="schedule"><?php endif; ?>
         <nav class="pa-month" aria-label="Choose month">
             <a href="?client_id=<?= $clientId ?: '' ?>&amp;month=<?= $prev->format('Y-m') ?><?= h($pickerContext) ?>" aria-label="Previous month">‹</a>
-            <?php if ($tab === 'report'): ?><input class="pa-report-month-input" type="month" name="month" aria-label="Report month" value="<?= h($month->format('Y-m')) ?>" onchange="if(this.value)this.form.submit()">
+            <?php if ($tab === 'report'): ?><input class="pa-report-month-input" type="month" name="month" aria-label="Report month" value="<?= h($month->format('Y-m')) ?>" placeholder="YYYY-MM" pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])" required>
             <?php else: ?><strong><?= h($month->format('F Y')) ?></strong><?php endif; ?>
             <a href="?client_id=<?= $clientId ?: '' ?>&amp;month=<?= $next->format('Y-m') ?><?= h($pickerContext) ?>" aria-label="Next month">›</a>
         </nav>
-        <noscript><button class="secondary">Open</button></noscript>
+        <?php if ($tab === 'report'): ?><button class="secondary" type="submit">View month</button>
+        <?php else: ?><noscript><button class="secondary">Open</button></noscript><?php endif; ?>
     </form>
 </header>
 
@@ -451,7 +457,7 @@ error_message($error);
             </div>
             <?= paid_ad_details_editor($recordDetails, $adError) ?>
         </details>
-        <div class="pa-form-actions"><button class="primary" type="submit"><?= icon('check') ?> <?= $record ? 'Save changes' : 'Save paid ad' ?></button> <a class="button secondary" href="<?= h($closeUrl . ($client ? '#ads' : '')) ?>">Cancel</a></div>
+        <div class="pa-form-actions"><button class="primary" type="submit"><?= icon('check') ?> <?= $record ? 'Save changes' : 'Save paid ad' ?></button> <a class="button secondary" href="<?= h($closeUrl . ($tab === 'report' ? '#monthly-report' : ($client ? '#ads' : ''))) ?>">Cancel</a></div>
     </form>
 </section>
 <?php endif; ?>
@@ -638,11 +644,17 @@ error_message($error);
             <div class="table-scroll"><table class="pa-stack pa-report-ads">
                 <thead><tr><th>Ad</th><th>Start date</th><th>Ad end date</th><th>Ad spend</th><th>Reach</th><th>Views</th><th>Clicks</th><th>Leads</th></tr></thead>
                 <tbody>
-                <?php foreach ($reportAds as $ad): ?>
+                <?php foreach ($reportAds as $ad): $end = paid_ad_report_end($ad, $reportedOn); ?>
                     <tr>
                         <td data-label="Ad"><strong><?= h($ad['title'] ?: (PAID_AD_CREATIVES[$ad['creative_type']] ?? 'Paid ad')) ?></strong></td>
                         <td data-label="Start date"><time datetime="<?= h($ad['ad_date']) ?>"><?= h(date('j M Y', strtotime($ad['ad_date']))) ?></time></td>
-                        <td data-label="Ad end date"><?php if ($ad['end_date']): ?><time datetime="<?= h($ad['end_date']) ?>"><?= h(date('j M Y', strtotime($ad['end_date']))) ?></time><?= $ad['end_date'] > $reportedOn ? ' · Scheduled' : '' ?><?php else: ?>Date pending<?php endif; ?></td>
+                        <td data-label="Ad end date"><span class="pa-report-ad-date">
+                            <?php if ($end['date']): ?>
+                                <time datetime="<?= h($end['date']) ?>"><?= h(date('j M Y', strtotime($end['date']))) ?></time>
+                                <?php if ($end['label'] !== 'Ad end date'): ?><small><?= h($end['label']) ?></small><?php endif; ?>
+                            <?php else: ?>Date pending<?php endif; ?>
+                            <?php if (!$showSent): ?><a href="<?= h($reportUrl($clientId) . '&edit=' . (int) $ad['id']) ?>#ad-form"><?= $end['date'] ? 'Edit dates' : 'Set end date' ?></a><?php endif; ?>
+                        </span></td>
                         <td data-label="Ad spend"><?= h(rupees_label($ad['amount'])) ?></td>
                         <td data-label="Reach"><?= number_format((int) $ad['reach']) ?></td>
                         <td data-label="Views"><?= isset($ad['views']) ? number_format((int) $ad['views']) : '—' ?></td>

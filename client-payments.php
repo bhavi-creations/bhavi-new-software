@@ -48,14 +48,13 @@ if ($paidAdsTab) {
     $adRuns = static function (array $ads) use ($performanceFigures): void { ?>
         <ul class="pp-ad-run-list" aria-label="Ads by date">
             <?php foreach ($ads as $ad):
-                $end = $ad['end_date'];
-                $scheduledEnd = $end && $end > $ad['reported_on'];
+                $end = paid_ad_report_end($ad, $ad['reported_on']);
                 ?>
                 <li class="pp-ad-run">
                     <strong><?= h($ad['title'] ?: (PAID_AD_CREATIVES[$ad['creative_type']] ?? 'Paid ad')) ?></strong>
                     <dl class="pp-ad-run-dates">
                         <div><dt>Start date</dt><dd><time datetime="<?= h($ad['ad_date']) ?>"><?= h(date('d M Y', strtotime($ad['ad_date']))) ?></time></dd></div>
-                        <div><dt><?= $scheduledEnd ? 'Scheduled end date' : 'Ad end date' ?></dt><dd><?php if ($end): ?><time datetime="<?= h($end) ?>"><?= h(date('d M Y', strtotime($end))) ?></time><?php else: ?>Date pending<?php endif; ?></dd></div>
+                        <div><dt><?= h($end['label']) ?></dt><dd><?php if ($end['date']): ?><time datetime="<?= h($end['date']) ?>"><?= h(date('d M Y', strtotime($end['date']))) ?></time><?php else: ?>Date pending<?php endif; ?></dd></div>
                     </dl>
                     <?php $performanceFigures($ad + ['spent' => money_cents((string) $ad['amount'])]); ?>
                 </li>

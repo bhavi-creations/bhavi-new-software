@@ -6342,6 +6342,9 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .pa-report-preview h3 { margin: 0; }
 .pa-report-versions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pa-report-month-input { width: 10rem; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); }
+.pa-report-ad-date { display: grid; gap: 3px; }
+.pa-report-ad-date small, .pa-report-ad-date a { font-size: .8rem; }
+.pa-item-stats.pa-item-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pa-item[id], .pa-table tr[id], .pa-schedule-panel { scroll-margin-top: 80px; }
 @media (max-width: 760px) {
     .pa-report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
