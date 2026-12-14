@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 91;
+const PORTAL_SCHEMA_VERSION = 92;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1300,6 +1300,8 @@ function portal_install(PDO $pdo, string $database): void
             $pdo->exec("ALTER TABLE employee_attendance_days MODIFY status ENUM('pending','present','leave','off') NOT NULL");
         }
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (91)');
+        $addColumn('employee_attendance_days', 'marked_remark', 'VARCHAR(500) NULL');
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (92)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

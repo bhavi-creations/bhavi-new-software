@@ -1,7 +1,8 @@
 <?php
 // Day-wise salary.
 //  - Day amount = monthly salary ÷ 30.
-//  - Leave / absent working days are cut at the day amount. Sundays and holidays stay paid.
+//  - Leave / absent days are cut at the day amount. Marked off days are paid at 50%.
+//  - Scheduled days off and holidays are paid at the full day amount.
 //  - Working more than the duty hours, or forgetting to logout, sends the day to the admin for approval.
 //    The admin adds an amount (extra work) or cuts an amount (missed logout) and writes a remark.
 //  - PF and ESI are cut on the full monthly salary.
@@ -66,6 +67,11 @@ function paise_label(int $paise): string { return rupees_label($paise / 100); }
 function salary_day_rate(array $salaryRow): int
 {
     return (int) round(money_cents((string) $salaryRow['amount']) / SALARY_DAYS_PER_MONTH);
+}
+
+function salary_off_day_amount(int $dayRate): int
+{
+    return intdiv($dayRate + 1, 2);
 }
 
 /** Salary period that covers a date, or null. */
@@ -187,7 +193,7 @@ function salary_month(array $employee, string $month): array
         FROM employee_attendance_sessions WHERE employee_id=? AND login_at>=? AND login_at<? GROUP BY DATE(login_at)", [$id, $from . ' 00:00:00', $last->modify('+1 day')->format('Y-m-d') . ' 00:00:00']) as $session) {
         $sessions[$session['d']] = $session;
     }
-    $marks = array_column(rows('SELECT attendance_date,marked_status FROM employee_attendance_days WHERE employee_id=? AND attendance_date BETWEEN ? AND ? AND marked_status IS NOT NULL', [$id, $from, $to]), 'marked_status', 'attendance_date');
+    $marks = array_column(rows('SELECT attendance_date,marked_status,marked_remark FROM employee_attendance_days WHERE employee_id=? AND attendance_date BETWEEN ? AND ? AND marked_status IS NOT NULL', [$id, $from, $to]), null, 'attendance_date');
     $leaves = [];
     foreach (rows("SELECT l.from_date,l.to_date,t.name FROM leave_requests l JOIN leave_types t ON t.id=l.leave_type_id WHERE l.employee_id=? AND l.status='approved' AND l.from_date<=? AND l.to_date>=?", [$id, $to, $from]) as $leave) {
         if (stripos($leave['name'], 'permission') !== false) continue; // a few hours, not a full day
@@ -206,7 +212,7 @@ function salary_month(array $employee, string $month): array
     $days = [];
     $share = 0.0;
     $workedTotal = 0;
-    $totals = ['present' => 0, 'leave' => 0, 'paid_off' => 0, 'leave_cut' => 0, 'overtime_add' => 0, 'missed_cut' => 0, 'manual_add' => 0, 'manual_cut' => 0, 'pending' => 0];
+    $totals = ['present' => 0, 'leave' => 0, 'paid_off' => 0, 'leave_cut' => 0, 'off_day_cut' => 0, 'overtime_add' => 0, 'missed_cut' => 0, 'manual_add' => 0, 'manual_cut' => 0, 'pending' => 0];
     $lastRow = null;
     for ($d = $first; $d <= $last; $d = $d->modify('+1 day')) {
         $date = $d->format('Y-m-d');
@@ -217,7 +223,7 @@ function salary_month(array $employee, string $month): array
         $isWorking = (bool) ($schedule[(int) $d->format('N')] ?? ((int) $d->format('N') !== 7)) && !isset($holidays[$date]);
         $label = '';
         $manualMark = null;
-        $mark = $marks[$date] ?? '';
+        $mark = $marks[$date]['marked_status'] ?? '';
         if ($date < $employee['joining_date'] || ($employee['relieving_date'] && $date > $employee['relieving_date'])) {
             $status = 'not_joined';
         } elseif ($session) {
@@ -231,9 +237,9 @@ function salary_month(array $employee, string $month): array
         } elseif (!$isWorking) {
             $status = isset($holidays[$date]) ? 'holiday' : 'off';
             $label = $holidays[$date] ?? '';
-        } elseif (isset($leaves[$date]) || in_array($marks[$date] ?? '', ['leave', 'absent'], true)) {
+        } elseif (isset($leaves[$date]) || in_array($mark, ['leave', 'absent'], true)) {
             $status = 'leave';
-            $label = isset($leaves[$date]) ? $leaves[$date] . ' · approved leave' : (($marks[$date] ?? '') === 'absent' ? 'Marked absent' : 'Marked leave');
+            $label = isset($leaves[$date]) ? $leaves[$date] . ' · approved leave' : ($mark === 'absent' ? 'Marked absent' : 'Marked leave');
         } elseif ($date === $today) {
             $status = 'today';
         } else {
@@ -253,7 +259,11 @@ function salary_month(array $employee, string $month): array
         if ($monthlyHours !== null) {
             if ($session && $status !== 'not_joined') { $workedTotal += (int) $session['worked']; $amount = (int) round($rate * (int) $session['worked'] / 3600); $totals['present']++; }
         } elseif (in_array($status, ['present', 'working', 'missed_logout'], true)) { $amount = $rate; $totals['present']++; }
-        elseif (in_array($status, ['off', 'holiday'], true)) { $amount = $rate; $totals['paid_off']++; }
+        elseif (in_array($status, ['off', 'holiday'], true)) {
+            $amount = $manualMark === 'off' ? salary_off_day_amount($rate) : $rate;
+            $totals['paid_off']++;
+            $totals['off_day_cut'] += $rate - $amount;
+        }
         elseif (in_array($status, ['leave', 'absent'], true)) { $amount = -$rate; $totals['leave']++; $totals['leave_cut'] += $rate; }
         $adjust = 0;
         foreach ($reviews[$date] ?? [] as $review) {
@@ -270,6 +280,7 @@ function salary_month(array $employee, string $month): array
         }
         $days[] = [
             'date' => $date, 'status' => $status, 'label' => $label, 'manual_mark' => $manualMark, 'rate' => $rate, 'amount' => $amount, 'adjust' => $adjust,
+            'attendance_remark' => $manualMark === null ? null : $marks[$date]['marked_remark'],
             'login' => $session['first_login'] ?? null, 'logout' => ($session && !(int) $session['open_sessions']) ? $session['last_logout'] : null,
             'worked' => (int) ($session['worked'] ?? 0), 'reviews' => $reviews[$date] ?? [], 'adjustments' => $manual[$date] ?? [],
         ];
@@ -288,7 +299,7 @@ function salary_month(array $employee, string $month): array
     $pf = $lastRow ? money_cents((string) $lastRow['employee_pf']) : 0;
     $esi = $lastRow ? money_cents((string) $lastRow['employee_esi']) : 0;
     $benefits = $lastRow ? money_cents((string) ($lastRow['other_benefit_amount'] ?? '0.00')) : 0;
-    $earned = $monthly - $totals['leave_cut'] + $totals['overtime_add'] - $totals['missed_cut'] + $totals['manual_add'] - $totals['manual_cut'];
+    $earned = $monthly - $totals['leave_cut'] - $totals['off_day_cut'] + $totals['overtime_add'] - $totals['missed_cut'] + $totals['manual_add'] - $totals['manual_cut'];
     return [
         'month' => $month, 'first' => $first, 'days' => $days, 'salary' => $lastRow,
         'full_salary' => $lastRow ? money_cents((string) $lastRow['amount']) : 0,

@@ -83,6 +83,7 @@ try {
     $pdo->prepare("INSERT INTO employee_attendance_sessions (employee_id,login_at,logout_at) VALUES (?,?,?)")
         ->execute([$employeeId, $monthDate . ' 09:00:00', $monthDate . ' 18:00:00']);
     $pdo->exec('DROP TABLE employee_whatsapp_attendance');
+    $pdo->exec('ALTER TABLE employee_attendance_days DROP COLUMN marked_remark');
     $pdo->exec('DELETE FROM portal_schema_versions WHERE version>=90');
 
     $socket = stream_socket_server('tcp://127.0.0.1:0');
@@ -162,25 +163,48 @@ try {
         return $match[0] ?? '';
     };
     $pdo->prepare('INSERT INTO employee_salary_history (employee_id,amount,effective_from,benefit_pf,benefit_esi,benefit_other,pf_base,esi_base,employee_pf,company_pf,employee_esi,company_esi,net_salary,created_by)
-                   VALUES (?,30000,?,0,0,0,0,0,0,0,0,0,30000,?)')->execute([$employeeId, $monthDate, $directorId]);
+                   VALUES (?,14000,?,0,0,0,0,0,0,0,0,0,14000,?)')->execute([$employeeId, $monthDate, $directorId]);
     $before = $admin->request($calendar)[1];
     expect(str_contains($cell($before, $presentDate), 'data-dialog="am-attendance-editor"') && str_contains($cell($before, $presentDate), 'Salary cut'), 'MD can click an absent day in the employee calendar');
     $firstEditableDate = $month->modify('+1 day')->format('Y-m-d');
     expect(str_contains($cell($before, $firstEditableDate), 'data-attendance-edit-date="' . $firstEditableDate . '"')
         && !str_contains($before, 'data-attendance-date='), 'The first editable date is separate from the sidebar attendance clock');
     $presentForm = ['attendance_date' => $presentDate, 'attendance_mark' => 'present'];
-    $offForm = ['attendance_date' => $offDate, 'attendance_mark' => 'off'];
+    $offRemark = "Verified in <WhatsApp>\nApproved by MD";
+    $offForm = ['attendance_date' => $offDate, 'attendance_mark' => 'off', 'attendance_remark' => $offRemark];
+    expect(str_contains($before, 'name="attendance_remark"'), 'The attendance editor includes a remark field');
     expect($admin->request($calendar, $presentForm + ['csrf' => 'bad'])[0] === 419, 'Calendar edits require a valid CSRF token');
     expect($employee->request($calendar, $presentForm)[0] === 403, 'Delegated attendance access cannot set a full-day mark');
-    expect($admin->request($calendar, $presentForm)[0] === 303 && $admin->request($calendar, $offForm)[0] === 303, 'MD can save Present (Full day) and Off day');
-    $markedDays = $pdo->query("SELECT attendance_date,status,marked_by FROM employee_attendance_days WHERE marked_status IN ('present','off') ORDER BY attendance_date")->fetchAll();
+    expect($admin->request($calendar, $presentForm)[0] === 303, 'MD can save Present (Full day)');
+    $salaryPath = 'employee-salary.php?employee=' . $employeeId . '&month=' . $monthKey;
+    $salaryBeforeOff = $admin->request($salaryPath)[1];
+    expect($admin->request($calendar, $offForm)[0] === 303, 'MD can save Off day');
+    $markedDays = $pdo->query("SELECT attendance_date,status,marked_by,marked_remark FROM employee_attendance_days WHERE marked_status IN ('present','off') ORDER BY attendance_date")->fetchAll();
     expect(count($markedDays) === 2 && $markedDays[0]['attendance_date'] === $presentDate && $markedDays[0]['status'] === 'present'
         && $markedDays[1]['attendance_date'] === $offDate && $markedDays[1]['status'] === 'off'
         && (int) $markedDays[0]['marked_by'] === $directorId, 'Both marks are saved with the correct dates and director ID');
+    expect($markedDays[0]['marked_remark'] === null && $markedDays[1]['marked_remark'] === $offRemark, 'Remarks are optional and stored only on their own date');
     $after = $admin->request($calendar)[1];
-    expect(str_contains($cell($after, $presentDate), 'Present (Full day)') && str_contains($cell($after, $offDate), 'Off day')
-        && str_contains($cell($after, $presentDate), 'class="am-amt is-pos"') && str_contains($cell($after, $offDate), 'class="am-amt is-pos"')
-        && !str_contains($cell($after, $presentDate) . $cell($after, $offDate), 'Salary cut'), 'Calendar and daily amounts reflect both corrected statuses');
+    $presentCell = $cell($after, $presentDate);
+    $offCell = $cell($after, $offDate);
+    expect(str_contains($presentCell, 'class="am-edit-day am-edit-icon"')
+        && str_contains($presentCell, 'data-attendance-edit-mark="present"')
+        && !str_contains($presentCell, 'Present (Full day)')
+        && !str_contains($presentCell . $offCell, 'Marked by Managing Director'), 'MD can edit a full-day date using a pencil icon and manual dates have no director caption');
+    expect(str_contains($offCell, 'Off day') && str_contains($presentCell, 'class="am-amt is-pos">₹466.67')
+        && str_contains($offCell, 'class="am-amt is-pos">₹233.34 · 50% of day rate')
+        && str_contains($offCell, 'data-attendance-off-pay="₹233.34"'), 'Calendar shows ₹233.34 as half of ₹466.67, including in the editor preview');
+    $weeklyOffDate = $workDay->modify('next Sunday')->format('Y-m-d');
+    expect(str_contains($cell($after, $weeklyOffDate), 'class="am-amt is-pos">₹466.67</p>'), 'Scheduled weekly off still pays the full day rate');
+    $salaryAfterOff = $admin->request($salaryPath)[1];
+    $netPaise = static function (string $html): int {
+        if (!preg_match('/<dt>Employee receives<\/dt><dd>₹([\d,.]+)<\/dd>/', $html, $match)) {
+            throw new RuntimeException('Salary net amount was not displayed.');
+        }
+        return (int) round((float) str_replace(',', '', $match[1]) * 100);
+    };
+    expect(str_contains($salaryAfterOff, '50% pay for marked off days</small></dt><dd>−₹233.33')
+        && $netPaise($salaryAfterOff) - $netPaise($salaryBeforeOff) === 23334, 'Monthly pay adds the same half-day amount when an absent day is marked Off day');
     expect(str_contains($admin->request('employee-attendance.php?date=' . $offDate)[1], '<strong>Off day</strong>'), 'Daily attendance list reflects an Off day mark');
     expect(str_contains($admin->request($calendar, ['attendance_date' => $monthDate, 'attendance_mark' => 'off'])[1], 'already has a portal login'), 'An existing portal login is protected from manual status changes');
     expect(str_contains($admin->request($calendar, ['attendance_date' => date('Y-m-d'), 'attendance_mark' => 'off'])[1], 'in this calendar month'), 'A date outside the open calendar month cannot be changed');
@@ -188,12 +212,37 @@ try {
 
     $pdo->prepare("DELETE FROM employee_page_access WHERE user_id=? AND feature='attendance'")->execute([$employeeId]);
     $ownCalendar = $employee->request('employee-attendance.php?month=' . $monthKey)[1];
-    expect(str_contains($cell($ownCalendar, $presentDate), 'Present (Full day)') && str_contains($cell($ownCalendar, $offDate), 'Off day')
+    $ownPresentCell = $cell($ownCalendar, $presentDate);
+    $ownOffCell = $cell($ownCalendar, $offDate);
+    expect(str_contains($ownPresentCell, 'is-present') && !str_contains($ownPresentCell, 'Present (Full day)')
+        && !str_contains($ownPresentCell . $ownOffCell, 'Marked by Managing Director')
+        && str_contains($ownOffCell, 'Off day') && str_contains($ownOffCell, '₹233.34 · 50% of day rate')
         && !str_contains($ownCalendar, 'id="am-attendance-editor"'), 'Employee sees both corrections on My attendance in read-only form');
+    $escapedRemark = "Verified in &lt;WhatsApp&gt;\nApproved by MD";
+    expect(str_contains($cell($after, $offDate), 'class="icon-button am-remark-eye"')
+        && str_contains($cell($ownCalendar, $offDate), 'class="icon-button am-remark-eye"')
+        && !str_contains($cell($ownCalendar, $presentDate), 'am-remark-eye'), 'Both calendars show an eye icon only on dates with a remark');
+    expect(str_contains($cell($after, $offDate), 'data-attendance-day-remark hidden>' . $escapedRemark)
+        && str_contains($cell($ownCalendar, $offDate), 'data-attendance-day-remark hidden>' . $escapedRemark)
+        && str_contains($ownCalendar, 'id="am-remark-dialog"'), 'The full escaped remark is hidden in the calendar and available through the eye icon');
+    $oversized = $admin->request($calendar, array_replace($offForm, ['attendance_remark' => str_repeat('x', 501)]))[1];
+    $storedRemark = $pdo->prepare('SELECT marked_remark FROM employee_attendance_days WHERE employee_id=? AND attendance_date=?');
+    $storedRemark->execute([$employeeId, $offDate]);
+    expect(str_contains($oversized, 'up to 500 characters') && $storedRemark->fetchColumn() === $offRemark, 'An oversized remark is rejected without changing the saved remark');
+    $revisedRemark = 'Confirmed with employee';
+    expect($admin->request($calendar, array_replace($offForm, ['attendance_remark' => $revisedRemark]))[0] === 303
+        && str_contains($cell($employee->request('employee-attendance.php?month=' . $monthKey)[1], $offDate), $revisedRemark), 'MD can edit the remark for an existing correction');
+    expect($admin->request($calendar, array_replace($offForm, ['attendance_remark' => '']))[0] === 303, 'MD can clear the optional remark');
+    $clearedRemark = $cell($employee->request('employee-attendance.php?month=' . $monthKey)[1], $offDate);
+    expect(str_contains($clearedRemark, '₹233.34 · 50% of day rate') && !str_contains($clearedRemark, 'am-remark-eye'), 'Clearing the remark removes the eye icon and keeps Off day at 50% pay');
+    $admin->request($calendar, $presentForm + ['attendance_remark' => 'Confirmed full day']);
+    $presentWithRemark = $cell($admin->request($calendar)[1], $presentDate);
+    expect(str_contains($presentWithRemark, 'am-edit-icon') && str_contains($presentWithRemark, 'am-remark-eye')
+        && str_contains($presentWithRemark, 'data-attendance-day-remark hidden>Confirmed full day</span>'), 'A full-day date can show both pencil and eye icons while keeping the remark hidden');
     expect($employee->request('employee-attendance.php?month=' . $monthKey, $offForm)[0] === 403, 'Employee cannot post a calendar change');
     $pdo->prepare('UPDATE employee_profiles SET monthly_hours=150 WHERE user_id=?')->execute([$employeeId]);
     $hourlyCalendar = $employee->request('employee-attendance.php?month=' . $monthKey)[1];
-    expect(str_contains($cell($hourlyCalendar, $presentDate), 'Present (Full day)') && str_contains($cell($hourlyCalendar, $offDate), 'Off day')
+    expect(str_contains($cell($hourlyCalendar, $presentDate), 'is-present') && str_contains($cell($hourlyCalendar, $offDate), 'Off day')
         && !str_contains($cell($hourlyCalendar, $presentDate) . $cell($hourlyCalendar, $offDate), 'class="am-amt'), 'Hourly employees see manual statuses without artificial worked hours or day pay');
     expect($admin->request($calendar, ['attendance_date' => $offDate, 'attendance_mark' => 'clear'])[0] === 303
         && (int) $pdo->query("SELECT COUNT(*) FROM employee_attendance_days WHERE marked_status='off'")->fetchColumn() === 0, 'MD can restore the portal status for a manually marked day');

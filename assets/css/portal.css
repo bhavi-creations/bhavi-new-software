@@ -4410,7 +4410,14 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
 .am-day header :is(i,.am-edit-day){font-style:normal;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:#fff}
 .am-day header .am-edit-day{padding:3px 8px;border:1px solid #b8c9e0;color:#103d83;cursor:pointer}
 .am-day header .am-edit-day:hover{border-color:#103d83;background:#eef4fd}
+.am-day header .am-edit-icon{display:grid;place-items:center;width:28px;height:28px;margin-inline-start:auto;padding:0;border-radius:9px}
 .am-edit-actions{display:flex;justify-content:flex-end;margin-top:16px}
+.am-remark-field{margin-top:12px}
+.am-day header:has(.am-remark-eye){position:relative;min-height:28px;padding-inline-end:34px}
+.am-day header .am-remark-eye{position:absolute;top:0;inset-inline-end:0;width:28px;height:28px;padding:0}
+.am-remark-eye svg,.am-edit-icon svg{width:16px;height:16px}
+.am-remark-preview{position:fixed;z-index:2000;width:min(320px,calc(100vw - 24px));max-height:min(280px,calc(100vh - 24px));overflow:auto;padding:12px 14px;border:1px solid var(--emp-line);border-radius:10px;background:#fff;box-shadow:0 10px 30px #10234226;color:var(--emp-ink);font-size:13px}
+.am-attendance-remark{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .am-day p{margin:0;overflow-wrap:anywhere}
 .am-label{color:var(--emp-muted)}
 .am-times{display:grid;gap:1px;color:#40536f}

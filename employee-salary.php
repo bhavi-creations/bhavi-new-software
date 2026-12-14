@@ -112,6 +112,7 @@ error_message($error);
         <div><dt>Monthly salary<?= $calc['monthly'] !== $calc['full_salary'] ? ' <small>(only the days employed this month)</small>' : '' ?></dt><dd><?= h(paise_label($calc['monthly'])) ?></dd></div>
         <?php endif; ?>
         <?php if (!$calc['hourly']): ?><div class="is-cut"><dt>− Leave cut <small><?= $calc['leave'] ?> day<?= $calc['leave'] === 1 ? '' : 's' ?> × <?= h(paise_label($calc['rate'])) ?></small></dt><dd>−<?= h(paise_label($calc['leave_cut'])) ?></dd></div><?php endif; ?>
+        <?php if ($calc['off_day_cut']): ?><div class="is-cut"><dt>− Off day adjustment <small>50% pay for marked off days</small></dt><dd>−<?= h(paise_label($calc['off_day_cut'])) ?></dd></div><?php endif; ?>
         <div class="is-add"><dt>+ Extra work approved by Managing Director</dt><dd>+<?= h(paise_label($calc['overtime_add'])) ?></dd></div>
         <div class="is-cut"><dt>− Missed logout cut by Managing Director</dt><dd>−<?= h(paise_label($calc['missed_cut'])) ?></dd></div>
         <div class="is-add"><dt>+ Amount added by Managing Director <small>see the list below</small></dt><dd>+<?= h(paise_label($calc['manual_add'])) ?></dd></div>

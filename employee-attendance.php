@@ -205,6 +205,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (substr($date, 0, 7) !== $month || $date > today()) {
             throw new InvalidArgumentException('Choose today or an earlier day in this calendar month.');
         }
+        $hasRemark = $mark !== 'clear' && array_key_exists('attendance_remark', $_POST);
+        $remark = $hasRemark ? text_input('attendance_remark', 500, false) : '';
 
         db()->beginTransaction();
         // Employee login and logout lock the same profile before changing portal attendance.
@@ -224,9 +226,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             query("DELETE FROM employee_attendance_days WHERE employee_id=? AND attendance_date=? AND marked_status IN ('present','off')", [$selectedEmployeeId, $date]);
         } else {
             query(
-                'INSERT INTO employee_attendance_days (employee_id,attendance_date,status,marked_status,marked_by) VALUES (?,?,?,?,?)
-                 ON DUPLICATE KEY UPDATE status=VALUES(status),marked_status=VALUES(marked_status),marked_by=VALUES(marked_by)',
-                [$selectedEmployeeId, $date, $mark, $mark, $user['id']]
+                'INSERT INTO employee_attendance_days (employee_id,attendance_date,status,marked_status,marked_by,marked_remark) VALUES (?,?,?,?,?,?)
+                 ON DUPLICATE KEY UPDATE status=VALUES(status),marked_status=VALUES(marked_status),marked_by=VALUES(marked_by),
+                                         marked_remark=IF(?=1,VALUES(marked_remark),marked_remark)',
+                [$selectedEmployeeId, $date, $mark, $mark, $user['id'], $remark === '' ? null : $remark, (int) $hasRemark]
             );
         }
         db()->commit();
