@@ -14,9 +14,10 @@ function val(string $sql, array $p = []) { global $pdo; $s = $pdo->prepare($sql)
 final class B {
     public string $csrf = ''; private string $jar;
     public function __construct(private string $base) { global $tmp; $this->jar = tempnam(sys_get_temp_dir(), 'bj'); $tmp[] = $this->jar; }
-    public function req(string $path, ?array $data = null): array {
+    public function req(string $path, ?array $data = null, array $requestHeaders = []): array {
         $h = curl_init($this->base . '/' . $path); $headers = [];
         curl_setopt_array($h, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEFILE => $this->jar, CURLOPT_COOKIEJAR => $this->jar, CURLOPT_TIMEOUT => 60, CURLOPT_HEADERFUNCTION => function ($x, $line) use (&$headers) { $p = explode(':', $line, 2); if (count($p) === 2) $headers[strtolower(trim($p[0]))] = trim($p[1]); return strlen($line); }]);
+        curl_setopt($h, CURLOPT_HTTPHEADER, $requestHeaders);
         if ($data !== null) { curl_setopt($h, CURLOPT_POST, true); curl_setopt($h, CURLOPT_POSTFIELDS, array_filter($data, fn($v) => $v instanceof CURLFile) ? $data : http_build_query($data)); }
         $body = curl_exec($h); $status = curl_getinfo($h, CURLINFO_RESPONSE_CODE);
         if (preg_match('/name="csrf" value="([a-f0-9]{64})"/', (string) $body, $m)) $this->csrf = $m[1];
@@ -42,8 +43,9 @@ try {
     $env = getenv(); foreach ($config as $k => $v) $env['BHAVI_' . strtoupper($k)] = (string) $v; $env['BHAVI_APP_ENV'] = 'local'; $env['BHAVI_DB_NAME'] = $database;
     // Client files go to a private folder outside the website (like bhavi-private/requirements on the live server).
     $reqDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bhavi-req-' . bin2hex(random_bytes(4)); mkdir($reqDir); $env['BHAVI_REQUIREMENT_DIR'] = $reqDir;
+    unset($env['BHAVI_REQUIREMENT_BACKUP_DIR']);
     $log = tempnam(sys_get_temp_dir(), 'bl'); $tmp[] = $log;
-    $process = proc_open([PHP_BINARY, '-d', 'session.save_path=' . sys_get_temp_dir(), '-d', 'display_errors=1', '-d', 'error_reporting=E_ALL', '-S', $addr, '-t', dirname(__DIR__)], [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, dirname(__DIR__), $env);
+    $process = proc_open([PHP_BINARY, '-d', 'session.save_path=' . sys_get_temp_dir(), '-d', 'display_errors=1', '-d', 'error_reporting=E_ALL', '-d', 'upload_max_filesize=64M', '-d', 'post_max_size=64M', '-S', $addr, '-t', dirname(__DIR__)], [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, dirname(__DIR__), $env);
     for ($i = 0; $i < 50 && !@stream_socket_client('tcp://' . $addr, $e1, $e2, 0.1); $i++) usleep(100000);
     $base = 'http://' . $addr;
 
@@ -151,17 +153,84 @@ try {
     ok(str_contains($page, 'is not on the server any more') && str_contains($page, 'Details: this server') && str_contains($page, 'uploaded on 127.0.0.1') && str_contains($page, '<h4>Attached files</h4><ul class="requirement-file-list">'), 'clear message with the reason for the MD; old list look');
     ok(!str_contains($page, 'download-requirement-files.php?id=' . $req['id']), 'Download all hidden when fewer than 2 files are on the server');
     rename($moved, $disk);
+
+    echo "Large video backup\n";
+    $videoName = 'Client reel.mp4';
+    $videoSize = 31 * 1024 * 1024;
+    $videoHeader = "\0\0\0\x18ftypisom\0\0\x02\0isommp42";
+    $videoPath = tempnam(sys_get_temp_dir(), 'bv');
+    $tmp[] = $videoPath;
+    $video = fopen($videoPath, 'wb');
+    fwrite($video, $videoHeader);
+    ftruncate($video, $videoSize);
+    fclose($video);
+    $video = fopen($videoPath, 'rb');
+    $partPath = tempnam(sys_get_temp_dir(), 'bv');
+    $tmp[] = $partPath;
+    $uploadId = bin2hex(random_bytes(16));
+    $partSize = 16 * 1024 * 1024;
+    for ($offset = 0; $offset < $videoSize; $offset += $partSize) {
+        $part = fopen($partPath, 'wb');
+        stream_copy_to_stream($video, $part, min($partSize, $videoSize - $offset));
+        fclose($part);
+        $r = $cl->post('client-reuirement.php?upload_chunk=1', [
+            'upload_id' => $uploadId, 'offset' => (string) $offset, 'size' => (string) $videoSize,
+            'name' => $videoName, 'chunk' => new CURLFile($partPath),
+        ]);
+        if ($r['status'] !== 200) throw new RuntimeException('Video upload failed: ' . $r['body']);
+    }
+    fclose($video);
+    $upload = json_decode($r['body'], true, flags: JSON_THROW_ON_ERROR);
+    ok(!empty($upload['token']), 'server assembles the client video uploaded in parts');
+    $r = $cl->post('client-reuirement.php', [
+        'action' => 'submit_requirement', 'tasks[0][type]' => 'reel', 'tasks[0][remark]' => 'New client reel',
+        'tasks[0][due_date]' => $due, 'uploaded_task_files[0][0]' => $upload['token'],
+    ]);
+    $videoRow = $pdo->query('SELECT * FROM requirement_files ORDER BY id DESC LIMIT 1')->fetch();
+    ok($r['status'] === 303 && $videoRow['original_file_name'] === $videoName && $videoRow['mime_type'] === 'video/mp4', 'client submits a video over 30 MB');
+    $videoId = (int) $videoRow['id'];
+    $videoUrl = 'download-requirement-file.php?id=' . $videoId;
+    $backupDir = $reqDir . '/storage/requirements/backups';
+    $videoBackup = (glob($backupDir . '/' . $videoId . '-*.backup') ?: [null])[0];
+    ok($videoBackup && filesize($videoBackup) === $videoSize && (int) val('SELECT COUNT(*) FROM requirement_file_chunks WHERE file_id=?', [$videoId]) === 0, 'large video has a full protected disk backup');
+    unlink($reqDir . '/' . $videoRow['file_path']);
+    $preview = $admin->req($videoUrl . '&view=video', null, ['Range: bytes=0-' . (strlen($videoHeader) - 1)]);
+    ok($preview['status'] === 206 && $preview['body'] === $videoHeader && ($preview['headers']['content-type'] ?? '') === 'video/mp4', 'MD video preview supports ranges with only the backup present');
+    $d = $cl->req($videoUrl);
+    ok($d['status'] === 200 && hash('sha256', $d['body']) === hash_file('sha256', $videoPath), 'client downloads the complete video from the backup');
+    unset($d);
+    unlink($videoBackup);
+    $page = $admin->req('client-reuirement.php')['body'];
+    ok(str_contains($page, $videoName . '</s><span>File missing on server</span>'), 'MD sees the missing video and can replace it when there is no copy');
+    $replacement = $admin->post('client-reuirement.php', [
+        'action' => 'replace_requirement_file', 'file_id' => $videoId, 'replacement' => new CURLFile($videoPath, 'video/mp4', $videoName),
+    ]);
+    $newPath = val('SELECT file_path FROM requirement_files WHERE id=?', [$videoId]);
+    ok($replacement['status'] === 303 && $newPath !== $videoRow['file_path'] && is_file($reqDir . '/' . $newPath), 'MD re-uploads the video on the original request');
+    unlink($reqDir . '/' . $newPath);
+    ok($admin->req($videoUrl . '&view=video', null, ['Range: bytes=0-7'])['status'] === 206, 'the replacement video also plays from its backup');
+
     $pdo->prepare("INSERT INTO client_requirements (client_id,department_id,title,brief,due_date,status,created_by) VALUES (?,NULL,'Payment proof · Kiran Raju','Payment proof
 Amount: ₹20000
 Transaction ID / UTR: 876543123',CURDATE(),'assigned',?)")->execute([$clientId, $kiran]);
     $page = $admin->req('client-reuirement.php')['body'];
-    ok(!str_contains($page, '876543123') && !str_contains($page, 'Payment proof') && str_contains($page, 'Diwali poster with 15% offer'), 'payment proofs hidden: only client work requests shown');
+    preg_match('~<section class="panel" id="department-requests">(.*?)</section>~s', $page, $workRequests);
+    ok(isset($workRequests[1]) && str_contains($workRequests[1], 'Diwali poster with 15% offer') && !str_contains($workRequests[1], '876543123') && !str_contains($workRequests[1], 'Payment proof'), 'the work request list excludes payment proofs');
     echo "\nAll $checks checks passed.\n";
 } finally {
     if ($process) { proc_terminate($process); proc_close($process); }
     try { foreach ($pdo->query("SELECT file_path FROM `$database`.work_assignment_attachments")->fetchAll(PDO::FETCH_COLUMN) as $fp) @unlink(dirname(__DIR__) . '/includes/' . $fp); } catch (Throwable $e) {}
     try { foreach ($pdo->query("SELECT file_path FROM `$database`.requirement_files")->fetchAll(PDO::FETCH_COLUMN) as $fp) @unlink(dirname(__DIR__) . '/' . $fp); } catch (Throwable $e) {}
-    if (!empty($reqDir)) { foreach (glob($reqDir . '/uploads/*/{.htaccess,*}', GLOB_BRACE) ?: [] as $x) @unlink($x); foreach (glob($reqDir . '/uploads/*') ?: [] as $x) @rmdir($x); @rmdir($reqDir . '/uploads'); @rmdir($reqDir); }
+    if (!empty($reqDir)) {
+        foreach (glob($reqDir . '/storage/requirements/backups/{.htaccess,*}', GLOB_BRACE) ?: [] as $x) @unlink($x);
+        foreach (['/storage/requirements/backups', '/storage/requirements', '/storage'] as $dir) @rmdir($reqDir . $dir);
+        foreach (glob($reqDir . '/uploads/files/.parts/{.htaccess,*.part}', GLOB_BRACE) ?: [] as $x) @unlink($x);
+        @rmdir($reqDir . '/uploads/files/.parts');
+        foreach (glob($reqDir . '/uploads/*/{.htaccess,*}', GLOB_BRACE) ?: [] as $x) @unlink($x);
+        foreach (glob($reqDir . '/uploads/*') ?: [] as $x) @rmdir($x);
+        @rmdir($reqDir . '/uploads');
+        @rmdir($reqDir);
+    }
     $pdo->exec("DROP DATABASE IF EXISTS `$database`");
     foreach ($tmp as $f) @unlink($f);
 }

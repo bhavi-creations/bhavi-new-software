@@ -4,11 +4,13 @@
 // everything else (videos, Word, ZIP …) in uploads/files. These folders are blocked from direct web access;
 // files are only given out through download-requirement-file.php.
 // Older files were saved in storage/requirements (or bhavi-private/requirements); every file is also looked for
-// by its name in all these folders, and comes back from the database backup copy when it is lost.
+// by its name in these folders, and can be read from a protected backup if the upload is lost.
 
 const REQUIREMENT_UPLOAD_FOLDERS = ['uploads/photos', 'uploads/pdf', 'uploads/files'];
+const REQUIREMENT_BACKUP_MAX_BYTES = 30 * 1024 * 1024; // Larger files use a protected disk backup.
+const REQUIREMENT_BACKUP_CHUNK = 512 * 1024;
 
-/** Base folder that holds uploads/… (the portal folder; BHAVI_REQUIREMENT_DIR only in tests). */
+/** Base folder that holds uploads/… (the portal folder by default). */
 function requirement_upload_base(): string
 {
     $env = getenv('BHAVI_REQUIREMENT_DIR');
@@ -67,12 +69,79 @@ function requirement_file_roots(): array
 {
     $roots = [];
     $dirs = array_map(static fn($f) => requirement_upload_base() . '/' . $f, REQUIREMENT_UPLOAD_FOLDERS);
-    array_push($dirs, dirname(dirname(__DIR__)) . '/bhavi-private/requirements', dirname(__DIR__) . '/storage/requirements', __DIR__ . '/storage/requirements');
+    array_push($dirs, dirname(dirname(__DIR__)) . '/bhavi-private/requirements', requirement_upload_base() . '/storage/requirements', dirname(__DIR__) . '/storage/requirements', __DIR__ . '/storage/requirements');
     foreach ($dirs as $dir) {
-        $real = realpath($dir);
+        $real = @realpath($dir);
         if ($real && is_dir($real)) $roots[] = rtrim($real, '/\\') . DIRECTORY_SEPARATOR;
     }
     return array_values(array_unique($roots));
+}
+
+function requirement_backup_dirs(): array
+{
+    $preferred = getenv('BHAVI_REQUIREMENT_BACKUP_DIR');
+    $default = requirement_upload_base() . '/storage/requirements/backups';
+    return $preferred ? array_unique([rtrim(str_replace('\\', '/', $preferred), '/'), $default]) : [$default];
+}
+
+function requirement_backup_name(int $fileId, string $path): string
+{
+    // Keep backups for replacement uploads distinct, even if the files have the same size.
+    return $fileId . '-' . hash('sha256', basename(str_replace('\\', '/', $path))) . '.backup';
+}
+
+function requirement_file_has_size(string $path, int $size): bool
+{
+    clearstatcache(true, $path);
+    return @is_file($path) && @is_readable($path) && @filesize($path) === $size;
+}
+
+function requirement_large_backup_path(array $file): ?string
+{
+    $fileId = (int) ($file['id'] ?? 0);
+    $size = (int) ($file['file_size_bytes'] ?? 0);
+    if ($fileId <= 0 || $size <= REQUIREMENT_BACKUP_MAX_BYTES) return null;
+    $name = requirement_backup_name($fileId, (string) $file['file_path']);
+    foreach (requirement_backup_dirs() as $dir) {
+        $root = @realpath($dir);
+        if (!$root) continue;
+        $path = @realpath($root . DIRECTORY_SEPARATOR . $name);
+        if ($path && dirname($path) === $root && requirement_file_has_size($path, $size)) return $path;
+    }
+    return null;
+}
+
+/** Hard-link immutable uploads where possible, with a complete disk copy for new uploads on other filesystems. */
+function requirement_large_backup(int $fileId, string $path, int $size, bool $allowCopy = true): bool
+{
+    $name = requirement_backup_name($fileId, $path);
+    foreach (requirement_backup_dirs() as $dir) {
+        if (!@is_dir($dir) && !@mkdir($dir, 0700, true) && !@is_dir($dir)) continue;
+        if (!@is_file($dir . '/.htaccess') && @file_put_contents($dir . '/.htaccess', "Require all denied\n") === false) continue;
+        $target = $dir . '/' . $name;
+        if (requirement_file_has_size($target, $size)) return true;
+        if (function_exists('link') && @link($path, $target) && requirement_file_has_size($target, $size)) return true;
+        if (!$allowCopy) continue;
+
+        $temporary = $target . '.' . bin2hex(random_bytes(8)) . '.part';
+        try {
+            if (@copy($path, $temporary) && requirement_file_has_size($temporary, $size) && @rename($temporary, $target)) return true;
+            if (requirement_file_has_size($target, $size)) return true;
+        } finally {
+            if (@is_file($temporary)) @unlink($temporary);
+        }
+    }
+    if ($allowCopy) error_log('Could not save the disk backup for client request file #' . $fileId . '. Check backup permissions and free disk space.');
+    return false;
+}
+
+/** Remove only the backup belonging to this version of the upload. */
+function requirement_remove_large_backup(int $fileId, string $path): void
+{
+    $name = requirement_backup_name($fileId, $path);
+    foreach (requirement_backup_dirs() as $dir) {
+        if (@is_file($dir . '/' . $name)) @unlink($dir . '/' . $name);
+    }
 }
 
 /** Absolute path of the file, or null when it is not on the server. */
@@ -81,42 +150,45 @@ function requirement_file_path(array $file): ?string
     $relative = ltrim(str_replace('\\', '/', (string) ($file['file_path'] ?? '')), '/');
     if ($relative === '') return null;
     $roots = requirement_file_roots();
-    $inRoot = static function (string|false $path) use ($roots): bool {
-        if (!$path || !is_file($path) || !is_readable($path)) return false;
-        foreach ($roots as $root) if (strncasecmp($path, $root, strlen($root)) === 0) return true;
+    $size = (int) ($file['file_size_bytes'] ?? 0);
+    $ignoreCase = DIRECTORY_SEPARATOR === '\\';
+    $inRoot = static function (string|false $path) use ($roots, $size, $ignoreCase): bool {
+        if (!$path) return false;
+        if ($size > 0 ? !requirement_file_has_size($path, $size) : (!is_file($path) || !is_readable($path))) return false;
+        foreach ($roots as $root) {
+            if ($ignoreCase ? strncasecmp($path, $root, strlen($root)) === 0 : str_starts_with($path, $root)) return true;
+        }
         return false;
     };
     $candidates = [requirement_upload_base() . '/' . $relative, dirname(__DIR__) . '/' . $relative, __DIR__ . '/' . $relative];
     $name = basename($relative);
     if (preg_match('/^[A-Za-z0-9._-]+$/', $name)) foreach ($roots as $root) $candidates[] = $root . $name;
     foreach ($candidates as $candidate) {
-        $path = realpath($candidate);
+        $path = @realpath($candidate);
         if ($inRoot($path)) { requirement_file_keep_backup($file, $path); return $path; }
     }
-    // Not in the folder: put it back from the database backup copy, if there is one.
-    return requirement_file_restore($file);
+    return requirement_large_backup_path($file) ?? requirement_file_restore($file);
 }
 
-const REQUIREMENT_BACKUP_MAX_BYTES = 30 * 1024 * 1024; // files up to 30 MB get a database backup copy
-const REQUIREMENT_BACKUP_CHUNK = 512 * 1024;           // stored in 512 KB pieces (fits small MySQL packet limits)
-
-/** Saves a backup copy of a request file in the database (requirement_file_chunks). Larger files are skipped. */
+/** Save a backup in the database for small files and on protected disk for larger files. */
 function requirement_file_backup(int $fileId, string $path): bool
 {
     $size = @filesize($path);
-    if ($size === false || $size <= 0 || $size > REQUIREMENT_BACKUP_MAX_BYTES) return false;
+    if ($size === false || $size <= 0) return false;
+    if ($size > REQUIREMENT_BACKUP_MAX_BYTES) return requirement_large_backup($fileId, $path, $size);
     $handle = @fopen($path, 'rb');
     if (!$handle) return false;
     try {
         query('DELETE FROM requirement_file_chunks WHERE file_id=?', [$fileId]);
         $insert = db()->prepare('INSERT INTO requirement_file_chunks (file_id,seq,data) VALUES (?,?,?)');
-        for ($seq = 0; !feof($handle); $seq++) {
-            $chunk = fread($handle, REQUIREMENT_BACKUP_CHUNK);
-            if ($chunk === false || $chunk === '') break;
+        for ($seq = 0, $remaining = $size; $remaining > 0; $seq++) {
+            $chunk = fread($handle, min(REQUIREMENT_BACKUP_CHUNK, $remaining));
+            if ($chunk === false || $chunk === '') throw new RuntimeException('The file ended before its backup was complete.');
             $insert->bindValue(1, $fileId, PDO::PARAM_INT);
             $insert->bindValue(2, $seq, PDO::PARAM_INT);
             $insert->bindValue(3, $chunk, PDO::PARAM_LOB);
             $insert->execute();
+            $remaining -= strlen($chunk);
         }
         return true;
     } catch (Throwable $e) {
@@ -133,31 +205,45 @@ function requirement_file_restore(array $file): ?string
 {
     $fileId = (int) ($file['id'] ?? 0);
     if ($fileId <= 0) return null;
+    $tmp = null;
+    $out = null;
     try {
-        if (!one('SELECT 1 FROM requirement_file_chunks WHERE file_id=? LIMIT 1', [$fileId])) return null;
+        $stmt = db()->prepare('SELECT c.data FROM requirement_file_chunks c JOIN requirement_files f ON f.id=c.file_id WHERE c.file_id=? AND f.file_path=? ORDER BY c.seq');
+        $stmt->execute([$fileId, $file['file_path']]);
+        $data = $stmt->fetchColumn();
+        if ($data === false) return null;
         $relative = ltrim(str_replace('\\', '/', (string) ($file['file_path'] ?? '')), '/');
         $folder = dirname($relative);
         if (!in_array($folder, REQUIREMENT_UPLOAD_FOLDERS, true)) $folder = requirement_upload_folder((string) ($file['mime_type'] ?? ''), (string) ($file['original_file_name'] ?? ''));
         $dir = requirement_upload_base() . '/' . $folder;
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) return null;
-        if (!is_file($dir . '/.htaccess')) @file_put_contents($dir . '/.htaccess', "Require all denied\n");
+        if (!is_file($dir . '/.htaccess') && @file_put_contents($dir . '/.htaccess', "Require all denied\n") === false) return null;
         $name = basename($relative);
         if (!preg_match('/^[A-Za-z0-9._-]+$/', $name)) $name = bin2hex(random_bytes(20)) . '.dat';
         $target = $dir . '/' . $name;
-        $tmp = $target . '.part';
-        $out = @fopen($tmp, 'wb');
+        $tmp = $target . '.' . bin2hex(random_bytes(8)) . '.part';
+        $out = @fopen($tmp, 'xb');
         if (!$out) return null;
-        $stmt = db()->prepare('SELECT data FROM requirement_file_chunks WHERE file_id=? ORDER BY seq');
-        $stmt->execute([$fileId]);
-        while (($data = $stmt->fetchColumn()) !== false) fwrite($out, is_resource($data) ? stream_get_contents($data) : (string) $data);
+        $written = 0;
+        do {
+            $chunk = is_resource($data) ? stream_get_contents($data) : (string) $data;
+            if ($chunk === false || $chunk === '' || fwrite($out, $chunk) !== strlen($chunk)) return null;
+            $written += strlen($chunk);
+        } while (($data = $stmt->fetchColumn()) !== false);
+        if (!fflush($out)) return null;
         fclose($out);
+        $out = null;
         $expected = (int) ($file['file_size_bytes'] ?? 0);
-        if (($expected > 0 && filesize($tmp) !== $expected) || !@rename($tmp, $target)) { @unlink($tmp); return null; }
+        if ($written === 0 || ($expected > 0 && $written !== $expected)) return null;
+        if (!@rename($tmp, $target) && !requirement_file_has_size($target, $written)) return null;
         error_log('Request file #' . $fileId . ' restored from the database backup.');
         return realpath($target) ?: null;
     } catch (Throwable $e) {
         error_log('Request file restore failed for #' . $fileId . ': ' . $e->getMessage());
         return null;
+    } finally {
+        if (is_resource($out)) fclose($out);
+        if ($tmp && is_file($tmp)) @unlink($tmp);
     }
 }
 
@@ -209,8 +295,8 @@ function requirement_files_html(array $files, bool $withHeading = true, bool $st
 }
 
 /**
- * Old files (saved before database backups were added) get a backup copy the first time they are found,
- * so a later server move or update upload cannot lose them.
+ * Back up older files that are still readable. A page view can hard-link a large file
+ * without copying its contents.
  */
 function requirement_file_keep_backup(array $file, string $path): void
 {
@@ -218,12 +304,27 @@ function requirement_file_keep_backup(array $file, string $path): void
     $fileId = (int) ($file['id'] ?? 0);
     if ($fileId <= 0 || isset($checked[$fileId])) return;
     $checked[$fileId] = true;
+    $ownsTransaction = false;
     try {
         $size = @filesize($path);
-        if ($size === false || $size <= 0 || $size > REQUIREMENT_BACKUP_MAX_BYTES) return;
+        if ($size === false || $size <= 0) return;
+        if ($size > REQUIREMENT_BACKUP_MAX_BYTES) {
+            // Protect older large uploads without copying gigabytes during a page view.
+            requirement_large_backup($fileId, $path, $size, false);
+            return;
+        }
         if (one('SELECT 1 FROM requirement_file_chunks WHERE file_id=? LIMIT 1', [$fileId])) return;
-        if (requirement_file_backup($fileId, $path)) error_log('Request file #' . $fileId . ' backed up to the database.');
+        if (!db()->inTransaction()) {
+            db()->beginTransaction();
+            $ownsTransaction = true;
+        }
+        $current = one('SELECT file_path FROM requirement_files WHERE id=? FOR UPDATE', [$fileId]);
+        if ($current && $current['file_path'] === $file['file_path'] && !one('SELECT 1 FROM requirement_file_chunks WHERE file_id=? LIMIT 1', [$fileId])) {
+            requirement_file_backup($fileId, $path);
+        }
+        if ($ownsTransaction) db()->commit();
     } catch (Throwable $e) {
+        if ($ownsTransaction && db()->inTransaction()) db()->rollBack();
         error_log('Request file backup check failed for #' . $fileId . ': ' . $e->getMessage());
     }
 }

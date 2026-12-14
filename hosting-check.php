@@ -42,11 +42,11 @@ $add('Client request files folders',$reqOk,requirement_upload_summary().' · ima
 $openBasedir=(string)ini_get('open_basedir');
 if ($openBasedir!=='') $add('PHP open_basedir',true,'Restricted to: '.$openBasedir);
 try {
-    $reqRows=rows('SELECT f.id,f.original_file_name,f.file_path,f.uploaded_at,u.role FROM requirement_files f LEFT JOIN users u ON u.id=f.uploaded_by ORDER BY f.id DESC LIMIT 500');
+    $reqRows=rows('SELECT f.id,f.original_file_name,f.file_path,f.file_size_bytes,f.mime_type,f.uploaded_at,u.role FROM requirement_files f LEFT JOIN users u ON u.id=f.uploaded_by ORDER BY f.id DESC LIMIT 500');
     $reqMissing=array_values(array_filter($reqRows,static fn($r)=>requirement_file_path($r)===null));
-    $add('Client request files on disk',!$reqMissing,count($reqRows)-count($reqMissing).' of '.count($reqRows).' recent files found on this server.'.($reqMissing?' Missing files were saved by another server/copy of the portal or deleted.':''));
+    $add('Client request files on disk',!$reqMissing,count($reqRows)-count($reqMissing).' of '.count($reqRows).' recent files are available from uploads or backups.'.($reqMissing?' For the missing files, check upload folder permissions and any previous hosting backups.':''));
     foreach (array_slice($reqMissing,0,3) as $r) {
-        $saved=__DIR__.'/'.ltrim(str_replace('\\','/',(string)$r['file_path']),'/');
+        $saved=requirement_upload_base().'/'.ltrim(str_replace('\\','/',(string)$r['file_path']),'/');
         $add('Missing file #'.(int)$r['id'],false,'Uploaded '.$r['uploaded_at'].' by '.($r['role']?:'?').' · saved path “'.$r['file_path'].'” · looked in '.$saved.' (folder '.(is_dir(dirname($saved))?'exists':'does not exist').')');
     }
 } catch (Throwable $e) { $add('Client request files on disk',false,'Could not check: '.$e->getMessage()); }

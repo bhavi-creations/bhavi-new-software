@@ -382,7 +382,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='share_requi
 
 // Admin / manager: a client file is missing on the server — upload it again (e.g. from WhatsApp), or ask the client to resend it.
 if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['replace_requirement_file','ask_resend_file'],true)) {
-    require_roles(['admin','manager']); check_csrf(); $savedPath=null;
+    require_roles(['admin','manager']); check_csrf(); $savedPath=null; $largeBackup=null;
     try {
         $file=one('SELECT f.*,r.client_id,r.title,c.client_name,c.user_id AS client_user_id FROM requirement_files f JOIN client_requirements r ON r.id=f.requirement_id JOIN clients c ON c.id=r.client_id WHERE f.id=? AND c.deleted_at IS NULL',[positive_id($_POST['file_id']??null)]);
         if (!$file) throw new InvalidArgumentException('Request file not found.');
@@ -406,12 +406,21 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['repla
         $savedPath=$absolute;
         clearstatcache(true,$absolute);
         if (!is_file($absolute) || filesize($absolute)!==$size) throw new InvalidArgumentException('“'.$name.'” did not upload completely. Please try again.');
+        db()->beginTransaction();
+        $current=one('SELECT file_path FROM requirement_files WHERE id=? FOR UPDATE',[$file['id']]);
+        if (!$current || $current['file_path']!==$file['file_path']) throw new InvalidArgumentException('This attachment changed. Reopen the request and try again.');
         query('UPDATE requirement_files SET file_type=?,description=?,original_file_name=?,file_path=?,mime_type=?,file_size_bytes=? WHERE id=?',[$type,mb_substr('Uploaded again by '.$user['full_name'].' on '.preg_replace('/[^A-Za-z0-9.:-]/','',(string)($_SERVER['HTTP_HOST']??'')),0,255),$name,$relative,$mime,$size,$file['id']]);
+        query('DELETE FROM requirement_file_chunks WHERE file_id=?',[$file['id']]);
+        if (requirement_file_backup((int)$file['id'],$absolute) && $size>REQUIREMENT_BACKUP_MAX_BYTES) $largeBackup=[(int)$file['id'],$absolute];
+        db()->commit();
         $savedPath=null;
-        requirement_file_backup((int)$file['id'],$absolute); // database copy, so it cannot go missing again
+        $largeBackup=null;
+        requirement_remove_large_backup((int)$file['id'],(string)$file['file_path']);
         flash('“'.$name.'” is uploaded. It can be downloaded now.');
         redirect($back);
     } catch (Throwable $e) {
+        if (db()->inTransaction()) db()->rollBack();
+        if ($largeBackup) requirement_remove_large_backup(...$largeBackup);
         if ($savedPath && is_file($savedPath)) @unlink($savedPath);
         flash(mutation_error($e),'error');
         redirect('client-reuirement.php');
@@ -419,7 +428,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'',['repla
 }
 
 if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['confirm_payment','reject_payment','assign_requirement','share_requirement','complete_requirement','replace_requirement_file','ask_resend_file','upload_requirement_chunk'],true)) {
-    require_roles(['client']); check_csrf(); $storedFiles=[]; $usedChunkTokens=[];
+    require_roles(['client']); check_csrf(); $storedFiles=[]; $usedChunkTokens=[]; $storedBackups=[];
     try {
         if (($_POST['action']??'')!=='submit_requirement') throw new InvalidArgumentException('Invalid request.');
         $requestTypes=client_request_types();
@@ -502,13 +511,17 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
                 clearstatcache(true,$absolute);
                 if (!is_file($absolute) || filesize($absolute)!==(int)$file['size']) throw new InvalidArgumentException('“'.$file['name'].'” did not upload completely. Please try again.');
                 query('INSERT INTO requirement_files (requirement_id,file_type,description,original_file_name,file_path,mime_type,file_size_bytes,uploaded_by) VALUES (?,?,?,?,?,?,?,?)',[$requirementId,$file['type'],mb_substr('Uploaded on '.preg_replace('/[^A-Za-z0-9.:-]/','',(string)($_SERVER['HTTP_HOST']??'')).' · '.str_replace('\\','/',dirname(__DIR__)),0,255),$file['name'],$relative,$file['mime'],$file['size'],$user['id']]);
-                requirement_file_backup((int)db()->lastInsertId(),$absolute); // database copy, so the file still opens if the folder loses it
+                $fileId=(int)db()->lastInsertId();
+                if (requirement_file_backup($fileId,$absolute) && $file['size']>REQUIREMENT_BACKUP_MAX_BYTES) {
+                    $storedBackups[]=[$fileId,$absolute];
+                }
             }
             $noticeTitle=($task['urgent']?'URGENT · ':'').'New client request · '.$clientRecord['client_name'];
             $noticeMessage=$task['label'].' · '.($task['department']['name']??'Management').' · Due '.$task['due'].' · '.$task['remark'];
             query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message,requirement_id) SELECT u.id,?,'requirement',?,?,? FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE u.deleted_at IS NULL AND u.account_status='active' AND (u.role IN ('admin','manager') OR (u.role='employee' AND ep.department_id=?))",[$user['id'],$noticeTitle,$noticeMessage,$requirementId,$task['departmentId']]);
         }
         db()->commit();
+        $storedFiles=$storedBackups=[];
         foreach (array_unique($usedChunkTokens) as $token) {
             $pending=$_SESSION['client_requirement_uploads'][$token]??null;
             if (!empty($pending['upload_id'])) unset($_SESSION['client_requirement_chunk_ids'][$pending['upload_id']]);
@@ -520,6 +533,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
         redirect(($_POST['return']??'')==='payments'?'client-payments.php':'client-reuirement.php');
     } catch (Throwable $e) {
         if (db()->inTransaction()) db()->rollBack();
+        foreach ($storedBackups as $backup) requirement_remove_large_backup(...$backup);
         foreach ($storedFiles as $path) if (is_file($path)) @unlink($path);
         $error=mutation_error($e);
         // Payment proof is sent from the Payments page: show the problem there.
