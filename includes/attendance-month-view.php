@@ -5,7 +5,7 @@
 require_once __DIR__ . '/salary-calc.php';
 require_once __DIR__ . '/office-timing.php';
 
-function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool $canEditDays, ?string $attendanceError): void
+function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool $canEditDays, ?string $attendanceError, array $reassignmentsByDate): void
 {
     $rate = $calc['rate'];
     $timing = employee_timing(one('SELECT shift_start,shift_end,shift_label,shift_slots,shift_hours,monthly_hours FROM employee_profiles WHERE user_id=?', [$employee['id']]) ?: []);
@@ -162,9 +162,12 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool
             $canEdit = $canEditDays && !$day['login'] && $status !== 'not_joined' && $dayDate <= today();
             $badgeText = $status === 'present' && $late ? 'Late login' : $statusText[$status];
             if ($manualMark === 'off') $badgeText = ATTENDANCE_DAY_MARKS['off'];
+            $dayReassignments = $reassignmentsByDate[$dayDate] ?? [];
+            $hasDayRemarks = $day['attendance_remark'] !== null || $dayReassignments !== [];
+            $hasRemarks = $hasRemarks || $hasDayRemarks;
             $remarkId = 'attendance-remark-' . $dayDate;
         ?>
-        <article id="attendance-<?= h($dayDate) ?>" class="am-day is-<?= h($class) ?><?= $isToday ? ' is-today' : '' ?><?= in_array($status, ['upcoming', 'not_joined'], true) && $day['label'] === '' ? ' is-empty' : '' ?><?= $status === 'upcoming' && $day['label'] !== '' ? ' is-planned' : '' ?>">
+        <article id="attendance-<?= h($dayDate) ?>" class="am-day is-<?= h($class) ?><?= $isToday ? ' is-today' : '' ?><?= !$hasDayRemarks && in_array($status, ['upcoming', 'not_joined'], true) && $day['label'] === '' ? ' is-empty' : '' ?><?= $status === 'upcoming' && $day['label'] !== '' ? ' is-planned' : '' ?>">
             <header>
                 <b><?= (int) substr($dayDate, -2) ?></b><small><?= h($formattedDate) ?></small>
                 <?php if ($canEdit): ?>
@@ -175,9 +178,16 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool
                 <?php elseif ($badgeText !== ''): ?>
                     <i><?= h($badgeText) ?></i>
                 <?php endif; ?>
-                <?php if ($day['attendance_remark'] !== null): $hasRemarks = true; ?>
-                    <button type="button" class="icon-button am-remark-eye" data-dialog="am-remark-dialog" data-remark-date="<?= h(date('d M Y', strtotime($dayDate))) ?>" aria-label="<?= h('View attendance remark for ' . $formattedDate) ?>" aria-describedby="<?= h($remarkId) ?>" aria-haspopup="dialog"><?= icon('eye') ?></button>
-                    <span id="<?= h($remarkId) ?>" data-attendance-day-remark hidden><?= h($day['attendance_remark']) ?></span>
+                <?php if ($hasDayRemarks): ?>
+                    <button type="button" class="icon-button am-remark-eye" data-dialog="am-remark-dialog" data-remark-date="<?= h(date('d M Y', strtotime($dayDate))) ?>" aria-label="<?= h('View remarks for ' . $formattedDate) ?>" aria-describedby="<?= h($remarkId) ?>" aria-haspopup="dialog"><?= icon('eye') ?></button>
+                    <div id="<?= h($remarkId) ?>" hidden>
+                        <?php if ($day['attendance_remark'] !== null): ?>
+                            <div><strong>Attendance remark</strong><p class="am-attendance-remark" data-attendance-day-remark><?= h($day['attendance_remark']) ?></p></div>
+                        <?php endif; ?>
+                        <?php foreach ($dayReassignments as $reassignment): ?>
+                            <div><strong>Task reassignment · <?= h($reassignment['title']) ?></strong><p class="am-attendance-remark"><?= h($reassignment['reassignment_remark']) ?></p></div>
+                        <?php endforeach; ?>
+                    </div>
                 <?php endif; ?>
             </header>
             <?php if ($manualMark === null && $day['label'] !== ''): ?><p class="am-label"><?= h($day['label']) ?></p><?php endif; ?>
@@ -202,16 +212,13 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool
     </div>
 </section>
 <?php if ($hasRemarks): ?>
-    <div class="am-remark-preview" id="am-remark-preview" aria-hidden="true" hidden>
-        <strong>Attendance remark</strong>
-        <p class="am-attendance-remark"></p>
-    </div>
+    <div class="am-remark-preview am-remark-items" id="am-remark-preview" aria-hidden="true" hidden></div>
     <dialog id="am-remark-dialog" class="detail-dialog" aria-labelledby="am-remark-dialog-title">
         <div class="dialog-heading">
-            <h2 id="am-remark-dialog-title">Attendance remark</h2>
-            <button type="button" data-close-dialog aria-label="Close attendance remark">×</button>
+            <h2 id="am-remark-dialog-title">Day remarks</h2>
+            <button type="button" data-close-dialog aria-label="Close day remarks">×</button>
         </div>
-        <p class="am-attendance-remark"></p>
+        <div class="am-remark-items"></div>
     </dialog>
     <script>
     (function () {
@@ -229,10 +236,11 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool
         }
 
         document.querySelectorAll('.am-remark-eye').forEach(button => {
-            const remark = document.getElementById(button.getAttribute('aria-describedby'));
+            const remarks = document.getElementById(button.getAttribute('aria-describedby'));
+            const copyRemarksInto = container => container.replaceChildren(...Array.from(remarks.children, item => item.cloneNode(true)));
             function showPreview() {
                 clearTimeout(closeTimer);
-                preview.querySelector('p').textContent = remark.textContent;
+                copyRemarksInto(preview);
                 preview.hidden = false;
                 const bounds = button.getBoundingClientRect();
                 const left = Math.max(12, Math.min(bounds.left, innerWidth - preview.offsetWidth - 12));
@@ -247,8 +255,8 @@ function attendance_month_view(array $employee, array $calc, bool $isAdmin, bool
             button.addEventListener('blur', hidePreview);
             button.addEventListener('click', () => {
                 hidePreview();
-                dialog.querySelector('h2').textContent = 'Attendance remark · ' + button.dataset.remarkDate;
-                dialog.querySelector('p').textContent = remark.textContent;
+                dialog.querySelector('h2').textContent = 'Day remarks · ' + button.dataset.remarkDate;
+                copyRemarksInto(dialog.querySelector('.am-remark-items'));
             });
         });
         preview.addEventListener('pointerenter', () => clearTimeout(closeTimer));

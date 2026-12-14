@@ -4417,6 +4417,7 @@ body[data-role="client"] .sectioned-nav .nav-section-title{margin-top:18px;paddi
 .am-day header .am-remark-eye{position:absolute;top:0;inset-inline-end:0;width:28px;height:28px;padding:0}
 .am-remark-eye svg,.am-edit-icon svg{width:16px;height:16px}
 .am-remark-preview{position:fixed;z-index:2000;width:min(320px,calc(100vw - 24px));max-height:min(280px,calc(100vh - 24px));overflow:auto;padding:12px 14px;border:1px solid var(--emp-line);border-radius:10px;background:#fff;box-shadow:0 10px 30px #10234226;color:var(--emp-ink);font-size:13px}
+.am-remark-items{display:grid;gap:12px;overflow-wrap:anywhere}
 .am-attendance-remark{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .am-day p{margin:0;overflow-wrap:anywhere}
 .am-label{color:var(--emp-muted)}

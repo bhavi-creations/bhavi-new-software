@@ -2,6 +2,7 @@
 require_once __DIR__.'/includes/layout.php';
 require_once __DIR__.'/includes/salary-calc.php';
 require_once __DIR__.'/includes/attendance-month-view.php';
+require_once __DIR__.'/includes/work.php';
 $user=require_roles(['admin','employee']);
 function attendance_duration_label($seconds): string
 {
@@ -253,6 +254,12 @@ foreach ($calc['days'] as $day) {
     );
 }
 $first=$calc['first'];
+$reassignmentsByDate = [];
+if ($isManagingDirector) {
+    foreach (work_reassignment_rows(previousEmployeeId: (int) $attendanceEmployee['id'], monthStart: $first) as $reassignment) {
+        $reassignmentsByDate[substr($reassignment['created_at'], 0, 10)][] = $reassignment;
+    }
+}
 $previousMonth=$first->modify('-1 month')->format('Y-m');
 $nextMonth=$first->modify('+1 month')->format('Y-m');
 $canEditWhatsAppMonth = $isManagingDirector
@@ -274,7 +281,7 @@ page_start($isAdmin?$attendanceEmployee['full_name'].' · Attendance':'My attend
     </div>
     <?php if ($canEditWhatsAppMonth): ?><a class="emp-btn emp-btn-outline" href="whatsapp-attendance.php?month=<?= h($month) ?>&amp;employee=<?= (int)$attendanceEmployee['id'] ?>#whatsapp-entry">Manage WhatsApp attendance</a><?php endif; ?>
 </header>
-<?php attendance_month_view($attendanceEmployee,$calc,$isAdmin,$isManagingDirector,$attendanceError); ?>
+<?php attendance_month_view($attendanceEmployee,$calc,$isAdmin,$isManagingDirector,$attendanceError,$reassignmentsByDate); ?>
 <?php if (!$isAdmin): ?><p class="am-actions"><a class="emp-btn emp-btn-outline" href="apply-leaves.php">Apply for leave</a> <a class="emp-btn emp-btn-outline" href="my-leave-requests.php">View leave requests</a></p><?php endif; ?>
 </div>
 <?php page_end(); ?>

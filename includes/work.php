@@ -228,7 +228,7 @@ function assignment_rows(array $filter): array
 {
     return rows("SELECT a.*,u.full_name,d.name AS department_name,c.client_name,manager.full_name AS assigned_by_name,COALESCE(e.task_status,a.status) AS reported_status,COALESCE(e.time_spent_minutes,a.time_spent_minutes) AS reported_time,COALESCE(e.remark,a.employee_remark) AS reported_remark FROM work_assignments a JOIN users u ON u.id=a.employee_id JOIN departments d ON d.id=a.department_id LEFT JOIN clients c ON c.id=a.client_id JOIN users manager ON manager.id=a.assigned_by LEFT JOIN daily_work_entries e ON e.id=(SELECT latest.id FROM daily_work_entries latest JOIN daily_work_submissions sheet ON sheet.id=latest.submission_id WHERE latest.assignment_id=a.id ORDER BY sheet.work_date DESC,latest.updated_at DESC,latest.id DESC LIMIT 1) WHERE ".$filter['where']." ORDER BY a.work_date DESC,u.full_name,a.id",$filter['params']);
 }
-function work_reassignment_rows(?int $recentLimit = null): array
+function work_reassignment_rows(?int $recentLimit = null, ?int $previousEmployeeId = null, ?DateTimeImmutable $monthStart = null): array
 {
     $sql = 'SELECT next_task.id, next_task.reassigned_from_id, next_task.title, next_task.reassignment_remark, next_task.created_at,
                    previous_employee.full_name AS previous_employee_name, new_employee.full_name AS new_employee_name
@@ -236,10 +236,27 @@ function work_reassignment_rows(?int $recentLimit = null): array
             JOIN work_assignments previous_task ON previous_task.id=next_task.reassigned_from_id
             JOIN users previous_employee ON previous_employee.id=previous_task.employee_id
             JOIN users new_employee ON new_employee.id=next_task.employee_id';
-    if ($recentLimit !== null) {
-        $sql .= ' ORDER BY next_task.created_at DESC, next_task.id DESC LIMIT ' . $recentLimit;
+    $filters = [];
+    $params = [];
+    if ($previousEmployeeId !== null) {
+        $filters[] = 'previous_task.employee_id=?';
+        $params[] = $previousEmployeeId;
     }
-    return rows($sql);
+    if ($monthStart !== null) {
+        $filters[] = 'next_task.created_at>=? AND next_task.created_at<?';
+        $params[] = $monthStart->format('Y-m-d');
+        $params[] = $monthStart->modify('first day of next month')->format('Y-m-d');
+    }
+    if ($filters) {
+        $sql .= ' WHERE ' . implode(' AND ', $filters);
+    }
+    if ($filters || $recentLimit !== null) {
+        $sql .= ' ORDER BY next_task.created_at DESC, next_task.id DESC';
+    }
+    if ($recentLimit !== null) {
+        $sql .= ' LIMIT ' . $recentLimit;
+    }
+    return rows($sql, $params);
 }
 function report_filter(bool $recentByDefault=false): array
 {

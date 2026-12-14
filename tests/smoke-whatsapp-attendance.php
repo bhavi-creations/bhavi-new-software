@@ -222,8 +222,9 @@ try {
     expect(str_contains($cell($after, $offDate), 'class="icon-button am-remark-eye"')
         && str_contains($cell($ownCalendar, $offDate), 'class="icon-button am-remark-eye"')
         && !str_contains($cell($ownCalendar, $presentDate), 'am-remark-eye'), 'Both calendars show an eye icon only on dates with a remark');
-    expect(str_contains($cell($after, $offDate), 'data-attendance-day-remark hidden>' . $escapedRemark)
-        && str_contains($cell($ownCalendar, $offDate), 'data-attendance-day-remark hidden>' . $escapedRemark)
+    expect(str_contains($cell($after, $offDate), 'id="attendance-remark-' . $offDate . '" hidden')
+        && str_contains($cell($after, $offDate), 'data-attendance-day-remark>' . $escapedRemark)
+        && str_contains($cell($ownCalendar, $offDate), 'data-attendance-day-remark>' . $escapedRemark)
         && str_contains($ownCalendar, 'id="am-remark-dialog"'), 'The full escaped remark is hidden in the calendar and available through the eye icon');
     $oversized = $admin->request($calendar, array_replace($offForm, ['attendance_remark' => str_repeat('x', 501)]))[1];
     $storedRemark = $pdo->prepare('SELECT marked_remark FROM employee_attendance_days WHERE employee_id=? AND attendance_date=?');
@@ -238,7 +239,7 @@ try {
     $admin->request($calendar, $presentForm + ['attendance_remark' => 'Confirmed full day']);
     $presentWithRemark = $cell($admin->request($calendar)[1], $presentDate);
     expect(str_contains($presentWithRemark, 'am-edit-icon') && str_contains($presentWithRemark, 'am-remark-eye')
-        && str_contains($presentWithRemark, 'data-attendance-day-remark hidden>Confirmed full day</span>'), 'A full-day date can show both pencil and eye icons while keeping the remark hidden');
+        && str_contains($presentWithRemark, 'data-attendance-day-remark>Confirmed full day</p>'), 'A full-day date can show both pencil and eye icons while keeping the remark hidden');
     expect($employee->request('employee-attendance.php?month=' . $monthKey, $offForm)[0] === 403, 'Employee cannot post a calendar change');
     $pdo->prepare('UPDATE employee_profiles SET monthly_hours=150 WHERE user_id=?')->execute([$employeeId]);
     $hourlyCalendar = $employee->request('employee-attendance.php?month=' . $monthKey)[1];

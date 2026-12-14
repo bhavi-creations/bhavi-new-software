@@ -117,7 +117,7 @@ try {
     ok($emp->post('employee-assigned-work.php?task=' . $t1, $update)['status'] === 303, 'original employee submitted pending work');
     $priorEntryId = (int) val('SELECT id FROM daily_work_entries WHERE assignment_id=?', [$t1]);
     $pdo->exec("UPDATE work_assignments SET started_at=NOW(), timer_resumed_at=NOW(), timer_accumulated_seconds=30 WHERE id=$t1");
-    $pdo->exec("UPDATE work_assignments SET priority='high', reference_link='https://example.com/brief' WHERE id=$t1");
+    $pdo->exec("UPDATE work_assignments SET priority='high', reference_link='https://example.com/brief', work_date=DATE_SUB(CURDATE(),INTERVAL 1 DAY) WHERE id=$t1");
     $newDepartment = (int) val('SELECT id FROM departments WHERE id<>? ORDER BY id LIMIT 1', [$dept]);
     $pdo->prepare('UPDATE employee_profiles SET department_id=? WHERE user_id=?')->execute([$newDepartment, $sita]);
     $pdo->prepare("INSERT INTO client_requirements (client_id,department_id,title,brief,due_date,status,created_by) VALUES (?,?,'Poster request','Poster brief',CURDATE(),'in_progress',?)")->execute([$clientId, $dept, $kiran]);
@@ -154,6 +154,40 @@ try {
     ok($olderRemarkPosition !== false && $newerRemarkPosition !== false && $newerRemarkPosition < $olderRemarkPosition, 'dashboard shows both transfers, most recent first');
     ok(!str_contains($manager->req($statusPath)['body'], 'Poster still unfinished'), 'remarks are visible only to the MD');
     ok(!str_contains($manager->req('manager-dashboard.php')['body'], 'Poster still unfinished'), 'manager dashboard keeps reassignment remarks private');
+
+    echo "Reassignment remarks on the former employee's attendance calendar\n";
+    $remarkDate = val('SELECT DATE(created_at) FROM work_assignments WHERE id=?', [$newTask]);
+    $workDate = val('SELECT work_date FROM work_assignments WHERE id=?', [$t1]);
+    $calendarUrl = static fn(int $employee, string $date): string => 'employee-attendance.php?employee=' . $employee . '&month=' . substr($date, 0, 7);
+    $calendarCell = static function (string $body, string $date): string {
+        preg_match('/<article id="attendance-' . preg_quote($date, '/') . '".*?<\/article>/s', $body, $match);
+        return $match[0] ?? '';
+    };
+    $raviCalendar = $calendarUrl($ravi, $remarkDate);
+    $attendanceForm = ['attendance_date' => $remarkDate, 'attendance_mark' => 'present', 'attendance_remark' => 'Attendance confirmed'];
+    ok($admin->post($raviCalendar, $attendanceForm)['status'] === 303, 'MD can add an attendance note on the same date');
+    $raviDay = $calendarCell($admin->req($raviCalendar)['body'], $remarkDate);
+    ok(substr_count($raviDay, 'class="icon-button am-remark-eye"') === 1
+        && str_contains($raviDay, 'id="attendance-remark-' . $remarkDate . '" hidden')
+        && str_contains($raviDay, 'data-attendance-day-remark>Attendance confirmed</p>')
+        && str_contains($raviDay, 'Task reassignment · Diwali poster')
+        && str_contains($raviDay, 'Poster still unfinished &lt;review&gt;')
+        && !str_contains($raviDay, 'Returning to the original employee'), 'The former employee’s date has one eye icon with both remarks');
+    $originalWorkDay = $calendarCell($admin->req($calendarUrl($ravi, $workDate))['body'], $workDate);
+    ok($originalWorkDay !== '' && !str_contains($originalWorkDay, 'Poster still unfinished'), 'Calendar uses the date the remark was saved instead of the original task date');
+    $sitaDay = $calendarCell($admin->req($calendarUrl($sita, $remarkDate))['body'], $remarkDate);
+    ok(str_contains($sitaDay, 'Returning to the original employee') && !str_contains($sitaDay, 'Poster still unfinished'), 'Each reassignment appears on the calendar of the employee it was moved from');
+
+    $currentTask = (int) val('SELECT id FROM work_assignments WHERE reassigned_from_id=? AND deleted_at IS NULL', [$newTask]);
+    $thirdTransfer = array_replace($transfer, ['id' => $currentTask, 'reassignment_remark' => 'Handed back for final changes']);
+    ok($admin->post($statusPath, $thirdTransfer)['status'] === 303, 'MD can record a second reassignment remark for the same employee that day');
+    $raviDay = $calendarCell($admin->req($raviCalendar)['body'], $remarkDate);
+    ok(str_contains($raviDay, 'Poster still unfinished &lt;review&gt;') && str_contains($raviDay, 'Handed back for final changes'), 'The eye icon includes every same-day reassignment remark');
+
+    $ownCalendar = $emp->req('employee-attendance.php?month=' . substr($remarkDate, 0, 7))['body'];
+    ok(str_contains($ownCalendar, 'Attendance confirmed') && !str_contains($ownCalendar, 'Poster still unfinished'), 'Employee sees the attendance note and cannot see the private reassignment remark');
+    $pdo->prepare("INSERT INTO employee_page_access (user_id,feature,granted_by) VALUES (?,'attendance',?)")->execute([$ravi, $md]);
+    ok(!str_contains($emp->req($raviCalendar)['body'], 'Poster still unfinished'), 'Delegated attendance access does not expose private reassignment remarks');
     echo "\nAll $checks checks passed.\n";
 } finally {
     if ($process) { proc_terminate($process); proc_close($process); }
