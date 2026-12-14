@@ -25,6 +25,18 @@ function requirement_upload_folder(string $mime, string $name): string
     return 'uploads/files';
 }
 
+function requirement_video_mime(array $file, string $path): ?string
+{
+    $mime = strtolower(trim((string) ($file['mime_type'] ?? '')));
+    if ($mime === '' || $mime === 'application/octet-stream') {
+        $extension = strtolower(pathinfo((string) $file['original_file_name'], PATHINFO_EXTENSION));
+        if (in_array($extension, ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', '3gp', 'mpeg', 'mpg', 'ogv', 'wmv'], true)) {
+            $mime = (string) ((new finfo(FILEINFO_MIME_TYPE))->file($path) ?: '');
+        }
+    }
+    return preg_match('~^video/[a-z0-9.+-]+$~D', $mime) ? $mime : null;
+}
+
 /**
  * [relative path saved in the database, absolute path] for a new client file, e.g.
  * ['uploads/photos/client-1a2b….png', '/home/…/public_html/uploads/photos/client-1a2b….png'].
@@ -153,7 +165,7 @@ function requirement_file_restore(array $file): ?string
  * "Attached files" list for a client request, in the original simple look (file links, sizes),
  * plus a "Download all" button when there are 2 or more files.
  * $withHeading: Client requests page (heading + sizes); false: employee dashboard (links only).
- * $staffActions: MD / manager can upload a missing file again or ask the client to send it.
+ * $staffActions: MD / manager can watch videos, replace missing files or ask the client to send them again.
  */
 function requirement_files_html(array $files, bool $withHeading = true, bool $staffActions = false): string
 {
@@ -164,9 +176,16 @@ function requirement_files_html(array $files, bool $withHeading = true, bool $st
         $id = (int) $file['id'];
         $name = h($file['original_file_name']);
         $size = $withHeading && isset($file['file_size_bytes']) ? '<span>' . h(number_format((int) $file['file_size_bytes'] / 1024 / 1024, 1)) . ' MB</span>' : '';
-        if (requirement_file_path($file) !== null) {
+        $path = requirement_file_path($file);
+        if ($path !== null) {
             $found++;
-            $out .= '<li><a href="download-requirement-file.php?id=' . $id . '">' . $name . '</a>' . $size . '<a class="rq-file-btn" href="download-requirement-file.php?id=' . $id . '" title="Download ' . $name . '">⬇ Download</a></li>';
+            $url = 'download-requirement-file.php?id=' . $id;
+            $out .= '<li><a href="' . $url . '">' . $name . '</a>' . $size . '<a class="rq-file-btn" href="' . $url . '" title="Download ' . $name . '">⬇ Download</a>';
+            if ($staffActions && requirement_video_mime($file, $path)) {
+                $out .= '<details class="rq-video-preview"><summary aria-label="Watch video: ' . $name . '">Watch video</summary>'
+                    . '<video controls playsinline preload="none" src="' . $url . '&amp;view=video" aria-label="' . $name . '"></video></details>';
+            }
+            $out .= '</li>';
             continue;
         }
         // Lost from the server folder (and no backup copy): say so, and let the MD / a manager put it back.

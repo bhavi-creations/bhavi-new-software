@@ -12,7 +12,11 @@ if ($user['role']==='employee' && in_array($_SERVER['REQUEST_METHOD'], ['GET','H
 }
 $error = null;
 $projectPage = $ongoingWorkOnly ? 'ongoing-work.php' : 'add-client.php';
-$projectClientId = filter_var($_GET['project_client'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+$projectSelection = $_GET['project_client'] ?? null;
+if ($canManageProjects && $_SERVER['REQUEST_METHOD'] === 'GET' && $projectSelection === 'none') {
+    redirect($projectPage.'#ongoing-project');
+}
+$projectClientId = filter_var($projectSelection, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
 $projectDraft = null;
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     require_roles(['admin','manager']); check_csrf();
@@ -55,7 +59,8 @@ if ($canManageProjects):
             <div class="field">
                 <label for="ongoing-client">Client</label>
                 <select id="ongoing-client" name="project_client" required <?= $clients ? '' : 'disabled' ?>>
-                    <option value="" disabled <?= $projectClient ? '' : 'selected' ?>><?= $clients ? 'Choose a client' : 'No active clients' ?></option>
+                    <option value="" disabled <?= $projectClient ? '' : 'selected' ?>><?= $clients ? 'Select client' : 'No active clients' ?></option>
+                    <option value="none">No client</option>
                     <?php foreach ($clients as $client): ?>
                         <option value="<?= (int) $client['id'] ?>" <?= (int) $client['id'] === $projectClientId ? 'selected' : '' ?>
                             data-project="<?= h(client_package_name($client)) ?>"
@@ -128,7 +133,7 @@ if ($canManageProjects):
     const status = document.getElementById('ongoing-client-status');
     const digitsOnly = value => value.replace(/\D/g, '');
     const normalize = value => value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
-    const clients = Array.from(select.options).slice(1).map(option => ({
+    const clients = Array.from(select.querySelectorAll('option[data-project]')).map(option => ({
         id: option.value,
         name: option.textContent,
         project: option.dataset.project,
@@ -165,6 +170,16 @@ if ($canManageProjects):
     select.addEventListener('change', () => {
         if (select.value) select.form.requestSubmit();
     });
+    window.addEventListener('pageshow', () => select.form.reset());
+
+    // Open client links once so refreshing starts at the default view.
+    const pageUrl = new URL(window.location.href);
+    if (pageUrl.searchParams.has(select.name)) {
+        pageUrl.searchParams.delete(select.name);
+        pageUrl.searchParams.delete('edit_work');
+        window.history.replaceState(window.history.state, '', pageUrl);
+    }
+
     search.addEventListener('input', showMatches);
     showMatches();
 })();

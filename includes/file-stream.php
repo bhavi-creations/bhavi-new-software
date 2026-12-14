@@ -4,7 +4,7 @@
  * with HTTP Range support so videos start at once and can be seeked.
  * $path must already be checked to be inside the right storage folder.
  */
-function stream_stored_file(string $path, string $mime, string $name, bool $download): void
+function stream_stored_file(string $path, string $mime, string $name, bool $download, string $cacheControl = 'private, max-age=3600'): void
 {
     if (!is_file($path) || !is_readable($path)) fail(404, 'File is missing from storage.');
     $mime = trim($mime);
@@ -21,7 +21,7 @@ function stream_stored_file(string $path, string $mime, string $name, bool $down
     while (ob_get_level() > 0) ob_end_clean();
     @set_time_limit(0);
     header_remove('Cache-Control');
-    header('Cache-Control: private, max-age=3600');
+    header('Cache-Control: ' . $cacheControl);
     header('X-Content-Type-Options: nosniff');
     header('Accept-Ranges: bytes');
     header('Content-Type: ' . $mime);

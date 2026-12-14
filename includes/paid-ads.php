@@ -27,7 +27,7 @@ function paid_ads_month(?string $value = null): DateTimeImmutable
 
 function paid_ads_report_ready(DateTimeImmutable $month): bool
 {
-    return $month->modify('+1 month')->format('Y-m-d') <= today();
+    return $month->format('Y-m') <= substr(today(), 0, 7);
 }
 
 /** The client's ads that started in the month, oldest first. */
@@ -187,7 +187,7 @@ function report_feedback_send(array $client, DateTimeImmutable $month, string $k
 {
     if (!isset(REPORT_KINDS[$kind])) throw new InvalidArgumentException('Choose a valid report.');
     if ($kind === 'paid_ads') {
-        if (!paid_ads_report_ready($month)) throw new InvalidArgumentException('You can send the monthly paid ads report after the month ends.');
+        if (!paid_ads_report_ready($month)) throw new InvalidArgumentException('You can send the report once the selected month begins.');
         if (empty($client['user_id']) || empty($client['is_active'])) throw new InvalidArgumentException('Add an active client login before sending this report.');
     }
     query('INSERT INTO client_report_feedback (client_id,report_month,report_kind,sent_at,sent_by,md_note) VALUES (?,?,?,NOW(),?,?)

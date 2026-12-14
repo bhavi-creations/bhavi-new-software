@@ -18,7 +18,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && $slotId && (!$slot || (!$record && $
 $requestedTab = $_GET['tab'] ?? $_POST['tab'] ?? null;
 $tab = in_array($requestedTab, ['month', 'advance', 'amount', 'report'], true) ? $requestedTab : 'month';
 $requestedMonth = $_POST['month'] ?? $_GET['month'] ?? null;
-if ($tab === 'report' && $requestedMonth !== null && (!is_string($requestedMonth) || !preg_match('/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/D', $requestedMonth))) {
+$sendingReport = ($_POST['action'] ?? '') === 'send_report';
+if (($sendingReport || ($tab === 'report' && $requestedMonth !== null))
+    && (!is_string($requestedMonth) || !preg_match('/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/D', $requestedMonth))) {
     fail(400, 'Choose a valid report month.');
 }
 $month = paid_ads_month(is_string($requestedMonth) ? $requestedMonth : null);
@@ -306,7 +308,7 @@ error_message($error);
 ?>
 <div class="pa-page">
 <header class="pa-head">
-    <div><h1>Paid ads</h1><p class="help">Manage each client's ads, payments and month-end reports.</p>
+    <div><h1>Paid ads</h1><p class="help">Manage each client's ads, payments and monthly reports.</p>
         <div class="pa-head-actions"><a class="button <?= $formMode === 'ad' ? 'primary is-open' : ($formMode ? 'secondary' : 'primary') ?>" href="<?= h($formUrl('ad')) ?>"<?= $formMode === 'ad' ? ' aria-current="true"' : '' ?>><?= icon('plus') ?> Add paid ad</a><a class="button <?= $formMode === 'plan' ? 'primary is-open' : 'secondary' ?>" href="<?= h($formUrl('plan')) ?>"<?= $formMode === 'plan' ? ' aria-current="true"' : '' ?>><?= icon('calendar') ?> Plan ahead</a><?php if (!$formMode && $tab !== 'report'): ?><a class="button secondary" href="<?= h($reportUrl($clientId)) ?>"><?= icon('document') ?> Paid Ads Reports</a><?php endif; ?></div>
     </div>
     <form method="get" action="paid-ads.php" class="pa-pick">
@@ -345,6 +347,8 @@ error_message($error);
         $report = report_feedback_row($clientId, $month, 'paid_ads');
         $hasSentReport = !empty($report['paid_ads_snapshot']);
         $reportReady = paid_ads_report_ready($month);
+        $activeClientLogin = !empty($client['user_id']) && $client['is_active'];
+        $showSendButton = $canSendReport && $reportReady && $activeClientLogin;
     ?>
     <section class="panel pa-monthly-report" id="send-report" aria-labelledby="pa-report-title">
         <form method="post">
@@ -352,16 +356,18 @@ error_message($error);
             <div class="pa-report-heading">
                 <span class="pa-section-icon"><?= icon('document') ?></span>
                 <div><h2 id="pa-report-title">Monthly report</h2><p><?= h($month->format('F Y')) ?> · <?= h($clientName) ?></p></div>
-                <?php if ($tab === 'month'): ?><a class="button secondary" href="<?= h($reportUrl($clientId)) ?>#monthly-report">View report</a><?php endif; ?>
-                <?php if ($canSendReport && $reportReady && !empty($client['user_id']) && $client['is_active']): ?>
-                    <button type="submit" class="primary"><?= icon('send') ?> <?= $report ? 'Send again' : 'Send' ?></button>
+                <?php if ($tab === 'month' || $showSendButton): ?>
+                    <div class="pa-report-actions">
+                        <?php if ($tab === 'month'): ?><a class="button secondary" href="<?= h($reportUrl($clientId)) ?>#monthly-report">View report</a><?php endif; ?>
+                        <?php if ($showSendButton): ?><button type="submit" class="primary"><?= icon('send') ?> <?= $hasSentReport ? 'Send again' : 'Send to client' ?></button><?php endif; ?>
+                    </div>
                 <?php endif; ?>
             </div>
             <?php if (!$canSendReport): ?>
                 <p class="pa-report-status">The Managing Director sends this report.</p>
             <?php elseif (!$reportReady): ?>
-                <p class="pa-report-status">Ready to send on <?= h($month->modify('+1 month')->format('j F Y')) ?>.</p>
-            <?php elseif (empty($client['user_id']) || !$client['is_active']): ?>
+                <p class="pa-report-status">Ready to send on <?= h($month->format('j F Y')) ?>.</p>
+            <?php elseif (!$activeClientLogin): ?>
                 <p class="pa-report-status">An active client login is required.</p>
             <?php else: ?>
                 <label class="pa-report-note"><span>Message to client <small>(optional)</small></span><input name="md_note" maxlength="1000" value="<?= h(is_string($_POST['md_note'] ?? null) ? $_POST['md_note'] : ($report['md_note'] ?? '')) ?>" placeholder="Add a note about this month's ads"></label>

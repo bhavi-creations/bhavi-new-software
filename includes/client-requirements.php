@@ -1072,6 +1072,10 @@ if (is_staff()) {
     req.scrollIntoView({block: 'start'});
   };
   openFromHash(); window.addEventListener('hashchange', openFromHash);
+  document.getElementById('department-requests').addEventListener('toggle', event => {
+    if (!(event.target instanceof HTMLDetailsElement) || event.target.open) return;
+    event.target.querySelectorAll('.rq-video-preview video').forEach(video => video.pause());
+  }, true);
 })();</script>
 </section><?php endif; ?>
 <?php if (!$isClient && !is_staff() && $assignments): ?><section class="panel"><h2>Assigned work</h2><?php foreach ($assignments as $assignment): ?><article class="requirement-card"><div class="panel-heading"><h3><?= h($assignment['title']) ?></h3><?= status_badge($assignment['status']) ?></div><p class="muted"><?= h($assignment['client_name']) ?> · <?= h($assignment['employee_name']) ?> · <?= h(date('d-m-Y',strtotime($assignment['work_date']))) ?></p><p><?= nl2br(h($assignment['description'])) ?></p></article><?php endforeach; ?></section><?php endif; ?>

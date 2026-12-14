@@ -5299,6 +5299,9 @@ tr.sc-soon td{background:#f3fbf6}
 .requirement-file-list li>a:first-child{min-width:0;overflow-wrap:anywhere}
 .requirement-file-list li .rq-file-btn{margin-left:auto;padding:5px 12px;border-radius:8px;background:#1f4f9c;color:#fff!important;font-size:12px;font-weight:800;text-decoration:none;white-space:nowrap}
 .requirement-file-list li .rq-file-btn:hover{filter:brightness(1.1)}
+.rq-video-preview{flex-basis:100%;min-width:0}
+.rq-video-preview summary{cursor:pointer;color:var(--blue);font-weight:700}
+.rq-video-preview video{display:block;width:100%;max-width:640px;max-height:60vh;margin-top:8px;border-radius:10px;background:#111}
 .cr-assign-box{border:0;background:transparent}
 .cr-assign-box>summary.cr-assign-btn{display:inline-flex;align-items:center;gap:8px;width:auto;padding:10px 20px;border:0;border-radius:10px;background:#1f4f9c;color:#fff;font-size:14px;font-weight:800;cursor:pointer}
 .cr-assign-box>summary.cr-assign-btn svg{width:16px;height:16px}
@@ -6284,6 +6287,7 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .pa-monthly-report form { display: grid; gap: 12px; margin: 0; }
 .pa-report-heading { display: flex; align-items: center; gap: 12px; }
 .pa-report-heading > div { flex: 1; min-width: 0; }
+.pa-report-heading > .pa-report-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 8px; }
 .pa-report-heading h2 { margin: 0; }
 .pa-report-heading p, .pa-report-status { margin: 2px 0 0; color: var(--muted); font-size: .85rem; }
 .pa-report-note { max-width: 560px; }
