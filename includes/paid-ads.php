@@ -571,21 +571,29 @@ function paid_ads_plans_list(array $plans, bool $staff, string $who, string $mon
 {
     if (!$plans) { echo '<p class="muted">No months planned yet.</p>'; return; }
     $planDetails = paid_ad_details_rows('plan', array_column($plans, 'id'));
+    $hasActions = $staff && $hidden !== null;
+    $payLabel = $staff ? 'Client will pay on' : 'You will pay on';
     ?>
-    <div class="table-scroll"><table class="pa-stack pa-plan-table"><thead><tr><th>Month</th><th>Planned budget</th><th>Used</th><th>Left</th><th>Paid by</th><th><?= $staff ? 'Client will pay on' : 'You will pay on' ?></th><?= $staff ? '<th></th>' : '' ?></tr></thead><tbody>
-    <?php foreach ($plans as $p): $budget = (int) round((float) $p['budget'] * 100); $used = (int) round((float) $p['used'] * 100); $left = $budget - $used; $m = substr($p['plan_month'], 0, 7); $hasSchedule = !empty($p['schedule_version']); $monthPage = str_replace('#ads', '', sprintf($monthUrl, $m)); ?>
-        <tr>
-            <td data-label="Month"><span class="pa-cell"><a href="<?= h($monthPage . ($hasSchedule ? '#schedule' : '#ads')) ?>"><strong><?= h(date('F Y', strtotime($p['plan_month']))) ?></strong></a><?php if ((string) $p['note'] !== ''): ?><small class="pa-notes"><?= h($p['note']) ?></small><?php endif; ?></span><?= paid_ad_details_list($planDetails[(int) $p['id']] ?? [], 'Planned reels / posters') ?></td>
+    <div class="table-scroll pa-plans"><table class="pa-plan-table">
+    <thead><tr><th scope="col">Month</th><th scope="col">Planned budget</th><th scope="col">Used</th><th scope="col">Left</th><th scope="col">Paid by</th><th scope="col"><?= h($payLabel) ?></th><?php if ($hasActions): ?><th scope="col"><span class="sr-only">Actions</span></th><?php endif; ?></tr></thead>
+    <?php foreach ($plans as $p): $budget = (int) round((float) $p['budget'] * 100); $used = (int) round((float) $p['used'] * 100); $left = $budget - $used; $m = substr($p['plan_month'], 0, 7); $hasSchedule = !empty($p['schedule_version']); $monthPage = str_replace('#ads', '', sprintf($monthUrl, $m)); $details = $planDetails[(int) $p['id']] ?? []; ?>
+    <tbody class="pa-plan-month">
+        <tr class="pa-plan-summary">
+            <td class="pa-plan-heading"><span class="pa-cell"><a href="<?= h($monthPage . ($hasSchedule ? '#schedule' : '#ads')) ?>"><strong><?= h(date('F Y', strtotime($p['plan_month']))) ?></strong></a><?php if ((string) $p['note'] !== ''): ?><small class="pa-notes"><?= h($p['note']) ?></small><?php endif; ?></span></td>
             <td class="pa-amount" data-label="Planned budget"><span class="pa-cell"><?= h(rupees_label($p['budget'])) ?><?php if ((int) $p['ad_count']): ?><small class="pa-paid-part"><?= (int) $p['used_ads'] ?> of <?= (int) $p['ad_count'] ?> ads</small><?php endif; ?></span></td>
             <td data-label="Used"><?= h(rupees_label($used / 100)) ?></td>
             <td data-label="Left"><span class="<?= $left < 0 ? 'pa-late' : 'af-left-text' ?>"><?= $left < 0 ? 'Over ' . h(rupees_label(-$left / 100)) : h(rupees_label($left / 100)) ?></span></td>
             <td data-label="Paid by"><?= $p['paid_by'] === 'company' ? '<span class="pa-who is-us">Bhavi Creations</span>' : '<span class="pa-who">' . h($who) . '</span>' ?></td>
-            <td data-label="Pay on"><?php if ($hasSchedule): ?><a href="<?= h($monthPage . '#schedule') ?>">View installments</a><?php else: ?><?= $p['pay_by_date'] ? '<span class="' . ($p['pay_by_date'] < today() ? 'pa-late' : '') . '">' . h(date('d M Y', strtotime($p['pay_by_date']))) . '</span>' : '<span class="muted">—</span>' ?><?php endif; ?></td>
-            <?php if ($staff && $hidden): ?><td class="nowrap pa-actions"><a class="icon-button" href="<?= h($monthPage . ($hasSchedule ? '&form=schedule#schedule-form' : '&plan_edit=1#plan-form')) ?>" title="Edit" aria-label="Edit plan"><?= icon('edit') ?></a>
+            <td data-label="<?= h($payLabel) ?>"><?php if ($hasSchedule): ?><a href="<?= h($monthPage . '#schedule') ?>">View installments</a><?php else: ?><?= $p['pay_by_date'] ? '<span class="' . ($p['pay_by_date'] < today() ? 'pa-late' : '') . '">' . h(date('d M Y', strtotime($p['pay_by_date']))) . '</span>' : '<span class="muted">—</span>' ?><?php endif; ?></td>
+            <?php if ($hasActions): ?><td class="pa-actions pa-plan-actions"><a class="icon-button" href="<?= h($monthPage . ($hasSchedule ? '&form=schedule#schedule-form' : '&plan_edit=1#plan-form')) ?>" title="Edit" aria-label="Edit plan"><?= icon('edit') ?></a>
                 <form method="post" class="inline-form" data-confirm="Delete the plan for <?= h(date('F Y', strtotime($p['plan_month']))) ?>?"><?= $hidden() ?><input type="hidden" name="action" value="delete_plan"><input type="hidden" name="plan_id" value="<?= (int) $p['id'] ?>"><button type="submit" class="icon-button danger" title="Delete" aria-label="Delete plan"><?= icon('delete') ?></button></form></td><?php endif; ?>
         </tr>
+        <?php if ($details): ?>
+            <tr class="pa-plan-details-row"><td colspan="<?= $hasActions ? 7 : 6 ?>"><?= paid_ad_details_list($details, 'Planned reels / posters') ?></td></tr>
+        <?php endif; ?>
+    </tbody>
     <?php endforeach; ?>
-    </tbody></table></div>
+    </table></div>
     <?php
 }
 

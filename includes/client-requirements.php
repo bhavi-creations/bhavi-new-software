@@ -625,17 +625,17 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                     <textarea name="tasks[<?= h($i) ?>][remark]" maxlength="5000" rows="5" required data-cr-details placeholder="<?= h($crTypes[$type ?: 'reel']['example']) ?>"><?= h($task['remark']) ?></textarea>
                 </label>
                 <?php foreach ($crTypes as $key=>$item): ?><div class="cr-hints" data-cr-hints="<?= h($key) ?>"<?= $type!==$key?' hidden':'' ?>><span>Good to mention:</span><?php foreach ($item['hints'] as $hint): ?><button type="button" data-hint="<?= h($hint) ?>"><?= h($hint) ?></button><?php endforeach; ?></div><?php endforeach; ?>
-                <div class="cr-uploads" data-cr-uploads data-name="task_files_<?= h($i) ?>[]">
-                    <p class="cr-uploads-title"><strong>Photos, videos or files</strong><small>One file in each box · click “Add more” for the next one · up to 20 files, 5 GB each · optional</small></p>
-                    <div class="cr-upload-list" data-cr-upload-list>
-                        <div class="cr-upload-row" data-cr-upload-row>
-                            <span class="cr-upload-no" data-cr-upload-label>File 1</span>
-                            <label class="cr-upload-pick"><input type="file" name="task_files_<?= h($i) ?>[]" data-cr-files><span class="cr-upload-btn"><?= icon('paperclip') ?> Choose file</span><small class="cr-upload-name" data-cr-file-name>No file chosen</small></label>
-                            <button type="button" class="cr-upload-remove" data-cr-upload-remove title="Remove this file" aria-label="Remove this file">×</button>
-                        </div>
+                <div class="cr-uploads" data-cr-uploads>
+                    <p class="cr-uploads-title"><strong>Photos, videos or files</strong><small>Optional · Up to 20 files per task, 5 GB each. Uploads start when you click Send.</small></p>
+                    <div class="cr-upload-controls">
+                        <label class="cr-upload-pick">
+                            <input type="file" name="task_files_<?= h($i) ?>[]" aria-label="Choose photos, videos or files" multiple data-cr-files>
+                            <span class="cr-upload-btn"><?= icon('paperclip') ?> <span data-cr-picker-label>Choose files</span></span>
+                        </label>
+                        <small class="cr-upload-count" data-cr-file-count aria-live="polite">No files selected</small>
                     </div>
-                    <div class="cr-pending-files" data-cr-pending><?php foreach ($pending as $file): ?><span class="cr-pending-file" data-cr-pending-file><span>Ready · <?= h($file['name']) ?></span><input type="hidden" name="uploaded_task_files[<?= h($i) ?>][]" value="<?= h($file['token']) ?>"><button type="button" data-cr-pending-remove aria-label="Remove <?= h($file['name']) ?>">×</button></span><?php endforeach; ?></div>
-                    <button type="button" class="cr-upload-more" data-cr-upload-more><?= icon('plus') ?> Add more</button>
+                    <div class="cr-pending-files" data-cr-attachments><?php foreach ($pending as $file): ?><span class="cr-pending-file"><span>Ready · <?= h($file['name']) ?></span><input type="hidden" name="uploaded_task_files[<?= h($i) ?>][]" value="<?= h($file['token']) ?>"><button type="button" data-cr-file-remove aria-label="Remove <?= h($file['name']) ?>">×</button></span><?php endforeach; ?></div>
+                    <small class="cr-upload-error" data-cr-file-error role="alert" hidden></small>
                 </div>
             </fieldset>
         </div>
@@ -713,6 +713,66 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
     const template = form.querySelector('[data-cr-template]'), addBtn = form.querySelector('[data-cr-add]');
     const tasks = () => Array.from(list.querySelectorAll('[data-cr-task]'));
     const chosen = task => task.querySelector('[data-cr-type]:checked');
+    const supportsChunkUpload = Boolean(window.XMLHttpRequest && window.FormData && window.crypto?.getRandomValues);
+    const canQueueFiles = supportsChunkUpload || 'FormDataEvent' in window;
+    const attachmentQueues = new WeakMap();
+
+    const setupAttachments = task => {
+        const uploads = task.querySelector('[data-cr-uploads]');
+        const picker = uploads.querySelector('[data-cr-files]');
+        const label = uploads.querySelector('[data-cr-picker-label]');
+        const count = uploads.querySelector('[data-cr-file-count]');
+        const error = uploads.querySelector('[data-cr-file-error]');
+        const attachments = uploads.querySelector('[data-cr-attachments]');
+        const queue = new Map();
+        attachmentQueues.set(task, queue);
+
+        const updatePicker = () => {
+            const total = attachments.children.length;
+            label.textContent = total ? 'Add more files' : 'Choose files';
+            count.textContent = total ? total + (total === 1 ? ' file selected' : ' files selected') : 'No files selected';
+        };
+        attachments.addEventListener('click', event => {
+            const remove = event.target.closest('[data-cr-file-remove]');
+            if (!remove) return;
+            const chip = remove.parentElement;
+            queue.delete(chip);
+            chip.remove();
+            error.hidden = true;
+            updatePicker();
+            picker.focus();
+        });
+        if (!canQueueFiles) return;
+
+        uploads.classList.add('has-file-queue');
+        picker.addEventListener('change', () => {
+            const files = Array.from(picker.files);
+            picker.value = '';
+            error.hidden = true;
+            if (attachments.children.length + files.length > 20) {
+                error.textContent = 'You can attach up to 20 files per task. Choose fewer files or remove some first.';
+                error.hidden = false;
+                return;
+            }
+            for (const file of files) {
+                const chip = document.createElement('span');
+                chip.className = 'cr-pending-file cr-selected-file';
+                const name = document.createElement('span');
+                name.textContent = file.name;
+                name.title = file.name;
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.dataset.crFileRemove = '';
+                remove.setAttribute('aria-label', 'Remove ' + file.name);
+                remove.textContent = '×';
+                chip.append(name, remove);
+                attachments.appendChild(chip);
+                queue.set(chip, file);
+            }
+            updatePicker();
+        });
+        updatePicker();
+    };
 
     // Numbers, the send button text and the footer follow the tasks on the page.
     const refresh = () => {
@@ -752,36 +812,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             details.value = (details.value.trim() ? details.value.replace(/\s*$/, '') + '\n' : '') + b.dataset.hint + ': ';
             details.focus(); details.setSelectionRange(details.value.length, details.value.length);
         }));
-        // Files: one file per box (Reel 1, Reel 2 …) with "Add more" for the next box.
-        const uploads = task.querySelector('[data-cr-uploads]'), upList = uploads.querySelector('[data-cr-upload-list]'), pending = uploads.querySelector('[data-cr-pending]'), more = uploads.querySelector('[data-cr-upload-more]');
-        const rows = () => Array.from(upList.querySelectorAll('[data-cr-upload-row]'));
-        const word = () => { const t = (task.querySelector('[data-cr-type]:checked') || {}).value; return t === 'reel' ? 'Reel' : (t === 'poster' || t === 'carousel' ? 'Photo' : 'File'); };
-        const relabel = () => {
-            const all = rows();
-            all.forEach((row, i) => { row.querySelector('[data-cr-upload-label]').textContent = word() + ' ' + (i + 1); row.querySelector('[data-cr-upload-remove]').hidden = all.length === 1 && !row.querySelector('[data-cr-files]').files.length; });
-            more.hidden = all.length + pending.children.length >= 20;
-        };
-        const showName = row => { const f = row.querySelector('[data-cr-files]').files[0]; const name = row.querySelector('[data-cr-file-name]'); name.textContent = f ? f.name : 'No file chosen'; row.classList.toggle('has-file', !!f); };
-        upList.addEventListener('change', e => { const row = e.target.closest('[data-cr-upload-row]'); if (row) { showName(row); relabel(); } });
-        upList.addEventListener('click', e => {
-            const btn = e.target.closest('[data-cr-upload-remove]'); if (!btn) return;
-            const row = btn.closest('[data-cr-upload-row]');
-            if (rows().length === 1) { row.querySelector('[data-cr-files]').value = ''; showName(row); } else row.remove();
-            relabel();
-        });
-        uploads.addEventListener('click', e => {
-            const btn = e.target.closest('[data-cr-pending-remove]');
-            if (btn) { btn.closest('[data-cr-pending-file]').remove(); relabel(); }
-        });
-        more.addEventListener('click', () => {
-            if (rows().length >= 20) return;
-            const row = rows()[0].cloneNode(true);
-            row.querySelector('[data-cr-files]').value = ''; showName(row);
-            upList.appendChild(row); relabel();
-            row.querySelector('[data-cr-files]').click();
-        });
-        task.querySelectorAll('[data-cr-type]').forEach(r => r.addEventListener('change', relabel));
-        relabel();
+        setupAttachments(task);
     };
 
     const addTask = type => {
@@ -810,14 +841,20 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
         empty.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }));
 
-    if (window.XMLHttpRequest && window.FormData && window.crypto && window.crypto.getRandomValues) {
+    const submitRequest = () => {
+        send.disabled = true;
+        send.textContent = 'Sending…';
+        form.submit();
+    };
+    let sendRequest = submitRequest;
+
+    if (supportsChunkUpload) {
         const progress = document.querySelector('[data-cr-progress]'), $p = selector => progress.querySelector(selector);
         const csrf = form.querySelector('input[name="csrf"]').value;
         const uploadUrl = new URL(location.href);
         uploadUrl.searchParams.set('upload_chunk','1');
         let chunkSize = <?= client_requirement_chunk_bytes() ?>;
-        const uploadStates = new Map();
-        const keyOf = (input,file) => input.name+'|'+file.name+'|'+file.size+'|'+file.lastModified;
+        const uploadStates = new WeakMap();
         const uploadId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
         const prettySize = bytes => bytes>=1073741824?(bytes/1073741824).toFixed(2)+' GB':(bytes/1048576).toFixed(1)+' MB';
         let busy = false;
@@ -859,25 +896,21 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                 }
             }
         };
-        const addReadyFile = (task,input,file,token) => {
-            const uploads=input.closest('[data-cr-uploads]'), chip=document.createElement('span');
-            chip.className='cr-pending-file'; chip.dataset.crPendingFile='';
-            const label=document.createElement('span'); label.textContent='Ready · '+file.name; chip.appendChild(label);
-            const hidden=document.createElement('input'); hidden.type='hidden'; hidden.name='uploaded_task_files['+task.dataset.index+'][]'; hidden.value=token; chip.appendChild(hidden);
-            const remove=document.createElement('button'); remove.type='button'; remove.dataset.crPendingRemove=''; remove.setAttribute('aria-label','Remove '+file.name); remove.textContent='×'; chip.appendChild(remove);
-            uploads.querySelector('[data-cr-pending]').appendChild(chip);
-            input.value='';
-            const row=input.closest('[data-cr-upload-row]');
-            if (row) { row.querySelector('[data-cr-file-name]').textContent='No file chosen'; row.classList.remove('has-file'); }
-            const more=uploads.querySelector('[data-cr-upload-more]');
-            more.hidden=uploads.querySelectorAll('[data-cr-upload-row]').length+uploads.querySelector('[data-cr-pending]').children.length>=20;
+        const addReadyFile = ({task, chip, file}, token) => {
+            const hidden = document.createElement('input');
+            hidden.type = 'hidden';
+            hidden.name = 'uploaded_task_files[' + task.dataset.index + '][]';
+            hidden.value = token;
+            chip.appendChild(hidden);
+            chip.querySelector('span').textContent = 'Ready · ' + file.name;
+            chip.classList.remove('cr-selected-file');
+            attachmentQueues.get(task).delete(chip);
         };
-        const uploadFile = async (input,file,onProgress) => {
+        const uploadFile = async ({chip, file}, onProgress) => {
             if (!file.size) throw new Error('"'+file.name+'" is empty. Choose the file again.');
             if (file.size>5*1024**3) throw new Error('"'+file.name+'" is larger than 5 GB.');
-            const key=keyOf(input,file);
-            let state=uploadStates.get(key);
-            if (!state) { state={id:uploadId(),offset:0}; uploadStates.set(key,state); }
+            let state=uploadStates.get(chip);
+            if (!state) { state={id:uploadId(),offset:0}; uploadStates.set(chip,state); }
             while (state.offset<file.size) {
                 const partBytes=Math.min(file.size-state.offset,chunkSize);
                 const end=state.offset+partBytes, fd=new FormData();
@@ -899,23 +932,20 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                 onProgress(state.offset);
             }
             if (!state.token) throw new Error('The server did not finish saving "'+file.name+'". Try again.');
-            uploadStates.delete(key);
+            uploadStates.delete(chip);
             return state.token;
         };
         const runChunkedSubmit = async () => {
             if (busy) return;
-            const jobs=[];
-            form.querySelectorAll('[data-cr-task]').forEach(task=>task.querySelectorAll('[data-cr-files]').forEach(input=>{
-                if (input.files.length) jobs.push({task,input,file:input.files[0]});
-            }));
-            if (!jobs.length) { form.submit(); return; }
+            const jobs = tasks().flatMap(task => Array.from(attachmentQueues.get(task), ([chip, file]) => ({task, chip, file})));
+            if (!jobs.length) { submitRequest(); return; }
             const total=jobs.reduce((sum,job)=>sum+job.file.size,0);
             let doneBytes=0;
-            busy=true; send.disabled=true; send.textContent='Uploading…';
+            busy=true; form.inert=true; send.disabled=true; send.textContent='Uploading…';
             progress.hidden=false; $p('[data-cr-progress-error]').hidden=true; $p('[data-cr-progress-actions]').hidden=true;
             try {
                 for (let index=0;index<jobs.length;index++) {
-                    const job=jobs[index], state=uploadStates.get(keyOf(job.input,job.file));
+                    const job=jobs[index], state=uploadStates.get(job.chip);
                     $p('[data-cr-progress-file]').textContent=(jobs.length>1?(index+1)+' of '+jobs.length+' · ':'')+job.file.name;
                     const update=sent=>{
                         const bytes=doneBytes+sent, percent=total?Math.floor(bytes/total*100):100;
@@ -924,29 +954,35 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                         $p('[data-cr-progress-size]').textContent=prettySize(bytes)+' / '+prettySize(total);
                     };
                     if (state) update(state.offset); else update(0);
-                    const token=await uploadFile(job.input,job.file,update);
-                    addReadyFile(job.task,job.input,job.file,token);
+                    const token=await uploadFile(job,update);
+                    addReadyFile(job,token);
                     doneBytes+=job.file.size;
                 }
                 $p('[data-cr-progress-file]').textContent='Saving your request…';
-                busy=false; form.submit();
+                busy=false; submitRequest();
             } catch (error) {
-                busy=false; send.disabled=false; send.textContent=tasks().length>1?'Send '+tasks().length+' requests →':'Send request →';
+                busy=false; form.inert=false; send.disabled=false; refresh();
                 $p('[data-cr-progress-error]').textContent=error.message||'Upload stopped. Check your connection and try again.';
                 $p('[data-cr-progress-error]').hidden=false; $p('[data-cr-progress-actions]').hidden=false;
             }
         };
-        form.addEventListener('submit',event=>{
-            if (!form.reportValidity()) return;
-            event.preventDefault(); runChunkedSubmit();
-        });
+        sendRequest = runChunkedSubmit;
         $p('[data-cr-progress-close]').addEventListener('click',()=>{progress.hidden=true;});
         $p('[data-cr-progress-retry]').addEventListener('click',()=>runChunkedSubmit());
         window.addEventListener('beforeunload',event=>{if(busy){event.preventDefault();event.returnValue='';}});
+    } else if (canQueueFiles) {
+        form.addEventListener('formdata', event => {
+            for (const task of tasks()) {
+                const field = task.querySelector('[data-cr-files]').name;
+                event.formData.delete(field);
+                for (const file of attachmentQueues.get(task).values()) event.formData.append(field, file);
+            }
+        });
     }
-    form.addEventListener('submit', () => {
-        const uploading = Array.from(form.querySelectorAll('[data-cr-files]')).some(i => i.files.length);
-        send.disabled = true; send.textContent = uploading ? 'Uploading…' : 'Sending…';
+    send.type = 'button';
+    form.addEventListener('submit', event => event.preventDefault());
+    send.addEventListener('click', () => {
+        if (form.reportValidity()) sendRequest();
     });
 })();
 </script>
