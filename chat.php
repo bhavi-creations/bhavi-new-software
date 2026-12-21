@@ -55,7 +55,7 @@ function chat_mark_read(int $conversationId,int $userId): void
  * One notification per conversation stays until the chat is opened; newer messages are added to it (the last 3 are
  * shown, one per line) and its time is updated, so the screen alert shows what was actually written.
  */
-function chat_notify(int $conversationId,array $sender,string $body,int $fileCount,bool $voice=false,array $mentionedIds=[],bool $mentionsOnly=false): void
+function chat_notify(int $conversationId,int $messageId,array $sender,string $body,int $fileCount,bool $voice=false,array $mentionedIds=[],bool $mentionsOnly=false): void
 {
     try {
         $room=one('SELECT conversation_type,title FROM chat_conversations WHERE id=?',[$conversationId]);
@@ -65,7 +65,9 @@ function chat_notify(int $conversationId,array $sender,string $body,int $fileCou
         if ($body!=='' && $fileCount) $line.=$voice?' 🎙️':' 📎';
         // In a group, each line says who wrote it, because the title only names the latest sender.
         if ($room['conversation_type']==='group') $line=$sender['full_name'].': '.$line;
-        foreach (rows('SELECT user_id FROM chat_participants WHERE conversation_id=? AND user_id<>?',[$conversationId,(int)$sender['id']]) as $member) {
+        foreach (rows('SELECT p.user_id FROM chat_participants p
+            LEFT JOIN chat_history_clears h ON h.conversation_id=p.conversation_id AND h.user_id=p.user_id
+            WHERE p.conversation_id=? AND p.user_id<>? AND COALESCE(h.through_message_id,0)<?',[$conversationId,(int)$sender['id'],$messageId]) as $member) {
             $mentioned=in_array((int)$member['user_id'],$mentionedIds,true);
             if ($mentionsOnly && !$mentioned) continue;
             $notificationLine=$mentioned?'Mentioned you · '.$line:$line;
@@ -107,18 +109,18 @@ function chat_room_state(array $conversation,int $userId): array
 function chat_conversation_rows(int $userId): array
 {
     $list=rows("SELECT c.id,c.conversation_type,c.title,c.created_at,
-        (SELECT MAX(m.id) FROM chat_messages m WHERE m.conversation_id=c.id) AS last_message_id,
-        (SELECT m.body FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_body,
-        (SELECT m.deleted_at IS NOT NULL FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_deleted,
-        (SELECT m.sender_id FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
-        (SELECT m.created_at FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_at,
-        EXISTS(SELECT 1 FROM chat_attachments a WHERE a.message_id=(SELECT MAX(m.id) FROM chat_messages m WHERE m.conversation_id=c.id) AND a.is_voice=1) AS last_voice,
+        latest.id AS last_message_id,latest.body AS last_body,latest.deleted_at IS NOT NULL AS last_deleted,
+        latest.sender_id AS last_sender,latest.created_at AS last_at,
+        EXISTS(SELECT 1 FROM chat_attachments a WHERE a.message_id=latest.id AND a.is_voice=1) AS last_voice,
         (SELECT GROUP_CONCAT(u.full_name ORDER BY u.full_name SEPARATOR ', ') FROM chat_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=c.id AND p.user_id<>?) AS other_members,
         (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id=c.id AND m.id>mine.last_read_message_id AND m.sender_id<>?) AS unread,
         (SELECT MAX(u.last_seen_at IS NOT NULL AND u.last_seen_at>=NOW()-INTERVAL ".CHAT_ONLINE_SECONDS." SECOND) FROM chat_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=c.id AND p.user_id<>?) AS other_online,
         (SELECT COUNT(*) FROM chat_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=c.id AND p.user_id<>? AND u.role='client') AS client_members
         FROM chat_conversations c JOIN chat_participants mine ON mine.conversation_id=c.id AND mine.user_id=?
-        ORDER BY COALESCE((SELECT MAX(m.created_at) FROM chat_messages m WHERE m.conversation_id=c.id),c.created_at) DESC,c.id DESC",[$userId,$userId,$userId,$userId,$userId]);
+        LEFT JOIN chat_history_clears h ON h.conversation_id=c.id AND h.user_id=mine.user_id
+        LEFT JOIN chat_messages latest ON latest.id=(SELECT MAX(m.id) FROM chat_messages m WHERE m.conversation_id=c.id)
+        WHERE h.through_message_id IS NULL OR latest.id>h.through_message_id
+        ORDER BY COALESCE(latest.created_at,c.created_at) DESC,c.id DESC",[$userId,$userId,$userId,$userId,$userId]);
     foreach ($list as &$row) {
         $isGroup=$row['conversation_type']==='group';
         $row['label']=($isGroup?($row['title']?:$row['other_members']):$row['other_members'])?:'Chat';
@@ -169,15 +171,16 @@ if (isset($_GET['messages'])) {
     $afterId=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
     $revision=filter_var($_GET['revision']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
     if (!$conversationId || $afterId===false || $revision===false) fail(400,'Invalid chat request.');
-    $conversation=one('SELECT c.id,c.conversation_type,c.message_revision FROM chat_conversations c JOIN chat_participants p ON p.conversation_id=c.id WHERE c.id=? AND p.user_id=?',[$conversationId,$user['id']]);
+    $conversation=chat_conversation_for_user($conversationId,(int)$user['id']);
     if (!$conversation) fail(403,'You are not a member of this chat.');
     if (($_GET['seen']??'')==='1') chat_mark_read($conversationId,(int)$user['id']);
     $group=$conversation['conversation_type']==='group';
     $state=chat_room_state($conversation,(int)$user['id']);
     $currentRevision=(int)$conversation['message_revision'];
-    $messages=chat_message_rows($conversationId,'AND m.id>?',[$afterId],'m.id');
+    $throughId=(int)$conversation['through_message_id'];
+    $messages=chat_message_rows($conversationId,$throughId,'AND m.id>?',[$afterId],'m.id');
     $updates=$currentRevision>$revision
-        ?chat_message_rows($conversationId,'AND m.change_revision>? AND m.change_revision<=? AND m.id<=?',[$revision,$currentRevision,$afterId],'m.change_revision')
+        ?chat_message_rows($conversationId,$throughId,'AND m.change_revision>? AND m.change_revision<=? AND m.id<=?',[$revision,$currentRevision,$afterId],'m.change_revision')
         :[];
     $nextRevision=count($updates)===100?(int)$updates[99]['change_revision']:$currentRevision;
     $changedMessages=array_merge($messages,$updates);
@@ -194,9 +197,9 @@ if (isset($_GET['messages'])) {
         ];
     };
     $payload=['messages'=>array_map($pack,$messages),'updates'=>array_map($pack,$updates),'revision'=>$nextRevision,
-        'mention_members'=>$group?chat_mention_members($conversationId,(int)$user['id']):[]];
+        'through_message_id'=>$conversation['through_message_id'],'mention_members'=>$group?chat_mention_members($conversationId,(int)$user['id']):[]];
     if (!isset($_GET['revision'])) {
-        $payload['deleted']=array_map('intval',array_column(rows('SELECT id FROM chat_messages WHERE conversation_id=? AND deleted_at>=NOW()-INTERVAL 1 DAY',[$conversationId]),'id'));
+        $payload['deleted']=array_map('intval',array_column(rows('SELECT id FROM chat_messages WHERE conversation_id=? AND id>? AND deleted_at>=NOW()-INTERVAL 1 DAY',[$conversationId,$throughId]),'id'));
     }
     chat_json($payload+$state);
 }
@@ -242,6 +245,22 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
             db()->commit();
             redirect('chat.php?id='.$conversationId);
+        }
+        if ($action==='delete_conversation') {
+            $conversationId=positive_id($_POST['conversation_id']??null);
+            $userId=(int)$user['id'];
+            if (($_POST['confirm_delete']??'')!=='me') throw new InvalidArgumentException('Confirm that you want to delete this chat for yourself.');
+            db()->beginTransaction();
+            chat_lock_conversation($conversationId,$userId);
+            // A zero cutoff hides an empty chat. Newer messages make the chat visible again.
+            $throughId=(int)one('SELECT MAX(id) AS last_id FROM chat_messages WHERE conversation_id=?',[$conversationId])['last_id'];
+            query('INSERT INTO chat_history_clears (conversation_id,user_id,through_message_id) VALUES (?,?,?)
+                ON DUPLICATE KEY UPDATE through_message_id=GREATEST(through_message_id,VALUES(through_message_id))',[$conversationId,$userId,$throughId]);
+            query('UPDATE chat_participants SET last_read_message_id=GREATEST(last_read_message_id,?) WHERE conversation_id=? AND user_id=?',[$throughId,$conversationId,$userId]);
+            query('DELETE FROM notifications WHERE recipient_id=? AND chat_conversation_id=?',[$userId,$conversationId]);
+            db()->commit();
+            flash('Chat deleted for you.');
+            redirect('chat.php?list=1');
         }
         if ($action==='remove_member') {
             // Admins, managers and the person who created the group can remove a member.
@@ -314,7 +333,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             if (!is_string($emoji) || ($emoji!=='' && !isset(CHAT_REACTIONS[$emoji]))) throw new InvalidArgumentException('Choose a valid reaction.');
             db()->beginTransaction();
             $conversation=chat_lock_conversation($conversationId,(int)$user['id']);
-            if (!one('SELECT id FROM chat_messages WHERE id=? AND conversation_id=? AND deleted_at IS NULL',[$messageId,$conversationId])) throw new InvalidArgumentException('This message is unavailable.');
+            if ($messageId<=$conversation['through_message_id'] || !one('SELECT id FROM chat_messages WHERE id=? AND conversation_id=? AND deleted_at IS NULL',[$messageId,$conversationId])) throw new InvalidArgumentException('This message is unavailable.');
             $previous=one('SELECT emoji FROM chat_message_reactions WHERE message_id=? AND user_id=?',[$messageId,$user['id']]);
             if ($emoji!==($previous['emoji']??'')) {
                 if ($emoji==='') query('DELETE FROM chat_message_reactions WHERE message_id=? AND user_id=?',[$messageId,$user['id']]);
@@ -334,10 +353,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $conversationId=(int)$message['conversation_id'];
             db()->beginTransaction();
             $conversation=chat_lock_conversation($conversationId,(int)$user['id']);
-            $message=one('SELECT body,mentions_json FROM chat_messages WHERE id=? AND deleted_at IS NULL FOR UPDATE',[$messageId]);
+            $message=one('SELECT body,mentions_json FROM chat_messages WHERE id=? AND id>? AND deleted_at IS NULL FOR UPDATE',[$messageId,$conversation['through_message_id']]);
             if (!$message) throw new InvalidArgumentException('This message has been deleted.');
             $revision=(int)$conversation['message_revision']+1;
-            $paths=[]; $newMentions=[]; $changed=true;
+            $removedFiles=[]; $newMentions=[]; $changed=true;
             if ($action==='edit_message') {
                 $body=text_input('body',5000,false);
                 if (isset($_POST['edit_version']) && hash('sha256',$message['body'])!==$_POST['edit_version']) {
@@ -353,15 +372,18 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     query('UPDATE chat_messages SET body=?,mentions_json=?,edited_at=NOW(),change_revision=? WHERE id=?',[$body,$mentions?json_encode($mentions):null,$revision,$messageId]);
                 }
             } else {
-                $paths=array_column(rows('SELECT storage_path FROM chat_attachments WHERE message_id=?',[$messageId]),'storage_path');
+                $removedFiles=rows('SELECT storage_path,is_voice FROM chat_attachments WHERE message_id=?',[$messageId]);
                 query('DELETE FROM chat_attachments WHERE message_id=?',[$messageId]);
                 query('DELETE FROM chat_message_reactions WHERE message_id=?',[$messageId]);
                 query("UPDATE chat_messages SET body='',mentions_json=NULL,deleted_at=NOW(),change_revision=? WHERE id=?",[$revision,$messageId]);
             }
             if ($changed) query('UPDATE chat_conversations SET message_revision=? WHERE id=?',[$revision,$conversationId]);
             db()->commit();
-            foreach ($paths as $path) { $absolute=__DIR__.'/'.$path; if (str_starts_with($path,'storage/chat/') && is_file($absolute)) @unlink($absolute); }
-            if ($newMentions) chat_notify($conversationId,$user,$body,0,false,$newMentions,true);
+            foreach ($removedFiles as $file) {
+                $path=chat_attachment_path($file);
+                if ($path) @unlink($path);
+            }
+            if ($newMentions) chat_notify($conversationId,$messageId,$user,$body,0,false,$newMentions,true);
             if (($_POST['ajax']??'')==='1') chat_json(['ok'=>true]);
             redirect('chat.php?id='.$conversationId.'#chat-latest');
         }
@@ -397,13 +419,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
             $replyId=($_POST['reply_to_message_id']??'')!==''?positive_id($_POST['reply_to_message_id']):null;
             if ($body==='' && !$files) throw new InvalidArgumentException('Write a message, record a voice note, or choose a file to send.');
-            // Must match download-chat-attachment.php, which serves files from <project>/storage/chat.
-            $directory=__DIR__.'/storage/chat';
-            if ($files && !is_dir($directory) && !mkdir($directory,0700,true) && !is_dir($directory)) throw new InvalidArgumentException('Unable to create secure chat file storage.');
-            if ($files && !is_writable($directory)) throw new InvalidArgumentException('Secure chat file storage is not writable by PHP.');
             db()->beginTransaction();
             $conversation=chat_lock_conversation($conversationId,(int)$user['id']);
-            if ($replyId && !one('SELECT id FROM chat_messages WHERE id=? AND conversation_id=? AND deleted_at IS NULL',[$replyId,$conversationId])) {
+            if ($replyId && ($replyId<=$conversation['through_message_id'] || !one('SELECT id FROM chat_messages WHERE id=? AND conversation_id=? AND deleted_at IS NULL',[$replyId,$conversationId]))) {
                 throw new InvalidArgumentException('The message you are replying to is unavailable.');
             }
             $members=$conversation['conversation_type']==='group'?chat_mention_members($conversationId,(int)$user['id']):[];
@@ -411,16 +429,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             query('INSERT INTO chat_messages (conversation_id,sender_id,body,reply_to_message_id,mentions_json) VALUES (?,?,?,?,?)',[$conversationId,$user['id'],$body,$replyId,$mentions?json_encode($mentions):null]);
             $messageId=(int)db()->lastInsertId();
             foreach ($files as $file) {
-                $relative='storage/chat/'.bin2hex(random_bytes(24)).'.bin';
-                $absolute=__DIR__.'/'.$relative;
-                if (!upload_move($file['tmp'],$absolute)) throw new InvalidArgumentException('A file could not be stored. Check available disk space and chat storage permissions.');
-                $storedFiles[]=$absolute;
+                $relative=chat_store_attachment($file);
+                $storedFiles[]=__DIR__.'/'.$relative;
                 query('INSERT INTO chat_attachments (message_id,original_file_name,storage_path,mime_type,file_size_bytes,uploaded_by,is_voice) VALUES (?,?,?,?,?,?,?)',[$messageId,$file['name'],$relative,$file['mime'],$file['size'],$user['id'],$file['is_voice']??0]);
             }
             query('UPDATE chat_participants SET last_read_message_id=GREATEST(last_read_message_id,?) WHERE conversation_id=? AND user_id=?',[$messageId,$conversationId,$user['id']]);
             query('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?',[$conversationId]);
             db()->commit();
-            chat_notify($conversationId,$user,$body,count($files),$voice,array_values($mentions));
+            chat_notify($conversationId,$messageId,$user,$body,count($files),$voice,array_values($mentions));
             if (($_POST['ajax']??'')==='1') chat_json(['ok'=>true]);
             redirect('chat.php?id='.$conversationId.'#chat-latest');
         }
@@ -434,20 +450,21 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 }
 
 $selectedId=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])?:0;
-$selected=$selectedId?one('SELECT c.* FROM chat_conversations c JOIN chat_participants p ON p.conversation_id=c.id WHERE c.id=? AND p.user_id=?',[$selectedId,$user['id']]):null;
+$selected=$selectedId?chat_conversation_for_user($selectedId,(int)$user['id']):null;
 if ($selectedId && !$selected) fail(404,'Chat not found.');
 if ($selected) chat_mark_read($selectedId,(int)$user['id']);
 $conversations=chat_conversation_rows((int)$user['id']);
-if (!$selected && $conversations) {
+if (!$selected && $conversations && !isset($_GET['list'])) {
     $selectedId=(int)$conversations[0]['id'];
-    $selected=one('SELECT * FROM chat_conversations WHERE id=?',[$selectedId]);
+    $selected=chat_conversation_for_user($selectedId,(int)$user['id']);
     chat_mark_read($selectedId,(int)$user['id']);
     $conversations[0]['unread']=0;
 }
-$messages=$selected?array_reverse(chat_message_rows($selectedId)):[];
+$throughId=(int)($selected['through_message_id']??0);
+$messages=$selected?array_reverse(chat_message_rows($selectedId,$throughId)):[];
 $focusId=filter_var($_GET['focus']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])?:0;
 if ($messages && $focusId && $focusId<(int)$messages[0]['id']) {
-    $messages=array_merge(chat_message_rows($selectedId,'AND m.id=?',[$focusId]),$messages);
+    $messages=array_merge(chat_message_rows($selectedId,$throughId,'AND m.id=?',[$focusId]),$messages);
 }
 $filesByMessage=chat_attachments_from_rows($messages);
 $reactionsByMessage=chat_reactions_from_rows($messages,(int)$user['id']);
@@ -466,7 +483,7 @@ if ($selected) {
     $memberNames=implode(', ',array_column($members,'full_name'));
     $roomTitle=$selected['conversation_type']==='group'?($selected['title']?:$memberNames):$memberNames;
     if ($selected['conversation_type']==='private' && $members) $roomProfile=$profileOf((int)$members[0]['id']);
-    $sharedFiles=rows('SELECT a.id,a.message_id,a.original_file_name,a.file_size_bytes,a.created_at FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id WHERE m.conversation_id=? ORDER BY a.id DESC LIMIT 12',[$selectedId]);
+    $sharedFiles=rows('SELECT a.id,a.message_id,a.original_file_name,a.file_size_bytes,a.created_at FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id WHERE m.conversation_id=? AND m.id>? ORDER BY a.id DESC LIMIT 12',[$selectedId,$throughId]);
     $roomState=chat_room_state($selected,(int)$user['id']);
     if ($isGroupRoom) $mentionMembers=chat_mention_members($selectedId,(int)$user['id']);
 }
@@ -501,7 +518,7 @@ page_start('Chat','chat.php'); error_message($error);
             <div class="tc-empty"><span class="tc-empty-icon"><?= icon('chat') ?></span><h3>Your conversation appears here</h3><p class="muted">Choose a chat on the left or start a new one.</p><button type="button" class="emp-btn emp-btn-gold" data-dialog="new-chat-dialog">＋ New chat</button></div>
         <?php else: ?>
             <header class="tc-room-head">
-                <a class="tc-back" href="chat.php" aria-label="Back to chats">‹</a>
+                <a class="tc-back" href="chat.php?list=1" aria-label="Back to chats">‹</a>
                 <span class="tc-avatar tc-avatar-lg<?= $selected['conversation_type']==='group'?' is-group':'' ?>"><?= $selected['conversation_type']==='group'?icon('people'):h($initials($roomTitle)) ?></span>
                 <div class="tc-room-title"><strong><?= h($roomTitle?:'Chat') ?></strong><small><span class="tc-presence<?= $roomState['online']?' is-online':'' ?>" data-tc-presence><?= h($roomState['presence']) ?></span><?php foreach ($roomSub as $part): ?> · <?= h($part) ?><?php endforeach; ?></small></div>
                 <label class="tc-msg-search" data-tc-msg-search-wrap hidden><span class="sr-only">Search messages</span><input type="search" placeholder="Search in chat…" data-tc-msg-search></label>
@@ -529,11 +546,12 @@ page_start('Chat','chat.php'); error_message($error);
                     <button type="button" class="tc-tool" data-tc-voice-discard>Discard</button>
                 </div>
                 <div class="tc-compose-row">
-                    <label class="tc-attach" for="chat-files" title="Attach files" aria-label="Attach files"><?= icon('paperclip') ?></label><input id="chat-files" name="files[]" type="file" multiple hidden>
+                    <input id="chat-files" name="files[]" type="file" multiple hidden>
                     <div class="tc-compose-tools">
-                        <button type="button" class="tc-tool" data-tc-emoji aria-expanded="false" aria-controls="chat-emojis" title="Add emoji" aria-label="Add emoji" hidden>☺</button>
+                        <label class="tc-tool tc-attach" for="chat-files" title="Attach files" aria-label="Attach files"><?= icon('paperclip') ?></label>
+                        <button type="button" class="tc-tool" data-tc-emoji aria-expanded="false" aria-controls="chat-emojis" title="Add emoji" aria-label="Add emoji" hidden><?= icon('smile') ?></button>
                         <?php if ($isGroupRoom): ?><button type="button" class="tc-tool" data-tc-mention aria-expanded="false" aria-controls="chat-mentions" title="Mention group member" aria-label="Mention group member" hidden>@</button><?php endif; ?>
-                        <button type="button" class="tc-tool" data-tc-voice title="Record voice note" aria-label="Record voice note" hidden>🎙</button>
+                        <button type="button" class="tc-tool" data-tc-voice title="Record voice note" aria-label="Record voice note" hidden><?= icon('mic') ?></button>
                     </div>
                     <div class="tc-compose-popover tc-emoji-picker" id="chat-emojis" aria-label="Choose an emoji" hidden></div>
                     <?php if ($isGroupRoom): ?><div class="tc-compose-popover tc-mention-picker" id="chat-mentions" aria-label="Group members" hidden></div><?php endif; ?>
@@ -552,6 +570,13 @@ page_start('Chat','chat.php'); error_message($error);
             <span class="tc-avatar tc-avatar-xl"><?= h($initials($roomProfile['full_name'])) ?></span>
             <h3 class="tc-info-name"><?= h($roomProfile['full_name']) ?></h3>
             <p class="tc-info-sub"><?= h(implode(' · ',array_filter([$roomProfile['role']==='client'?'Client':($roomProfile['designation']?:role_label($roomProfile['role'])),$roomProfile['department_name'],($roomProfile['deleted_at'] || str_starts_with((string)$roomProfile['username'],'!deleted'))?'Former employee':'@'.$roomProfile['username']]))) ?></p>
+        <?php else: ?>
+            <span class="tc-avatar tc-avatar-xl is-group"><?= icon('people') ?></span>
+            <h3 class="tc-info-name"><?= h($roomTitle) ?></h3>
+            <p class="tc-info-sub">Group · <?= count($members)+1 ?> members</p>
+        <?php endif; ?>
+        <button type="button" class="tc-action tc-delete-chat" data-dialog="delete-chat-dialog" aria-haspopup="dialog"><?= icon('delete') ?> Delete chat</button>
+        <?php if ($roomProfile): ?>
             <?php if ($isStaff && $roomProfile['role']==='client' && $roomProfile['client_id']): ?>
                 <p class="tc-info-label">Quick actions</p>
                 <a class="tc-action" href="client-profile.php?id=<?= (int)$roomProfile['client_id'] ?>">View client profile</a>
@@ -563,9 +588,6 @@ page_start('Chat','chat.php'); error_message($error);
                 <a class="tc-action" href="manager-assigned-status.php?employee=<?= (int)$roomProfile['id'] ?>">View their tasks</a>
             <?php endif; ?>
         <?php else: ?>
-            <span class="tc-avatar tc-avatar-xl is-group"><?= icon('people') ?></span>
-            <h3 class="tc-info-name"><?= h($roomTitle) ?></h3>
-            <p class="tc-info-sub">Group · <?= count($members)+1 ?> members</p>
             <p class="tc-info-label">Members</p>
             <div class="tc-members"><span class="tc-member"><span class="tc-avatar tc-avatar-xs"><?= h($initials($user['full_name'])) ?></span><?= h($user['full_name']) ?> <small>(you)</small></span><?php $canManageGroup=$isStaff || (int)($selected['created_by']??0)===(int)$user['id']; foreach ($members as $member): ?><span class="tc-member"><span class="tc-avatar tc-avatar-xs"><?= h($initials($member['full_name'])) ?></span><span class="tc-member-name"><?= h($member['full_name']) ?><?php if ($member['role']==='client'): ?> <em class="tc-kind is-client">Client</em><?php endif; ?></span><?php if ($canManageGroup): ?><form method="post" class="tc-remove-member" onsubmit="return confirm('Remove <?= h(addslashes($member['full_name'])) ?> from this group? They will no longer see its messages.')"><?= csrf_field() ?><input type="hidden" name="action" value="remove_member"><input type="hidden" name="conversation_id" value="<?= (int)$selectedId ?>"><input type="hidden" name="user_id" value="<?= (int)$member['id'] ?>"><button type="submit" title="Remove from group" aria-label="Remove <?= h($member['full_name']) ?> from group">×</button></form><?php endif; ?></span><?php endforeach; ?></div>
             <?php $memberIds=array_map(static fn($m)=>(int)$m['id'],$members); $addable=$isClientUser?[]:array_values(array_filter($people,static fn($p)=>!in_array((int)$p['id'],$memberIds,true))); if ($addable): ?><button type="button" class="tc-add-members" data-dialog="add-members-dialog"><?= icon('plus') ?> Add people to group</button><?php endif; ?>
@@ -577,6 +599,18 @@ page_start('Chat','chat.php'); error_message($error);
     <?php endif; ?>
 </div>
 </div>
+
+<?php if ($selected): ?>
+<dialog id="delete-chat-dialog" class="detail-dialog tc-dialog" aria-labelledby="delete-chat-title" aria-describedby="delete-chat-description">
+    <div class="dialog-heading"><h2 id="delete-chat-title">Delete chat?</h2><button type="button" data-close-dialog aria-label="Close">×</button></div>
+    <p id="delete-chat-description">Your history with <strong><?= h($roomTitle?:'this chat') ?></strong>, including all messages, files and voice notes, will be removed from your account. <?= $isGroupRoom?'You’ll stay in the group. Other members keep their history.':'The other person keeps their history.' ?> You can’t undo this.</p>
+    <form method="post" class="tc-delete-actions">
+        <?= csrf_field() ?><input type="hidden" name="action" value="delete_conversation"><input type="hidden" name="conversation_id" value="<?= (int)$selectedId ?>">
+        <button type="button" class="button" data-close-dialog autofocus>Cancel</button>
+        <button type="submit" class="button danger" name="confirm_delete" value="me">Delete for me</button>
+    </form>
+</dialog>
+<?php endif; ?>
 
 <?php if ($selected && $selected['conversation_type']==='group' && !empty($addable)): ?>
 <dialog id="add-members-dialog" class="detail-dialog tc-dialog">
@@ -722,17 +756,21 @@ import { initChatComposer } from './assets/js/chat-composer.js?v=<?= filemtime(_
         try{
             const response=await fetch('chat.php?conversations=1',{credentials:'same-origin',cache:'no-store'});if(!response.ok)return;
             const payload=await response.json();
+            const visibleIds=new Set(payload.conversations.map(c=>String(c.id)));
+            list.querySelectorAll('.tc-item').forEach(item=>{if(!visibleIds.has(item.dataset.chatId))item.remove();});
             payload.conversations.forEach((c,index)=>{
                 let item=list.querySelector(`[data-chat-id="${c.id}"]`);if(!item)item=buildItem(c);
                 const active=Number(c.id)===selectedId,unread=active?0:Number(c.unread)||0;
                 item.querySelector('[data-tc-preview]').textContent=c.preview;
                 item.querySelector('[data-tc-when]').textContent=c.when||'';
                 const badge=item.querySelector('[data-tc-unread]');badge.hidden=!unread;badge.textContent=unread>99?'99+':unread;
+                item.classList.toggle('active',active);
                 item.classList.toggle('has-unread',unread>0);
                 item.querySelector('[data-tc-dot]').hidden=!c.online;
                 const items=list.querySelectorAll('.tc-item');if(items[index]!==item)list.insertBefore(item,items[index]||null);
             });
             if(payload.conversations.length)list.querySelector('.tc-none')?.remove();
+            else if(!list.querySelector('.tc-none'))list.append(el('p','muted tc-none','Start a new chat to begin.'));
             filterList();
         }catch(_){}
     }
@@ -748,6 +786,7 @@ import { initChatComposer } from './assets/js/chat-composer.js?v=<?= filemtime(_
     if(!room||!box)return;
     const form=document.querySelector('[data-chat-compose]');
     const chatUrl='chat.php?id='+selectedId;
+    const clearedThrough=<?= json_encode($selected['through_message_id']??null) ?>;
     const latest=document.getElementById('chat-latest'),presence=document.querySelector('[data-tc-presence]');
     const shared=document.querySelector('[data-tc-shared]'),noShared=document.querySelector('[data-tc-nofiles]');
     const reactionOptions=<?= json_encode(CHAT_REACTIONS,JSON_UNESCAPED_UNICODE|JSON_HEX_TAG) ?>;
@@ -944,6 +983,7 @@ import { initChatComposer } from './assets/js/chat-composer.js?v=<?= filemtime(_
             const response=await fetch(chatUrl+'&messages=1&after='+lastId+'&revision='+revision+'&seen='+seen,{credentials:'same-origin',cache:'no-store'});
             if(!response.ok)return;
             const payload=await response.json();
+            if(payload.through_message_id!==clearedThrough){location.replace('chat.php?list=1');return;}
             payload.messages.forEach(message=>renderMessage(message));
             payload.updates.forEach(message=>renderMessage(message,true));
             revision=payload.revision;

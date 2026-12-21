@@ -1,13 +1,15 @@
 <?php
 require_once __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/chat-messages.php';
 $user=require_roles(['admin','manager','employee','client']);
 $attachmentId=positive_id($_GET['id']??null);
-$attachment=one('SELECT a.*,m.conversation_id FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id JOIN chat_participants p ON p.conversation_id=m.conversation_id AND p.user_id=? WHERE a.id=? AND m.deleted_at IS NULL',[$user['id'],$attachmentId]);
+$attachment=one('SELECT a.*,m.conversation_id FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id
+    JOIN chat_participants p ON p.conversation_id=m.conversation_id AND p.user_id=?
+    LEFT JOIN chat_history_clears h ON h.conversation_id=p.conversation_id AND h.user_id=p.user_id
+    WHERE a.id=? AND m.deleted_at IS NULL AND m.id>COALESCE(h.through_message_id,0)',[$user['id'],$attachmentId]);
 if (!$attachment) fail(404,'Chat attachment not found.');
-$root=realpath(__DIR__.'/storage/chat');
-$path=realpath(__DIR__.'/'.$attachment['storage_path']);
-$prefix=$root?rtrim($root,DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR:'';
-if (!$root || !$path || !is_file($path) || !is_readable($path) || strncmp($path,$prefix,strlen($prefix))!==0) fail(404,'Chat attachment is unavailable.');
+$path=chat_attachment_path($attachment);
+if (!$path || !is_readable($path)) fail(404,'Chat attachment is unavailable.');
 $filename=basename((string)$attachment['original_file_name']);
 $inline=($_GET['play']??'')==='1' && (int)$attachment['is_voice']===1 && in_array($attachment['mime_type'],['audio/webm','audio/ogg','audio/mp4'],true);
 session_write_close();

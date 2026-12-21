@@ -35,7 +35,7 @@ try {
     $pdo->prepare("INSERT INTO users (full_name,username,password_hash,role,must_change_password) VALUES ('Boss MD','md',?,'admin',0),('Ravi Kumar','ravi',?,'employee',0),('Kiran Foods','kiran',?,'client',0)")->execute([$hash, $hash, $hash]);
     $md = (int) val("SELECT id FROM users WHERE username='md'"); $ravi = (int) val("SELECT id FROM users WHERE username='ravi'"); $kiran = (int) val("SELECT id FROM users WHERE username='kiran'");
     $dept = (int) val('SELECT id FROM departments ORDER BY id LIMIT 1');
-    $pdo->prepare("INSERT INTO employee_profiles (user_id,department_id,designation) VALUES (?,?,'Designer')")->execute([$ravi, $dept]);
+    $pdo->prepare("INSERT INTO employee_profiles (user_id,department_id,designation,joining_date) VALUES (?,?,'Designer',CURDATE())")->execute([$ravi, $dept]);
     $pdo->prepare("INSERT INTO clients (client_name,website_url,logo_path,is_active,created_by,user_id,package,payment_total,client_type,whatsapp,contact_person) VALUES ('Kiran Foods','','',1,?,?,'200000',200000,'premium','9876543210','Kiran')")->execute([$md, $kiran]);
     $kc = (int) val("SELECT id FROM clients WHERE client_name='Kiran Foods'");
     $pdo->prepare("INSERT INTO users (full_name,username,password_hash,role,must_change_password) VALUES ('Mona Manager','mona',?,'manager',0)")->execute([$hash]);
@@ -299,8 +299,7 @@ try {
     $nId = (int) val('SELECT id FROM notifications WHERE recipient_id=? AND chat_conversation_id=? AND read_at IS NULL', [$md, $clientRoom]);
     ok($nId > 0 && val('SELECT title FROM notifications WHERE id=?', [$nId]) === '💬 Kiran Foods' && val('SELECT message FROM notifications WHERE id=?', [$nId]) === 'Thanks sir', 'MD gets a notification with the sender and the message');
     $client->post('chat.php?id=' . $clientRoom, ['action' => 'send_message', 'conversation_id' => (string) $clientRoom, 'body' => 'One more thing']);
-    ok((int) val('SELECT COUNT(*) FROM notifications WHERE recipient_id=? AND chat_conversation_id=? AND read_at IS NULL', [$md, $clientRoom]) === 1 && val('SELECT message FROM notifications WHERE id=?', [$nId]) === "Thanks sir
-One more thing", 'one notification per chat, showing the latest messages');
+    ok((int) val('SELECT COUNT(*) FROM notifications WHERE recipient_id=? AND chat_conversation_id=? AND read_at IS NULL', [$md, $clientRoom]) === 1 && str_replace("\r", '', val('SELECT message FROM notifications WHERE id=?', [$nId])) === "Thanks sir\nOne more thing", 'one notification per chat, showing the latest messages');
     $poll = json_decode($admin->req('notifications-poll.php?after=0')['body'], true);
     ok($poll['ok'] && $poll['chat_unread'] === 2 && $poll['unread'] >= 1 && str_contains(json_encode($poll['items'], JSON_UNESCAPED_UNICODE), '💬 Kiran Foods') && str_contains(json_encode($poll['items'], JSON_UNESCAPED_UNICODE), 'One more thing'), 'live poll gives chat unread count and the popup item');
     $dashMd = $admin->req('admin-dashboard.php');
@@ -325,6 +324,29 @@ One more thing", 'one notification per chat, showing the latest messages');
     ok(str_contains($r['body'], 'unavailable'), 'employee cannot start a private chat with a client');
     $cg = $client->req('chat.php?id=' . $group);
     ok(str_contains($cg['body'], 'Kiran project'), 'client sees the group');
+
+    echo "Delete chat for me\n";
+    $deleteChat = ['action' => 'delete_conversation', 'confirm_delete' => 'me'];
+    $idsFor = static fn(B $person) => array_map('intval', array_column(json_decode($person->req('chat.php?conversations=1')['body'], true)['conversations'], 'id'));
+    $denied = $emp->post('chat.php', $deleteChat + ['conversation_id' => $clientRoom, 'ajax' => '1']);
+    ok($denied['status'] === 400, 'only a participant can delete a chat');
+    foreach ([$clientRoom, $group] as $roomId) {
+        $admin->post('chat.php', ['action' => 'send_message', 'conversation_id' => $roomId, 'body' => 'Previous chat history']);
+        $oldId = (int) val('SELECT MAX(id) FROM chat_messages WHERE conversation_id=?', [$roomId]);
+        $result = $client->post('chat.php', $deleteChat + ['conversation_id' => $roomId]);
+        ok($result['status'] === 303 && !in_array($roomId, $idsFor($client), true) && in_array($roomId, $idsFor($admin), true), 'delete removes the chat only from this user’s list');
+        ok(!(int) val('SELECT COUNT(*) FROM notifications WHERE recipient_id=? AND chat_conversation_id=?', [$kiran, $roomId]), 'old chat notifications are removed for this user');
+        $admin->post('chat.php', ['action' => 'send_message', 'conversation_id' => $roomId, 'reply_to_message_id' => $oldId, 'body' => 'New message after deletion']);
+        $visible = $client->req('chat.php?id=' . $roomId . '&focus=' . $oldId)['body'];
+        $poll = json_decode($client->req('chat.php?id=' . $roomId . '&messages=1&after=0')['body'], true);
+        ok(in_array($roomId, $idsFor($client), true) && str_contains($visible, 'New message after deletion') && !str_contains($visible, 'Previous chat history'), 'a new message restores the chat without old messages or quoted text');
+        ok(count($poll['messages']) === 1 && $poll['messages'][0]['reply_body'] === null && str_contains($admin->req('chat.php?id=' . $roomId)['body'], 'Previous chat history'), 'polling respects deletion and other members retain history');
+        $admin->post('chat.php', ['action' => 'delete_message', 'message_id' => $poll['messages'][0]['id']]);
+        foreach ([$admin, $client] as $viewer) {
+            $afterDelete = $viewer->req('chat.php?id=' . $roomId)['body'];
+            ok(str_contains($afterDelete, 'This message was deleted') && !str_contains($afterDelete, 'New message after deletion'), 'deleting a single sent message still applies to everyone');
+        }
+    }
 
     echo "Request work: one file per box\n";
     $rw = $client->req('client-reuirement.php');

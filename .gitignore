@@ -23,5 +23,9 @@
 /uploads/video/*
 !/uploads/video/.htaccess
 
+!/uploads/voice/
+/uploads/voice/*
+!/uploads/voice/.htaccess
+
 # Uploaded task files (videos etc.) must never go to git
 /includes/uploads/

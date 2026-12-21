@@ -1,6 +1,8 @@
 <?php
 
 const CHAT_VOICE_MAX_BYTES = 10 * 1024 * 1024;
+const CHAT_VOICE_DIR = 'uploads/voice';
+const CHAT_FILE_DIR = 'storage/chat';
 const CHAT_REACTIONS = ['👍'=>'Thumbs up','❤️'=>'Heart','😂'=>'Laugh','😮'=>'Surprised','🙏'=>'Thanks','🎉'=>'Celebrate','✅'=>'Done'];
 
 function chat_reactions_from_rows(array $messages, int $userId): array
@@ -33,16 +35,58 @@ function chat_voice_upload(array $upload): array
         'audio/mp4', 'audio/x-m4a', 'video/mp4' => ['audio/mp4', 'm4a'],
         default => throw new InvalidArgumentException('This recording format is unsupported.'),
     };
-    return ['tmp' => $path, 'size' => $size, 'name' => 'Voice note.'.$ext, 'mime' => $mime, 'is_voice' => 1];
+    return ['tmp' => $path, 'size' => $size, 'name' => 'Voice note.'.$ext, 'mime' => $mime, 'is_voice' => 1, 'extension' => $ext];
+}
+
+function chat_store_attachment(array $file): string
+{
+    $voice = !empty($file['is_voice']);
+    $folder = $voice ? CHAT_VOICE_DIR : CHAT_FILE_DIR;
+    $directory = dirname(__DIR__).'/'.$folder;
+    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+        throw new InvalidArgumentException('Unable to create '.$folder.' for chat uploads.');
+    }
+    if (!is_writable($directory)) throw new InvalidArgumentException('PHP cannot write to '.$folder.'.');
+    if ($voice && !is_file($directory.'/.htaccess') && @file_put_contents($directory.'/.htaccess', "Require all denied\n") === false) {
+        throw new InvalidArgumentException('Unable to protect the voice note folder.');
+    }
+    $relative = $folder.'/'.bin2hex(random_bytes(24)).'.'.($voice ? $file['extension'] : 'bin');
+    if (!upload_move($file['tmp'], dirname(__DIR__).'/'.$relative)) {
+        throw new InvalidArgumentException('A file could not be stored. Check available disk space and chat storage permissions.');
+    }
+    return $relative;
+}
+
+function chat_attachment_path(array $attachment): ?string
+{
+    // Older voice notes are stored alongside ordinary chat files.
+    $relative = $attachment['storage_path'];
+    $folder = dirname($relative);
+    if ($folder !== CHAT_FILE_DIR && !($folder === CHAT_VOICE_DIR && (int)$attachment['is_voice'] === 1)) return null;
+    $root = realpath(dirname(__DIR__).'/'.$folder);
+    $path = realpath(dirname(__DIR__).'/'.$relative);
+    return $root && $path && dirname($path) === $root && is_file($path) ? $path : null;
+}
+
+function chat_conversation_for_user(int $conversationId, int $userId): ?array
+{
+    return one('SELECT c.*,h.through_message_id FROM chat_conversations c
+        JOIN chat_participants p ON p.conversation_id=c.id
+        LEFT JOIN chat_history_clears h ON h.conversation_id=c.id AND h.user_id=p.user_id
+        WHERE c.id=? AND p.user_id=?', [$conversationId, $userId]);
 }
 
 function chat_lock_conversation(int $conversationId, int $userId): array
 {
     // Lock the room before participant or message writes to serialize changes and revision allocation.
     $room = one('SELECT id,conversation_type,message_revision FROM chat_conversations WHERE id=? FOR UPDATE', [$conversationId]);
-    if (!$room || !one('SELECT user_id FROM chat_participants WHERE conversation_id=? AND user_id=? FOR UPDATE', [$conversationId, $userId])) {
+    $participant = one('SELECT p.user_id,COALESCE(h.through_message_id,0) AS through_message_id FROM chat_participants p
+        LEFT JOIN chat_history_clears h ON h.conversation_id=p.conversation_id AND h.user_id=p.user_id
+        WHERE p.conversation_id=? AND p.user_id=? FOR UPDATE', [$conversationId, $userId]);
+    if (!$room || !$participant) {
         throw new InvalidArgumentException('You are not a member of this chat.');
     }
+    $room['through_message_id'] = (int)$participant['through_message_id'];
     return $room;
 }
 
@@ -102,16 +146,16 @@ function chat_linkify(string $body, array $mentions, int $userId): string
     return $out.h(substr($body, $last));
 }
 
-function chat_message_rows(int $conversationId, string $filter = '', array $params = [], string $order = 'm.id DESC'): array
+function chat_message_rows(int $conversationId, int $throughId, string $filter = '', array $params = [], string $order = 'm.id DESC'): array
 {
     return rows("SELECT m.id,m.conversation_id,m.sender_id,u.full_name AS sender_name,m.body,m.created_at,
         m.deleted_at IS NOT NULL AS is_deleted,m.edited_at,m.change_revision,m.mentions_json,m.reply_to_message_id,
         r.id AS reply_id,r.body AS reply_body,r.deleted_at IS NOT NULL AS reply_deleted,ru.full_name AS reply_sender,
         EXISTS(SELECT 1 FROM chat_attachments a WHERE a.message_id=r.id AND a.is_voice=1) AS reply_voice
         FROM chat_messages m JOIN users u ON u.id=m.sender_id
-        LEFT JOIN chat_messages r ON r.id=m.reply_to_message_id AND r.conversation_id=m.conversation_id
+        LEFT JOIN chat_messages r ON r.id=m.reply_to_message_id AND r.conversation_id=m.conversation_id AND r.id>?
         LEFT JOIN users ru ON ru.id=r.sender_id
-        WHERE m.conversation_id=? $filter ORDER BY $order LIMIT 100", [$conversationId, ...$params]);
+        WHERE m.conversation_id=? AND m.id>? $filter ORDER BY $order LIMIT 100", [$throughId, $conversationId, $throughId, ...$params]);
 }
 
 function chat_message_excerpt(?string $body, bool $deleted, bool $voice): string

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 94;
+const PORTAL_SCHEMA_VERSION = 95;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1322,6 +1322,16 @@ function portal_install(PDO $pdo, string $database): void
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB");
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (94)');
+        // Keep the user's history cutoff even if they leave a group and are added back.
+        $pdo->exec("CREATE TABLE IF NOT EXISTS chat_history_clears (
+            conversation_id BIGINT UNSIGNED NOT NULL,
+            user_id BIGINT UNSIGNED NOT NULL,
+            through_message_id BIGINT UNSIGNED NOT NULL,
+            PRIMARY KEY (conversation_id,user_id),
+            FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (95)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

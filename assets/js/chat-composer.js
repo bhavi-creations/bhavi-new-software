@@ -57,7 +57,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
         textarea.readOnly = sending;
         textarea.placeholder = edit ? 'Edit your message…' : 'Write a message…';
         files.disabled = Boolean(edit);
-        send.disabled = sending || capturing;
+        send.disabled = sending || requestingMic;
         send.setAttribute('aria-label', edit ? 'Save edit' : 'Send');
         send.innerHTML = edit ? 'Save' : sendIcon;
         mentionButton?.toggleAttribute('hidden', members.length === 0);
@@ -309,18 +309,26 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (sending || requestingMic || recorder || (!edit && !textarea.value.trim() && !files.files.length && !recorded)) return;
-        if (!edit && recorded && files.files.length >= 20) {
+        if (sending || requestingMic || (recorder && discardRecording)) return;
+        if (!edit && !textarea.value.trim() && !files.files.length && !recorded && !recorder) return;
+        if (!edit && (recorded || recorder) && files.files.length >= 20) {
             showStatus('Attach up to 20 items, including the voice note.', true);
             return;
         }
         sending = true;
         closePickers();
         renderComposer();
-        const hasFiles = !edit && (files.files.length || recorded);
         let pieced;
         let saved = false;
         try {
+            if (recorder) {
+                // The final dataavailable event and the preview handler run before this listener.
+                const stopped = new Promise(resolve => recorder.addEventListener('stop', resolve, { once: true }));
+                endRecording();
+                await stopped;
+                if (!recorded) return;
+            }
+            const hasFiles = !edit && (files.files.length > 0 || Boolean(recorded));
             progress.hidden = !hasFiles;
             progress.value = 0;
             showStatus(hasFiles ? 'Uploading…' : '');
@@ -339,7 +347,8 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
                 data.set('message_id', edit.id);
                 data.set('edit_version', edit.version);
             } else if (recorded) {
-                data.append('voice', recorded, 'voice-note');
+                const extension = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg' }[recorded.type.split(';')[0]];
+                data.append('voice', recorded, extension ? 'voice-note.' + extension : 'voice-note');
             }
             await new Promise((resolve, reject) => {
                 const xhr = new XMLHttpRequest();

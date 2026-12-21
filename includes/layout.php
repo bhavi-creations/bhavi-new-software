@@ -45,6 +45,8 @@ function icon(string $name): string
         'more' => '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
         'kebab' => '<circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/>',
         'paperclip' => '<path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
+        'smile' => '<circle cx="12" cy="12" r="10"/><path d="M8.5 9h.01M15.5 9h.01M8 14a5 5 0 0 0 8 0"/>',
+        'mic' => '<rect x="8.5" y="2" width="7" height="13" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22M9 22h6"/>',
         'send' => '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/>',
         'plus' => '<path d="M12 5v14M5 12h14"/>',
         'check' => '<path d="m5 12.5 4.5 4.5L19 7"/>',

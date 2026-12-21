@@ -65,6 +65,7 @@ TRUNCATE TABLE client_references;
 
 -- Chat, notifications, wishes
 TRUNCATE TABLE chat_attachments;
+TRUNCATE TABLE chat_history_clears;
 TRUNCATE TABLE chat_message_reactions;
 TRUNCATE TABLE chat_messages;
 TRUNCATE TABLE chat_participants;
