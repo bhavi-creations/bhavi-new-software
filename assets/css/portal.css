@@ -2802,7 +2802,12 @@ body.sidebar-open:after{position:fixed;inset:0;z-index:9;background:#0b1a3366;co
 .tc-action:hover{border-color:#9db8e0;background:#f5f8ff}
 .tc-delete-chat{display:flex;align-items:center;justify-content:center;gap:7px;background:#fff;border-color:#f0cdca;color:#b42318;font-family:inherit;cursor:pointer}
 .tc-delete-chat:hover{border-color:#e5a59e;background:#fff5f4}
-#delete-chat-description{margin:0 0 20px;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#delete-chat-description,#chat-mic-message{margin:0 0 20px;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#chat-mic-dialog [hidden]{display:none}
+#chat-mic-dialog small{display:block;margin-top:12px;color:#5b6b82;line-height:1.5}
+.tc-mic-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.tc-mic-actions .button{margin:0}
+.tc-mic-actions microphone{font-size:14px;font-weight:600;color:#fff;background:#103d83;border:1px solid #103d83;border-radius:10px;padding:10px 16px}
 .tc-delete-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 .tc-nofiles{padding:14px;border:1px dashed #c2d5f0;border-radius:11px;color:var(--emp-muted);font-size:12px}
 .tc-shared{display:grid;gap:6px}

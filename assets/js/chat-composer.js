@@ -31,10 +31,17 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
     const voicePreview = voiceDraft.querySelector('audio');
     const stopVoice = voiceDraft.querySelector('[data-tc-voice-stop]');
     const discardVoice = voiceDraft.querySelector('[data-tc-voice-discard]');
+    const micDialog = document.getElementById('chat-mic-dialog');
+    const micMessage = micDialog.querySelector('#chat-mic-message');
+    const micAccess = micDialog.querySelector('[data-tc-mic-access]');
+    const nativeMic = micAccess.querySelector('microphone');
+    const retryMic = micDialog.querySelector('[data-tc-mic-retry]');
+    const openChat = micDialog.querySelector('[data-tc-open-chat]');
+    const savedRecording = micDialog.querySelector('[data-tc-recording]');
 
     let reply = null, edit = null, sending = false;
     let activeMention = -1, mentionStart = 0;
-    let recorder = null, requestingMic = false, discardRecording = false;
+    let recorder = null, micRequest = null, discardRecording = false;
     let recorded = null, previewUrl = '', clockInterval, stopTimer;
 
     function showStatus(message = '', error = false) {
@@ -48,7 +55,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
     }
 
     function renderComposer() {
-        const capturing = requestingMic || Boolean(recorder);
+        const capturing = Boolean(micRequest || recorder);
         context.hidden = !edit && !reply;
         contextTitle.textContent = edit ? 'Edit message' : reply ? 'Replying to ' + reply.sender : '';
         contextText.textContent = edit ? edit.excerpt : reply?.excerpt || '';
@@ -57,7 +64,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
         textarea.readOnly = sending;
         textarea.placeholder = edit ? 'Edit your message…' : 'Write a message…';
         files.disabled = Boolean(edit);
-        send.disabled = sending || requestingMic;
+        send.disabled = sending || Boolean(micRequest);
         send.setAttribute('aria-label', edit ? 'Save edit' : 'Send');
         send.innerHTML = edit ? 'Save' : sendIcon;
         mentionButton?.toggleAttribute('hidden', members.length === 0);
@@ -195,7 +202,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
 
     messages.addEventListener('click', event => {
         const action = event.target.closest('[data-tc-reply],[data-tc-edit]');
-        if (!action || sending || requestingMic || recorder) return;
+        if (!action || sending || micRequest || recorder) return;
         const item = action.closest('[data-message-id]');
         if (action.hasAttribute('data-tc-edit')) {
             if (edit?.id === item.dataset.messageId) { textarea.focus(); return; }
@@ -229,28 +236,72 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
         previewUrl = '';
     }
 
+    function previewVoice(audio) {
+        if (!audio.size || audio.size > maxVoiceBytes) {
+            showStatus(audio.size ? 'Choose a shorter recording. The limit is 10 MB.' : 'No audio was recorded. Try again.', true);
+            return;
+        }
+        recorded = audio;
+        previewUrl = URL.createObjectURL(audio);
+        voicePreview.src = previewUrl;
+        voiceClock.textContent = 'Voice note';
+        showStatus();
+    }
+
     function endRecording() {
         if (recorder?.state === 'recording') recorder.stop();
         stopVoice.disabled = true;
     }
 
-    voiceButton.hidden = false;
-    voiceButton.addEventListener('click', async () => {
-        closePickers();
-        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-            showStatus('Voice recording needs a supported browser on HTTPS or localhost.', true);
+    function showMicHelp(reason, useNative = true) {
+        const permission = reason === 'NotAllowedError' || reason === 'SecurityError';
+        const blocked = reason === 'policy' || reason === 'insecure' || reason === 'unsupported';
+        openChat.hidden = window.self === window.top || !(blocked || permission);
+        micAccess.hidden = !permission || !useNative || !('ontrack' in nativeMic);
+        retryMic.hidden = blocked || !micAccess.hidden;
+        if (reason === 'insecure') {
+            micMessage.textContent = 'Open this chat over HTTPS or on localhost to use your microphone.';
+        } else if (reason === 'policy') {
+            micMessage.textContent = openChat.hidden ? 'The site’s permissions policy blocks recording. Ask the site administrator to enable microphone access.' : 'This page cannot use the microphone inside the current window. Open the chat in a new tab.';
+        } else if (reason === 'unsupported') {
+            micMessage.textContent = 'This browser cannot record voice notes. Open the chat in a browser that supports microphone recording.';
+        } else if (permission) {
+            const deviceHint = /Windows/.test(navigator.userAgent)
+                ? 'In Windows microphone settings, allow desktop apps to use the microphone.'
+                : 'If already allowed, check your browser’s microphone permission in device settings.';
+            micMessage.textContent = (micAccess.hidden
+                ? 'Open site settings next to the web address, set Microphone to Allow, then try again. '
+                : 'Use the microphone button below and choose Allow to start recording. ') + deviceHint;
+        } else if (reason === 'NotFoundError') {
+            micMessage.textContent = 'No microphone was found. Connect or select an input device and try again.';
+        } else {
+            micMessage.textContent = 'The microphone could not start. Close other apps using it and check the selected input device.';
+        }
+        if (!micDialog.open) micDialog.showModal();
+    }
+
+    async function startRecording(stream) {
+        if (recorder || micRequest || recorded || sending || edit) {
+            stream?.getTracks().forEach(track => track.stop());
             return;
         }
-        if (recorder || requestingMic || recorded || sending || edit) return;
-        requestingMic = true;
+        closePickers();
+        if (!stream) {
+            if (!window.isSecureContext) return showMicHelp('insecure');
+            const policy = document.permissionsPolicy || document.featurePolicy;
+            if (policy?.allowsFeature?.('microphone') === false) return showMicHelp('policy');
+            if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return showMicHelp('unsupported');
+        }
+        // Discarding while a browser permission prompt is open invalidates that request.
+        const request = Symbol();
+        micRequest = request;
         discardRecording = false;
-        voiceClock.textContent = 'Waiting for microphone…';
+        voiceClock.textContent = 'Choose Allow in the microphone prompt…';
         showStatus();
         renderComposer();
-        let stream;
         try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (discardRecording) { stream.getTracks().forEach(track => track.stop()); return; }
+            stream ??= await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (micRequest !== request) { stream.getTracks().forEach(track => track.stop()); return; }
             const mimeType = recordingTypes.find(type => MediaRecorder.isTypeSupported?.(type));
             const capture = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 64000 });
             const chunks = [];
@@ -264,15 +315,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
                 clearTimeout(stopTimer);
                 stream.getTracks().forEach(track => track.stop());
                 recorder = null;
-                if (!discardRecording) {
-                    const audio = new Blob(chunks, { type: capture.mimeType || chunks[0]?.type || '' });
-                    if (audio.size && audio.size <= maxVoiceBytes) {
-                        recorded = audio;
-                        previewUrl = URL.createObjectURL(audio);
-                        voicePreview.src = previewUrl;
-                        voiceClock.textContent = 'Voice note';
-                    } else showStatus(audio.size ? 'Record a shorter voice note. The limit is 10 MB.' : 'No audio was recorded. Try again.', true);
-                }
+                if (!discardRecording) previewVoice(new Blob(chunks, { type: capture.mimeType || chunks[0]?.type || '' }));
                 renderComposer();
             });
             capture.start();
@@ -287,14 +330,45 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
             stopTimer = setTimeout(endRecording, recordingLimitMs);
         } catch (error) {
             stream?.getTracks().forEach(track => track.stop());
-            if (!discardRecording) showStatus(error.name === 'NotAllowedError' ? 'Allow microphone access to record a voice note.' : 'The microphone could not start. Check that it is connected.', true);
+            if (micRequest === request) showMicHelp(error.name);
         } finally {
-            requestingMic = false;
+            if (micRequest === request) micRequest = null;
             renderComposer();
         }
+    }
+
+    voiceButton.hidden = false;
+    voiceButton.addEventListener('click', () => startRecording());
+    retryMic.addEventListener('click', () => {
+        micDialog.close();
+        startRecording();
+    });
+    // A browser-controlled microphone button can offer permission recovery after a denial.
+    nativeMic.addEventListener('track', () => {
+        const track = nativeMic.track;
+        if (!track) return;
+        if (!micDialog.open || micAccess.hidden) { track.stop(); return; }
+        micDialog.close();
+        startRecording(new MediaStream([track]));
+    });
+    nativeMic.addEventListener('error', () => {
+        if (micDialog.open) showMicHelp(nativeMic.error?.name || 'NotAllowedError', false);
+    });
+    nativeMic.addEventListener('cancel', () => {
+        if (micDialog.open) showMicHelp('NotAllowedError', false);
+    });
+    micDialog.querySelector('[data-tc-choose-recording]').addEventListener('click', () => savedRecording.click());
+    savedRecording.addEventListener('change', () => {
+        const file = savedRecording.files[0];
+        savedRecording.value = '';
+        if (!file || !micDialog.open) return;
+        micDialog.close();
+        previewVoice(file);
+        renderComposer();
     });
     stopVoice.addEventListener('click', endRecording);
     discardVoice.addEventListener('click', () => {
+        micRequest = null;
         discardRecording = true;
         endRecording();
         clearVoice();
@@ -302,6 +376,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
         renderComposer();
     });
     window.addEventListener('pagehide', () => {
+        micRequest = null;
         discardRecording = true;
         endRecording();
         recorder?.stream.getTracks().forEach(track => track.stop());
@@ -309,7 +384,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (sending || requestingMic || (recorder && discardRecording)) return;
+        if (sending || micRequest || (recorder && discardRecording)) return;
         if (!edit && !textarea.value.trim() && !files.files.length && !recorded && !recorder) return;
         if (!edit && (recorded || recorder) && files.files.length >= 20) {
             showStatus('Attach up to 20 items, including the voice note.', true);

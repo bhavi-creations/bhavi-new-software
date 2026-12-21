@@ -601,6 +601,18 @@ page_start('Chat','chat.php'); error_message($error);
 </div>
 
 <?php if ($selected): ?>
+<dialog id="chat-mic-dialog" class="detail-dialog tc-dialog" aria-labelledby="chat-mic-title" aria-describedby="chat-mic-message">
+    <div class="dialog-heading"><h2 id="chat-mic-title">Record a voice note</h2><button type="button" data-close-dialog aria-label="Close">×</button></div>
+    <p id="chat-mic-message" role="status"></p>
+    <div class="tc-mic-actions">
+        <div data-tc-mic-access hidden><microphone></microphone></div>
+        <a class="button" data-tc-open-chat href="chat.php?id=<?= (int)$selectedId ?>" target="_blank" rel="noopener" hidden>Open chat in a new tab</a>
+        <button type="button" class="button" data-tc-mic-retry>Try again</button>
+        <button type="button" class="button secondary" data-tc-choose-recording>Choose recording</button>
+        <input type="file" data-tc-recording accept=".webm,.m4a,.ogg,audio/webm,audio/mp4,audio/ogg" hidden>
+    </div>
+    <small>Choose a WebM, M4A or Ogg recording up to 10 MB.</small>
+</dialog>
 <dialog id="delete-chat-dialog" class="detail-dialog tc-dialog" aria-labelledby="delete-chat-title" aria-describedby="delete-chat-description">
     <div class="dialog-heading"><h2 id="delete-chat-title">Delete chat?</h2><button type="button" data-close-dialog aria-label="Close">×</button></div>
     <p id="delete-chat-description">Your history with <strong><?= h($roomTitle?:'this chat') ?></strong>, including all messages, files and voice notes, will be removed from your account. <?= $isGroupRoom?'You’ll stay in the group. Other members keep their history.':'The other person keeps their history.' ?> You can’t undo this.</p>
