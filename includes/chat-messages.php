@@ -1,0 +1,188 @@
+<?php
+
+const CHAT_VOICE_MAX_BYTES = 10 * 1024 * 1024;
+const CHAT_REACTIONS = ['👍'=>'Thumbs up','❤️'=>'Heart','😂'=>'Laugh','😮'=>'Surprised','🙏'=>'Thanks','🎉'=>'Celebrate','✅'=>'Done'];
+
+function chat_reactions_from_rows(array $messages, int $userId): array
+{
+    if (!$messages) return [];
+    $ids=array_column($messages, 'id');
+    $placeholders=implode(',', array_fill(0, count($ids), '?'));
+    $byMessage=[];
+    foreach (rows("SELECT message_id,emoji,COUNT(*) AS total,MAX(user_id=?) AS mine FROM chat_message_reactions
+        WHERE message_id IN ($placeholders) GROUP BY message_id,emoji ORDER BY emoji", [$userId, ...$ids]) as $reaction) {
+        $byMessage[(int)$reaction['message_id']][]=$reaction;
+    }
+    return $byMessage;
+}
+
+function chat_voice_upload(array $upload): array
+{
+    $path = $upload['tmp_name'] ?? '';
+    if (($upload['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($path) || !upload_is_valid($path)) {
+        throw new InvalidArgumentException('The voice note could not be uploaded. Try a shorter recording.');
+    }
+    $size = filesize($path);
+    if (!$size || $size > CHAT_VOICE_MAX_BYTES) {
+        throw new InvalidArgumentException('Voice notes must contain audio and be 10 MB or smaller.');
+    }
+    $detected = (new finfo(FILEINFO_MIME_TYPE))->file($path);
+    [$mime, $ext] = match ($detected) {
+        'audio/webm', 'video/webm' => ['audio/webm', 'webm'],
+        'audio/ogg', 'application/ogg' => ['audio/ogg', 'ogg'],
+        'audio/mp4', 'audio/x-m4a', 'video/mp4' => ['audio/mp4', 'm4a'],
+        default => throw new InvalidArgumentException('This recording format is unsupported.'),
+    };
+    return ['tmp' => $path, 'size' => $size, 'name' => 'Voice note.'.$ext, 'mime' => $mime, 'is_voice' => 1];
+}
+
+function chat_lock_conversation(int $conversationId, int $userId): array
+{
+    // Lock the room before participant or message writes to serialize changes and revision allocation.
+    $room = one('SELECT id,conversation_type,message_revision FROM chat_conversations WHERE id=? FOR UPDATE', [$conversationId]);
+    if (!$room || !one('SELECT user_id FROM chat_participants WHERE conversation_id=? AND user_id=? FOR UPDATE', [$conversationId, $userId])) {
+        throw new InvalidArgumentException('You are not a member of this chat.');
+    }
+    return $room;
+}
+
+function chat_mention_members(int $conversationId, int $userId): array
+{
+    $members = rows("SELECT u.id,u.full_name,u.username FROM chat_participants p JOIN users u ON u.id=p.user_id
+        WHERE p.conversation_id=? AND p.user_id<>? AND u.account_status='active' AND u.deleted_at IS NULL ORDER BY u.full_name,u.username", [$conversationId, $userId]);
+    foreach ($members as &$member) {
+        $username = $member['username'];
+        $member['token'] = preg_match('~^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$~D', $username)
+            ? '@'.$username : '@['.$username.']';
+        unset($member['username']);
+    }
+    unset($member);
+    return $members;
+}
+
+function chat_text_matches(string $body): array
+{
+    $pattern = <<<'REGEX'
+~(?<url>https?://[^\s<>"']+)|(?<mention>(?<![\pL\pN_.@-])@(?:\[[A-Za-z0-9._ -]{1,100}\]|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*))~iu
+REGEX;
+    preg_match_all($pattern, $body, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);
+    return $matches;
+}
+
+function chat_resolve_mentions(string $body, array $members, array $previous = []): array
+{
+    $eligible = array_change_key_case(array_column($members, 'id', 'token'));
+    $mentions = [];
+    foreach (chat_text_matches($body) as $match) {
+        if ($match['mention'][0] === null) continue;
+        $token = strtolower($match[0][0]);
+        $id = $previous[$token] ?? $eligible[$token] ?? null;
+        if ($id !== null) $mentions[$token] = (int)$id;
+    }
+    return $mentions;
+}
+
+function chat_linkify(string $body, array $mentions, int $userId): string
+{
+    $out = '';
+    $last = 0;
+    foreach (chat_text_matches($body) as $match) {
+        [$text, $position] = $match[0];
+        if ($match['url'][0] !== null) {
+            $text = rtrim($text, '.,!?)');
+            $markup = '<a href="'.h($text).'" target="_blank" rel="noopener noreferrer">'.h($text).'</a>';
+        } else {
+            $mentioned = $mentions[strtolower($text)] ?? null;
+            if ($mentioned === null) continue;
+            $markup = '<mark class="tc-mention'.((int)$mentioned === $userId ? ' is-self' : '').'">'.h($text).'</mark>';
+        }
+        $out .= h(substr($body, $last, $position-$last)).$markup;
+        $last = $position+strlen($text);
+    }
+    return $out.h(substr($body, $last));
+}
+
+function chat_message_rows(int $conversationId, string $filter = '', array $params = [], string $order = 'm.id DESC'): array
+{
+    return rows("SELECT m.id,m.conversation_id,m.sender_id,u.full_name AS sender_name,m.body,m.created_at,
+        m.deleted_at IS NOT NULL AS is_deleted,m.edited_at,m.change_revision,m.mentions_json,m.reply_to_message_id,
+        r.id AS reply_id,r.body AS reply_body,r.deleted_at IS NOT NULL AS reply_deleted,ru.full_name AS reply_sender,
+        EXISTS(SELECT 1 FROM chat_attachments a WHERE a.message_id=r.id AND a.is_voice=1) AS reply_voice
+        FROM chat_messages m JOIN users u ON u.id=m.sender_id
+        LEFT JOIN chat_messages r ON r.id=m.reply_to_message_id AND r.conversation_id=m.conversation_id
+        LEFT JOIN users ru ON ru.id=r.sender_id
+        WHERE m.conversation_id=? $filter ORDER BY $order LIMIT 100", [$conversationId, ...$params]);
+}
+
+function chat_message_excerpt(?string $body, bool $deleted, bool $voice): string
+{
+    if ($deleted) return 'Message deleted';
+    if ($body === null) return 'Message unavailable';
+    if ($body !== '') return mb_strimwidth(trim((string)preg_replace('/\s+/u', ' ', $body)), 0, 140, '…');
+    return $voice ? 'Voice note' : 'Attachment';
+}
+
+function chat_message_html(array $message, array $files, array $reactions, int $userId, bool $group, string $waBase, int $readUpto): string
+{
+    $id = (int)$message['id'];
+    $own = (int)$message['sender_id'] === $userId;
+    $deleted = (bool)$message['is_deleted'];
+    $voice = in_array(1, array_map('intval', array_column($files, 'is_voice')), true);
+    $excerpt = chat_message_excerpt($message['body'], $deleted, $voice);
+    $mentions = json_decode($message['mentions_json'] ?? '[]', true) ?: [];
+    $waFiles = json_encode(array_map(static fn($f) => ['id' => (int)$f['id'], 'name' => $f['original_file_name'], 'mime' => $f['mime_type']], $files), JSON_UNESCAPED_UNICODE);
+    $replyId = (int)$message['reply_id'];
+    ob_start();
+    ?>
+    <article class="tc-msg chat-message<?= $own ? ' own' : '' ?>" id="chat-message-<?= $id ?>" data-message-id="<?= $id ?>" data-revision="<?= (int)$message['change_revision'] ?>" data-sender="<?= h($own ? 'You' : $message['sender_name']) ?>" data-excerpt="<?= h($excerpt) ?>"<?= $deleted ? ' data-deleted="1"' : '' ?>>
+        <?php if (!$own): ?><span class="tc-avatar tc-avatar-xs" title="<?= h($message['sender_name']) ?>"><?= h(chat_initials($message['sender_name'])) ?></span><?php endif; ?>
+        <div class="tc-msg-body">
+            <?php if (!$own && $group): ?><small class="tc-sender"><?= h($message['sender_name']) ?></small><?php endif; ?>
+            <?php if ($deleted): ?>
+                <p class="tc-bubble tc-deleted">🚫 This message was deleted</p>
+            <?php else: ?>
+                <?php if ($replyId): ?>
+                    <a class="tc-quote" data-tc-quote="<?= $replyId ?>" href="chat.php?id=<?= (int)$message['conversation_id'] ?>&amp;focus=<?= $replyId ?>#chat-message-<?= $replyId ?>">
+                        <strong><?= h($message['reply_sender'] ?? '') ?></strong>
+                        <span><?= h(chat_message_excerpt($message['reply_body'], (bool)$message['reply_deleted'], (bool)$message['reply_voice'])) ?></span>
+                    </a>
+                <?php elseif ($message['reply_to_message_id']): ?>
+                    <span class="tc-quote">Message unavailable</span>
+                <?php endif; ?>
+                <?php if ($message['body'] !== ''): ?><p class="tc-bubble"><?= chat_linkify($message['body'], $mentions, $userId) ?></p><?php endif; ?>
+                <?php foreach ($files as $file): $fileUrl = 'download-chat-attachment.php?id='.(int)$file['id']; ?>
+                    <?php if ((int)$file['is_voice'] === 1): ?>
+                        <div class="tc-voice-message" data-tc-attachment="<?= (int)$file['id'] ?>">
+                            <span>Voice note</span>
+                            <audio controls preload="none" src="<?= h($fileUrl) ?>&amp;play=1" aria-label="Play voice note"></audio>
+                            <a href="<?= h($fileUrl) ?>" title="Download voice note" aria-label="Download voice note"><?= icon('download') ?></a>
+                        </div>
+                    <?php else: ?>
+                        <a class="tc-file chat-attachment" data-tc-attachment="<?= (int)$file['id'] ?>" href="<?= h($fileUrl) ?>"><?= icon('download') ?><span><?= h($file['original_file_name']) ?></span><small><?= h(chat_file_size_label((int)$file['file_size_bytes'])) ?></small></a>
+                    <?php endif; ?>
+                <?php endforeach; ?>
+                <div class="tc-reactions" <?= $reactions ? '' : 'hidden' ?>>
+                    <?php foreach ($reactions as $reaction): $emoji=$reaction['emoji']; ?>
+                        <button type="button" class="tc-reaction" data-tc-reaction="<?= h($emoji) ?>" aria-pressed="<?= $reaction['mine'] ? 'true' : 'false' ?>" aria-label="<?= h((CHAT_REACTIONS[$emoji]??$emoji).', '.$reaction['total'].' reactions') ?>"><?= h($emoji) ?> <span><?= (int)$reaction['total'] ?></span></button>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+            <small class="tc-meta">
+                <time datetime="<?= h($message['created_at']) ?>"><?= h(date('g:i A', strtotime($message['created_at']))) ?></time>
+                <?php if ($own): $seen = $id <= $readUpto; ?> · <span class="tc-status<?= $seen ? ' is-seen' : '' ?>" data-tc-status><?= $seen ? 'Seen' : 'Sent' ?></span><?php endif; ?>
+                <?php if (!$deleted): ?>
+                    <?php if ($message['edited_at']): ?> · <span class="tc-edited" title="<?= h($message['edited_at']) ?>">Edited</span><?php endif; ?>
+                    · <button type="button" class="tc-msg-action" data-tc-reply>Reply</button>
+                    · <button type="button" class="tc-msg-action" data-tc-react aria-expanded="false">React</button>
+                    <?php if ($own): ?> · <button type="button" class="tc-msg-action" data-tc-edit data-edit-version="<?= hash('sha256',$message['body']) ?>" data-body="<?= h($message['body']) ?>">Edit</button><?php endif; ?>
+                    <?php if ($message['body'] !== '' || $files): ?>
+                        · <a class="tc-wa" href="<?= h($waBase.'?text='.rawurlencode($message['body'])) ?>" target="bhavi_whatsapp" data-mode="web" data-text="<?= h($message['body']) ?>" data-files="<?= h($waFiles) ?>" title="Open in WhatsApp Web (Chrome)">WhatsApp Web</a><span class="tc-wa-app"> · <a class="tc-wa" href="whatsapp://send" data-mode="app" data-text="<?= h($message['body']) ?>" data-files="<?= h($waFiles) ?>" title="Open in WhatsApp app">App</a></span>
+                    <?php endif; ?>
+                    <?php if ($own): ?> · <button type="button" class="tc-del" data-tc-delete title="Delete this message">Delete</button><?php endif; ?>
+                <?php endif; ?>
+            </small>
+        </div>
+    </article>
+    <?php
+    return (string)ob_get_clean();
+}

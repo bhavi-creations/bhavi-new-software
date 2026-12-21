@@ -2892,6 +2892,54 @@ body.sidebar-open:after{position:fixed;inset:0;z-index:9;background:#0b1a3366;co
 .tc-compose-foot{display:flex;flex-wrap:wrap;align-items:center;width:100%}
 .tc-compose-foot progress{flex:1 1 160px;height:8px}
 #chat-upload-status.is-error{color:#b42318;font-weight:600}
+.tc-compose-row{position:relative}
+.tc-compose-tools{display:flex;flex:0 0 auto;align-items:center;gap:3px;height:46px}
+.tc-tool{display:inline-flex;align-items:center;justify-content:center;min-width:33px;min-height:34px;padding:4px 7px;border:1px solid transparent;border-radius:8px;background:none;color:#103d83;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.tc-compose-tools .tc-tool{font-family:system-ui,sans-serif;font-size:19px}
+.tc-tool:hover,.tc-tool[aria-expanded=true]{border-color:#c2d5f0;background:#eef4ff}
+.tc-tool:disabled{opacity:.45;cursor:default}
+.tc-tool[hidden],.tc-quote[hidden],.tc-voice-draft[hidden],.tc-voice-draft audio[hidden],.tc-compose-popover[hidden]{display:none}
+.tc-compose.is-editing .tc-attach,.tc-compose.is-editing [data-tc-voice],.tc-compose.is-editing #chat-file-names{display:none}
+.tc-compose.is-editing .tc-send{width:auto;flex-basis:auto;padding:0 12px;font-size:14px;font-weight:700}
+.tc-msg-action{padding:0;border:0;background:none;color:#103d83;font:inherit;font-weight:700;cursor:pointer}
+.tc-msg-action:hover{text-decoration:underline}
+.tc-reactions,.tc-reaction-picker{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.tc-reactions[hidden]{display:none}
+.tc-reaction-picker{padding:4px;border:1px solid #d5deec;border-radius:9px;background:#fff}
+.tc-reaction{min-width:28px;min-height:28px;padding:2px 6px;border:1px solid #d5deec;border-radius:999px;background:#fff;color:#283f60;font:14px system-ui,sans-serif;cursor:pointer}
+.tc-reaction:hover,.tc-reaction[aria-pressed=true]{border-color:#6e97d1;background:#e7effe}
+.tc-reaction span{font-size:11px;font-weight:700}
+.tc-msg.is-highlighted .tc-msg-body{outline:2px solid #d6ad48;outline-offset:5px;border-radius:10px}
+.tc-mention{padding:1px 3px;border-radius:3px;background:#e7effe;color:#103d83;font-weight:700}
+.tc-mention.is-self{background:#f5e4b6;color:#573b05}
+.tc-quote{display:grid;gap:2px;min-width:0;max-width:100%;padding:6px 10px;border:1px solid #d5deec;border-inline-start:3px solid #d6ad48;border-radius:8px;background:#eef4ff;color:#283f60;font-size:11.5px;text-decoration:none}
+a.tc-quote:hover{background:#e2edff}
+.tc-quote strong,.tc-quote span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tc-compose-context{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tc-compose-context>div{min-width:0}
+.tc-compose-context button{flex:0 0 auto;font-size:18px}
+.tc-compose-popover{position:absolute;bottom:calc(100% + 7px);left:0;z-index:4;max-width:100%;padding:7px;border:1px solid #d5deec;border-radius:12px;background:#fff;box-shadow:0 8px 24px #10234226}
+.tc-emoji-picker{display:grid;grid-template-columns:repeat(6,minmax(0,38px));gap:2px}
+.tc-compose-popover button{min-height:34px;border:0;border-radius:7px;background:#fff;color:#172b49;font:inherit;cursor:pointer}
+.tc-compose-popover button:hover,.tc-compose-popover button:focus-visible,.tc-compose-popover button.is-active{background:#eef4ff}
+.tc-emoji-picker button{padding:0;font:20px system-ui,sans-serif}
+.tc-mention-picker{display:grid;width:260px;max-height:210px;overflow:auto}
+.tc-mention-picker button{display:grid;gap:2px;padding:6px 9px;text-align:left;font-size:13px}
+.tc-mention-picker button small{color:var(--emp-muted);overflow-wrap:anywhere}
+.tc-voice-draft,.tc-voice-message{display:flex;flex-wrap:wrap;align-items:center;gap:5px 9px;max-width:100%;min-width:0;padding:5px 9px;border:1px solid #d5deec;border-radius:10px;background:#fff;color:#103d83;font-size:11.5px;font-weight:700}
+.tc-voice-message{width:min(280px,100%)}
+.tc-voice-draft audio,.tc-voice-message audio{width:min(200px,100%);height:36px}
+.tc-voice-message a{display:grid;place-items:center;width:27px;height:30px;color:#103d83}
+.tc-voice-message svg{width:16px;height:16px}
+.tc-voice-draft [data-tc-voice-discard]{color:#b42318}
+@media(max-width:520px){
+  .tc-compose{padding-inline:10px}
+  .tc-compose-row{gap:5px}
+  .tc-compose-tools{gap:0}
+  .tc-compose-tools .tc-tool{min-width:28px;padding-inline:3px;font-size:17px}
+  .tc-attach,.tc-send{flex-basis:36px;width:36px}
+  .emp-page .tc-compose-row textarea{padding-inline:8px}
+}
 /* New chat: "Select all employees" */
 .tc-people-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .tc-people-bar .help{margin:0}
@@ -5449,6 +5497,20 @@ tr.sc-soon td{background:#f3fbf6}
 .cr-upload-pick:hover .cr-upload-btn{border-color:var(--cr-brand)}
 .cr-upload-pick input:focus-visible+.cr-upload-btn{outline:2px solid var(--cr-brand);outline-offset:2px}
 .cr-upload-error{color:#b42318;font-size:12px;font-weight:700}
+/* File 1, File 2, … : one box per file, "Add more" adds the next box */
+.cr-file-slots{display:grid;gap:8px}
+.cr-file-slot{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;border:1px solid #c9d5e8;border-radius:10px;background:#fff}
+.cr-file-slot .cr-file-number{flex:none;min-width:44px;color:var(--cr-ink);font-size:12.5px;font-weight:800}
+.cr-slot-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--cr-muted);font-size:12px}
+.cr-uploads:not(.has-file-queue) .cr-slot-name{display:none}
+.cr-file-slot.cr-selected-file .cr-slot-name{color:var(--cr-ink);font-weight:700}
+.cr-file-slot.is-ready{border-color:#a7f3d0;background:#ecfdf5}
+.cr-file-slot.is-ready .cr-slot-name{color:#065f46;font-weight:700}
+.cr-slot-remove{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:#eef3fb;color:var(--cr-brand);font-size:16px;line-height:1;cursor:pointer}
+.cr-slot-remove[hidden]{display:none}
+.cr-add-file{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px dashed var(--cr-brand);border-radius:10px;background:#fff;color:var(--cr-brand);font:700 12.5px "Plus Jakarta Sans",system-ui,sans-serif;cursor:pointer}
+.cr-add-file[hidden]{display:none}
+.cr-add-file svg{width:14px;height:14px}
 .cr-pending-files{display:flex;flex-wrap:wrap;gap:7px}
 .cr-pending-files:empty{display:none}
 .cr-pending-file{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:5px 8px;border:1px solid #a7f3d0;border-radius:999px;background:#ecfdf5;color:#065f46;font-size:11.5px;font-weight:700}

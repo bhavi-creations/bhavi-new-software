@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__.'/includes/layout.php';
 require_once __DIR__.'/includes/zoom.php';
+require_once __DIR__.'/includes/chat-messages.php';
 $user=require_roles(['admin','manager','employee','client']);
 const CHAT_ONLINE_SECONDS=90;
 // Who can chat with whom:
@@ -26,7 +27,7 @@ function chat_attachments_from_rows(array $messages): array
     if (!$messages) return [];
     $ids=array_map(static fn($message)=>(int)$message['id'],$messages);
     $placeholders=implode(',',array_fill(0,count($ids),'?'));
-    $attachments=rows("SELECT id,message_id,original_file_name,mime_type,file_size_bytes FROM chat_attachments WHERE message_id IN ($placeholders) ORDER BY id",$ids);
+    $attachments=rows("SELECT id,message_id,original_file_name,mime_type,file_size_bytes,is_voice FROM chat_attachments WHERE message_id IN ($placeholders) ORDER BY id",$ids);
     $byMessage=[];
     foreach ($attachments as $attachment) $byMessage[(int)$attachment['message_id']][]=$attachment;
     return $byMessage;
@@ -54,27 +55,30 @@ function chat_mark_read(int $conversationId,int $userId): void
  * One notification per conversation stays until the chat is opened; newer messages are added to it (the last 3 are
  * shown, one per line) and its time is updated, so the screen alert shows what was actually written.
  */
-function chat_notify(int $conversationId,array $sender,string $body,int $fileCount): void
+function chat_notify(int $conversationId,array $sender,string $body,int $fileCount,bool $voice=false,array $mentionedIds=[],bool $mentionsOnly=false): void
 {
     try {
         $room=one('SELECT conversation_type,title FROM chat_conversations WHERE id=?',[$conversationId]);
         if (!$room) return;
         $title=$room['conversation_type']==='group'?mb_substr('💬 '.$sender['full_name'].' · '.($room['title']?:'Group chat'),0,200):mb_substr('💬 '.$sender['full_name'],0,200);
-        $line=$body!==''?mb_strimwidth(trim((string)preg_replace('/\s+/u',' ',$body)),0,300,'…'):'📎 Sent '.($fileCount===1?'a file':$fileCount.' files');
-        if ($body!=='' && $fileCount) $line.=' 📎';
+        $line=$body!==''?mb_strimwidth(trim((string)preg_replace('/\s+/u',' ',$body)),0,300,'…'):($voice?'🎙️ Sent a voice note':'📎 Sent '.($fileCount===1?'a file':$fileCount.' files'));
+        if ($body!=='' && $fileCount) $line.=$voice?' 🎙️':' 📎';
         // In a group, each line says who wrote it, because the title only names the latest sender.
         if ($room['conversation_type']==='group') $line=$sender['full_name'].': '.$line;
         foreach (rows('SELECT user_id FROM chat_participants WHERE conversation_id=? AND user_id<>?',[$conversationId,(int)$sender['id']]) as $member) {
+            $mentioned=in_array((int)$member['user_id'],$mentionedIds,true);
+            if ($mentionsOnly && !$mentioned) continue;
+            $notificationLine=$mentioned?'Mentioned you · '.$line:$line;
             $existing=one('SELECT id FROM notifications WHERE recipient_id=? AND chat_conversation_id=? AND read_at IS NULL ORDER BY id DESC LIMIT 1',[(int)$member['user_id'],$conversationId]);
             if ($existing) {
                 // Keep the last 3 unread messages, oldest first.
                 $lines=array_values(array_filter(explode("
 ",(string)(one('SELECT message FROM notifications WHERE id=?',[$existing['id']])['message']??'')),static fn($l)=>trim($l)!==''));
-                $lines[]=$line;
+                $lines[]=$notificationLine;
                 query('UPDATE notifications SET title=?,message=?,sender_id=?,created_at=NOW() WHERE id=?',[$title,implode("
 ",array_slice($lines,-3)),(int)$sender['id'],$existing['id']]);
             }
-            else query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message,chat_conversation_id) VALUES (?,?,'general',?,?,?)",[(int)$member['user_id'],(int)$sender['id'],$title,$line,$conversationId]);
+            else query("INSERT INTO notifications (recipient_id,sender_id,notification_type,title,message,chat_conversation_id) VALUES (?,?,'general',?,?,?)",[(int)$member['user_id'],(int)$sender['id'],$title,$notificationLine,$conversationId]);
         }
     } catch (Throwable $e) { error_log('Chat notification failed: '.$e->getMessage()); }
 }
@@ -108,6 +112,7 @@ function chat_conversation_rows(int $userId): array
         (SELECT m.deleted_at IS NOT NULL FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_deleted,
         (SELECT m.sender_id FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
         (SELECT m.created_at FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_at,
+        EXISTS(SELECT 1 FROM chat_attachments a WHERE a.message_id=(SELECT MAX(m.id) FROM chat_messages m WHERE m.conversation_id=c.id) AND a.is_voice=1) AS last_voice,
         (SELECT GROUP_CONCAT(u.full_name ORDER BY u.full_name SEPARATOR ', ') FROM chat_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=c.id AND p.user_id<>?) AS other_members,
         (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id=c.id AND m.id>mine.last_read_message_id AND m.sender_id<>?) AS unread,
         (SELECT MAX(u.last_seen_at IS NOT NULL AND u.last_seen_at>=NOW()-INTERVAL ".CHAT_ONLINE_SECONDS." SECOND) FROM chat_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=c.id AND p.user_id<>?) AS other_online,
@@ -119,7 +124,7 @@ function chat_conversation_rows(int $userId): array
         $row['label']=($isGroup?($row['title']?:$row['other_members']):$row['other_members'])?:'Chat';
         if ((int)$row['last_deleted']===1) $row['preview']=((int)$row['last_sender']===$userId?'You: ':'').'🚫 Message deleted';
         elseif ($row['last_body']!==null && $row['last_body']!=='') $row['preview']=((int)$row['last_sender']===$userId?'You: ':'').mb_strimwidth($row['last_body'],0,60,'…');
-        elseif ($row['last_message_id']) $row['preview']=((int)$row['last_sender']===$userId?'You: ':'').'📎 File';
+        elseif ($row['last_message_id']) $row['preview']=((int)$row['last_sender']===$userId?'You: ':'').($row['last_voice']?'🎙️ Voice note':'📎 File');
         else $row['preview']=$isGroup?'Group chat':'Private chat';
         $row['when']=chat_short_date($row['last_at']);
         $row['unread']=(int)$row['unread'];
@@ -127,24 +132,28 @@ function chat_conversation_rows(int $userId): array
         // kind: "group", "client" (private chat with a client) or "staff" (private chat with the team)
         $row['has_client']=(int)$row['client_members']>0;
         $row['kind']=$isGroup?'group':($row['has_client']?'client':'staff');
-        unset($row['last_body'],$row['last_deleted'],$row['other_online'],$row['client_members']);
+        unset($row['last_body'],$row['last_deleted'],$row['last_voice'],$row['other_online'],$row['client_members']);
     }
     unset($row);
     return $list;
 }
 
-/** Escaped message text with http(s) links made clickable. */
-function chat_linkify(string $text): string
+function chat_initials(?string $name): string
 {
-    $out=''; $last=0;
-    if (preg_match_all('~https?://[^\s<>"\']+~i',$text,$m,PREG_OFFSET_CAPTURE)) {
-        foreach ($m[0] as [$url,$pos]) {
-            $url=rtrim($url,'.,!?)');
-            $out.=h(substr($text,$last,$pos-$last)).'<a href="'.h($url).'" target="_blank" rel="noopener noreferrer">'.h($url).'</a>';
-            $last=$pos+strlen($url);
-        }
-    }
-    return $out.h(substr($text,$last));
+    $out='';
+    foreach (array_slice(preg_split('/\s+/',trim((string)$name))?:[],0,2) as $part) $out.=mb_strtoupper(mb_substr($part,0,1));
+    return $out?:'?';
+}
+
+function chat_whatsapp_phone(int $conversationId,int $userId,bool $group): string
+{
+    if ($group) return '';
+    $person=one("SELECT u.role,ep.phone,(SELECT COALESCE(NULLIF(cl.whatsapp,''),cl.phone) FROM clients cl WHERE cl.user_id=u.id AND cl.deleted_at IS NULL ORDER BY cl.id LIMIT 1) AS client_phone
+        FROM chat_participants p JOIN users u ON u.id=p.user_id LEFT JOIN employee_profiles ep ON ep.user_id=u.id WHERE p.conversation_id=? AND p.user_id<>? ORDER BY u.full_name LIMIT 1",[$conversationId,$userId]);
+    if (!$person) return '';
+    $digits=preg_replace('/\D+/','',(string)($person['role']==='client'?$person['client_phone']:$person['phone']));
+    if (strlen($digits)===10) $digits='91'.$digits;
+    return strlen($digits)>=11?$digits:'';
 }
 
 function chat_json(array $payload): void
@@ -158,20 +167,38 @@ function chat_json(array $payload): void
 if (isset($_GET['messages'])) {
     $conversationId=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $afterId=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
-    if (!$conversationId || $afterId===false) fail(400,'Invalid chat request.');
-    $conversation=one('SELECT c.id,c.conversation_type FROM chat_conversations c JOIN chat_participants p ON p.conversation_id=c.id WHERE c.id=? AND p.user_id=?',[$conversationId,$user['id']]);
+    $revision=filter_var($_GET['revision']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    if (!$conversationId || $afterId===false || $revision===false) fail(400,'Invalid chat request.');
+    $conversation=one('SELECT c.id,c.conversation_type,c.message_revision FROM chat_conversations c JOIN chat_participants p ON p.conversation_id=c.id WHERE c.id=? AND p.user_id=?',[$conversationId,$user['id']]);
     if (!$conversation) fail(403,'You are not a member of this chat.');
     if (($_GET['seen']??'')==='1') chat_mark_read($conversationId,(int)$user['id']);
-    $messages=rows('SELECT m.id,m.sender_id,u.full_name AS sender_name,m.body,m.created_at,m.deleted_at IS NOT NULL AS is_deleted FROM chat_messages m JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.id>? ORDER BY m.id LIMIT 100',[$conversationId,$afterId]);
-    $files=chat_attachments_from_rows($messages);
-    foreach ($messages as &$message) {
-        $message['files']=array_map(static fn($f)=>$f+['size_label'=>chat_file_size_label((int)$f['file_size_bytes'])],$files[(int)$message['id']]??[]);
-        $message['time']=date('g:i A',strtotime($message['created_at']));
-        $message['day']=date('Y-m-d',strtotime($message['created_at']));
+    $group=$conversation['conversation_type']==='group';
+    $state=chat_room_state($conversation,(int)$user['id']);
+    $currentRevision=(int)$conversation['message_revision'];
+    $messages=chat_message_rows($conversationId,'AND m.id>?',[$afterId],'m.id');
+    $updates=$currentRevision>$revision
+        ?chat_message_rows($conversationId,'AND m.change_revision>? AND m.change_revision<=? AND m.id<=?',[$revision,$currentRevision,$afterId],'m.change_revision')
+        :[];
+    $nextRevision=count($updates)===100?(int)$updates[99]['change_revision']:$currentRevision;
+    $changedMessages=array_merge($messages,$updates);
+    $files=chat_attachments_from_rows($changedMessages);
+    $reactions=chat_reactions_from_rows($changedMessages,(int)$user['id']);
+    $waBase='https://wa.me/'.(($messages || $updates)?chat_whatsapp_phone($conversationId,(int)$user['id'],$group):'');
+    $pack=static function(array $message) use ($files,$reactions,$group,$waBase,$state,$user): array {
+        $attachments=$files[(int)$message['id']]??[];
+        return $message+[
+            'files'=>array_map(static fn($f)=>$f+['size_label'=>chat_file_size_label((int)$f['file_size_bytes'])],$attachments),
+            'time'=>date('g:i A',strtotime($message['created_at'])),
+            'day'=>date('Y-m-d',strtotime($message['created_at'])),
+            'html'=>chat_message_html($message,$attachments,$reactions[(int)$message['id']]??[],(int)$user['id'],$group,$waBase,$state['read_upto']),
+        ];
+    };
+    $payload=['messages'=>array_map($pack,$messages),'updates'=>array_map($pack,$updates),'revision'=>$nextRevision,
+        'mention_members'=>$group?chat_mention_members($conversationId,(int)$user['id']):[]];
+    if (!isset($_GET['revision'])) {
+        $payload['deleted']=array_map('intval',array_column(rows('SELECT id FROM chat_messages WHERE conversation_id=? AND deleted_at>=NOW()-INTERVAL 1 DAY',[$conversationId]),'id'));
     }
-    unset($message);
-    $deletedIds=array_map('intval',array_column(rows('SELECT id FROM chat_messages WHERE conversation_id=? AND deleted_at IS NOT NULL AND deleted_at>=NOW()-INTERVAL 1 DAY',[$conversationId]),'id'));
-    chat_json(['messages'=>$messages,'deleted'=>$deletedIds]+chat_room_state($conversation,(int)$user['id']));
+    chat_json($payload+$state);
 }
 if (isset($_GET['conversations'])) {
     chat_json(['conversations'=>chat_conversation_rows((int)$user['id'])]);
@@ -224,9 +251,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             if (!$group) throw new InvalidArgumentException('You can only manage a group you are in.');
             if (!in_array($user['role'],['admin','manager'],true) && (int)$group['created_by']!==(int)$user['id']) throw new InvalidArgumentException('Only the group creator, the Managing Director and managers can remove members.');
             if ($removeId===(int)$user['id']) throw new InvalidArgumentException('You cannot remove yourself.');
+            db()->beginTransaction();
+            chat_lock_conversation($conversationId,(int)$user['id']);
             $removed=one('SELECT u.full_name FROM chat_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=? AND p.user_id=?',[$conversationId,$removeId]);
             if (!$removed) throw new InvalidArgumentException('This person is no longer in the group.');
-            db()->beginTransaction();
             query('DELETE FROM chat_participants WHERE conversation_id=? AND user_id=?',[$conversationId,$removeId]);
             query('INSERT INTO chat_messages (conversation_id,sender_id,body) VALUES (?,?,?)',[$conversationId,$user['id'],'➖ Removed '.$removed['full_name'].' from the group']);
             $messageId=(int)db()->lastInsertId();
@@ -245,9 +273,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $placeholders=implode(',',array_fill(0,count($newIds),'?'));
             if ($isClientUser) throw new InvalidArgumentException('Only the Managing Director can add people to a group.');
             $rolePlaceholders=implode(',',array_fill(0,count($chatRoles),'?'));
+            db()->beginTransaction();
+            chat_lock_conversation($conversationId,(int)$user['id']);
             $valid=rows("SELECT id,full_name FROM users WHERE id IN ($placeholders) AND role IN ($rolePlaceholders) AND account_status='active' AND deleted_at IS NULL AND id NOT IN (SELECT user_id FROM chat_participants WHERE conversation_id=?) ORDER BY full_name",array_merge($newIds,$chatRoles,[$conversationId]));
             if (!$valid) throw new InvalidArgumentException('Those people are already in this group.');
-            db()->beginTransaction();
             // New members start "read" up to now, so old messages do not show as unread.
             $lastMessage=(int)(one('SELECT MAX(id) AS m FROM chat_messages WHERE conversation_id=?',[$conversationId])['m']??0);
             foreach ($valid as $person) query('INSERT INTO chat_participants (conversation_id,user_id,added_by,last_read_message_id) VALUES (?,?,?,?)',[$conversationId,$person['id'],$user['id'],$lastMessage]);
@@ -268,6 +297,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $title=($room['conversation_type']==='group' && $room['title'] ? $room['title'] : 'Chat').' · Zoom meeting';
             $zoomMeeting=zoom_create_instant_meeting($title);
             db()->beginTransaction();
+            chat_lock_conversation($conversationId,(int)$user['id']);
             $meetingId=zoom_save_instant_meeting($zoomMeeting,$title,(int)$user['id']);
             $body='📹 '.$user['full_name'].' started a Zoom meeting. Join here: '.zoom_base_url().'/zoom-join.php?id='.$meetingId;
             query('INSERT INTO chat_messages (conversation_id,sender_id,body) VALUES (?,?,?)',[$conversationId,$user['id'],$body]);
@@ -277,19 +307,63 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             db()->commit();
             redirect('zoom-join.php?id='.$meetingId.'&back='.rawurlencode('chat.php?id='.$conversationId));
         }
-        if ($action==='delete_message') {
-            // Only the sender can delete their own message; it stays as a "deleted" placeholder and its files are removed.
+        if ($action==='react_to_message') {
+            $conversationId=positive_id($_POST['conversation_id']??null);
             $messageId=positive_id($_POST['message_id']??null);
-            $message=one('SELECT m.id,m.conversation_id FROM chat_messages m JOIN chat_participants p ON p.conversation_id=m.conversation_id AND p.user_id=? WHERE m.id=? AND m.sender_id=? AND m.deleted_at IS NULL',[$user['id'],$messageId,$user['id']]);
-            if (!$message) throw new InvalidArgumentException('You can delete only your own messages.');
-            $paths=array_column(rows('SELECT storage_path FROM chat_attachments WHERE message_id=?',[$messageId]),'storage_path');
+            $emoji=$_POST['emoji']??null;
+            if (!is_string($emoji) || ($emoji!=='' && !isset(CHAT_REACTIONS[$emoji]))) throw new InvalidArgumentException('Choose a valid reaction.');
             db()->beginTransaction();
-            query('DELETE FROM chat_attachments WHERE message_id=?',[$messageId]);
-            query("UPDATE chat_messages SET body='',deleted_at=NOW() WHERE id=?",[$messageId]);
+            $conversation=chat_lock_conversation($conversationId,(int)$user['id']);
+            if (!one('SELECT id FROM chat_messages WHERE id=? AND conversation_id=? AND deleted_at IS NULL',[$messageId,$conversationId])) throw new InvalidArgumentException('This message is unavailable.');
+            $previous=one('SELECT emoji FROM chat_message_reactions WHERE message_id=? AND user_id=?',[$messageId,$user['id']]);
+            if ($emoji!==($previous['emoji']??'')) {
+                if ($emoji==='') query('DELETE FROM chat_message_reactions WHERE message_id=? AND user_id=?',[$messageId,$user['id']]);
+                else query('INSERT INTO chat_message_reactions (message_id,user_id,emoji) VALUES (?,?,?) ON DUPLICATE KEY UPDATE emoji=VALUES(emoji)',[$messageId,$user['id'],$emoji]);
+                $revision=(int)$conversation['message_revision']+1;
+                query('UPDATE chat_messages SET change_revision=? WHERE id=?',[$revision,$messageId]);
+                query('UPDATE chat_conversations SET message_revision=? WHERE id=?',[$revision,$conversationId]);
+            }
+            db()->commit();
+            chat_json(['ok'=>true]);
+        }
+        if ($action==='edit_message' || $action==='delete_message') {
+            $messageId=positive_id($_POST['message_id']??null);
+            $message=one('SELECT id,conversation_id FROM chat_messages WHERE id=? AND sender_id=?',[$messageId,$user['id']]);
+            $verb=$action==='edit_message'?'edit':'delete';
+            if (!$message) throw new InvalidArgumentException('You can '.$verb.' only your own messages.');
+            $conversationId=(int)$message['conversation_id'];
+            db()->beginTransaction();
+            $conversation=chat_lock_conversation($conversationId,(int)$user['id']);
+            $message=one('SELECT body,mentions_json FROM chat_messages WHERE id=? AND deleted_at IS NULL FOR UPDATE',[$messageId]);
+            if (!$message) throw new InvalidArgumentException('This message has been deleted.');
+            $revision=(int)$conversation['message_revision']+1;
+            $paths=[]; $newMentions=[]; $changed=true;
+            if ($action==='edit_message') {
+                $body=text_input('body',5000,false);
+                if (isset($_POST['edit_version']) && hash('sha256',$message['body'])!==$_POST['edit_version']) {
+                    throw new InvalidArgumentException('This message changed in another window. Reopen Edit and try again.');
+                }
+                if ($body==='' && !one('SELECT id FROM chat_attachments WHERE message_id=? LIMIT 1',[$messageId])) throw new InvalidArgumentException('Write a message before saving.');
+                $changed=$body!==$message['body'];
+                if ($changed) {
+                    $previous=json_decode($message['mentions_json']??'[]',true)?:[];
+                    $members=$conversation['conversation_type']==='group'?chat_mention_members($conversationId,(int)$user['id']):[];
+                    $mentions=chat_resolve_mentions($body,$members,$previous);
+                    $newMentions=array_values(array_diff($mentions,$previous));
+                    query('UPDATE chat_messages SET body=?,mentions_json=?,edited_at=NOW(),change_revision=? WHERE id=?',[$body,$mentions?json_encode($mentions):null,$revision,$messageId]);
+                }
+            } else {
+                $paths=array_column(rows('SELECT storage_path FROM chat_attachments WHERE message_id=?',[$messageId]),'storage_path');
+                query('DELETE FROM chat_attachments WHERE message_id=?',[$messageId]);
+                query('DELETE FROM chat_message_reactions WHERE message_id=?',[$messageId]);
+                query("UPDATE chat_messages SET body='',mentions_json=NULL,deleted_at=NOW(),change_revision=? WHERE id=?",[$revision,$messageId]);
+            }
+            if ($changed) query('UPDATE chat_conversations SET message_revision=? WHERE id=?',[$revision,$conversationId]);
             db()->commit();
             foreach ($paths as $path) { $absolute=__DIR__.'/'.$path; if (str_starts_with($path,'storage/chat/') && is_file($absolute)) @unlink($absolute); }
+            if ($newMentions) chat_notify($conversationId,$user,$body,0,false,$newMentions,true);
             if (($_POST['ajax']??'')==='1') chat_json(['ok'=>true]);
-            redirect('chat.php?id='.(int)$message['conversation_id'].'#chat-latest');
+            redirect('chat.php?id='.$conversationId.'#chat-latest');
         }
         if ($action==='send_message') {
             $conversationId=positive_id($_POST['conversation_id']??null);
@@ -314,25 +388,40 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     $files[]=['tmp'=>$upload['tmp_name'][$index],'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100)];
                 }
             }
-            if ($body==='' && !$files) throw new InvalidArgumentException('Write a message or choose a file to send.');
+            $voice=isset($_FILES['voice']) && ($_FILES['voice']['error']??null)!==UPLOAD_ERR_NO_FILE;
+            if ($voice) {
+                if (count($files)>=20) throw new InvalidArgumentException('Attach up to 20 items, including the voice note.');
+                $recording=chat_voice_upload($_FILES['voice']);
+                if ($totalBytes+$recording['size']>$maxBytes) throw new InvalidArgumentException('Attachments in one message must total 5 GB or less.');
+                $files[]=$recording;
+            }
+            $replyId=($_POST['reply_to_message_id']??'')!==''?positive_id($_POST['reply_to_message_id']):null;
+            if ($body==='' && !$files) throw new InvalidArgumentException('Write a message, record a voice note, or choose a file to send.');
             // Must match download-chat-attachment.php, which serves files from <project>/storage/chat.
             $directory=__DIR__.'/storage/chat';
             if ($files && !is_dir($directory) && !mkdir($directory,0700,true) && !is_dir($directory)) throw new InvalidArgumentException('Unable to create secure chat file storage.');
             if ($files && !is_writable($directory)) throw new InvalidArgumentException('Secure chat file storage is not writable by PHP.');
             db()->beginTransaction();
-            query('INSERT INTO chat_messages (conversation_id,sender_id,body) VALUES (?,?,?)',[$conversationId,$user['id'],$body]);
+            $conversation=chat_lock_conversation($conversationId,(int)$user['id']);
+            if ($replyId && !one('SELECT id FROM chat_messages WHERE id=? AND conversation_id=? AND deleted_at IS NULL',[$replyId,$conversationId])) {
+                throw new InvalidArgumentException('The message you are replying to is unavailable.');
+            }
+            $members=$conversation['conversation_type']==='group'?chat_mention_members($conversationId,(int)$user['id']):[];
+            $mentions=chat_resolve_mentions($body,$members);
+            query('INSERT INTO chat_messages (conversation_id,sender_id,body,reply_to_message_id,mentions_json) VALUES (?,?,?,?,?)',[$conversationId,$user['id'],$body,$replyId,$mentions?json_encode($mentions):null]);
             $messageId=(int)db()->lastInsertId();
             foreach ($files as $file) {
                 $relative='storage/chat/'.bin2hex(random_bytes(24)).'.bin';
                 $absolute=__DIR__.'/'.$relative;
                 if (!upload_move($file['tmp'],$absolute)) throw new InvalidArgumentException('A file could not be stored. Check available disk space and chat storage permissions.');
                 $storedFiles[]=$absolute;
-                query('INSERT INTO chat_attachments (message_id,original_file_name,storage_path,mime_type,file_size_bytes,uploaded_by) VALUES (?,?,?,?,?,?)',[$messageId,$file['name'],$relative,$file['mime'],$file['size'],$user['id']]);
+                query('INSERT INTO chat_attachments (message_id,original_file_name,storage_path,mime_type,file_size_bytes,uploaded_by,is_voice) VALUES (?,?,?,?,?,?,?)',[$messageId,$file['name'],$relative,$file['mime'],$file['size'],$user['id'],$file['is_voice']??0]);
             }
             query('UPDATE chat_participants SET last_read_message_id=GREATEST(last_read_message_id,?) WHERE conversation_id=? AND user_id=?',[$messageId,$conversationId,$user['id']]);
             query('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?',[$conversationId]);
             db()->commit();
-            chat_notify($conversationId,$user,$body,count($files));
+            chat_notify($conversationId,$user,$body,count($files),$voice,array_values($mentions));
+            if (($_POST['ajax']??'')==='1') chat_json(['ok'=>true]);
             redirect('chat.php?id='.$conversationId.'#chat-latest');
         }
         throw new InvalidArgumentException('Invalid chat action.');
@@ -355,31 +444,34 @@ if (!$selected && $conversations) {
     chat_mark_read($selectedId,(int)$user['id']);
     $conversations[0]['unread']=0;
 }
-$messages=$selected?array_reverse(rows('SELECT m.id,m.sender_id,u.full_name AS sender_name,m.body,m.created_at,m.deleted_at IS NOT NULL AS is_deleted FROM chat_messages m JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 100',[$selectedId])):[];
+$messages=$selected?array_reverse(chat_message_rows($selectedId)):[];
+$focusId=filter_var($_GET['focus']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])?:0;
+if ($messages && $focusId && $focusId<(int)$messages[0]['id']) {
+    $messages=array_merge(chat_message_rows($selectedId,'AND m.id=?',[$focusId]),$messages);
+}
 $filesByMessage=chat_attachments_from_rows($messages);
+$reactionsByMessage=chat_reactions_from_rows($messages,(int)$user['id']);
 $rolePlaceholders=implode(',',array_fill(0,count($chatRoles),'?'));
 $people=rows("SELECT u.id,u.full_name,u.role,COALESCE(d.name,'') AS department_name FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id LEFT JOIN departments d ON d.id=ep.department_id WHERE u.id<>? AND u.role IN ($rolePlaceholders) AND u.account_status='active' AND u.deleted_at IS NULL AND (u.role<>'client' OR EXISTS (SELECT 1 FROM clients cl WHERE cl.user_id=u.id AND cl.deleted_at IS NULL AND cl.is_active=1)) ORDER BY u.role='client',u.full_name",array_merge([$user['id']],$chatRoles));
 $hasClients=in_array('client',array_column($people,'role'),true);
-$initials=static function(?string $name): string { $o=''; foreach (array_slice(preg_split('/\s+/',trim((string)$name))?:[],0,2) as $p) $o.=mb_strtoupper(mb_substr($p,0,1)); return $o?:'?'; };
-$profileOf=static fn(int $id)=>one("SELECT u.id,u.full_name,u.username,u.role,u.deleted_at,ep.designation,d.name AS department_name,(SELECT cl.id FROM clients cl WHERE cl.user_id=u.id AND cl.deleted_at IS NULL ORDER BY cl.id LIMIT 1) AS client_id,(SELECT COALESCE(NULLIF(cl.whatsapp,''),cl.phone) FROM clients cl WHERE cl.user_id=u.id AND cl.deleted_at IS NULL ORDER BY cl.id LIMIT 1) AS client_phone FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id LEFT JOIN departments d ON d.id=ep.department_id WHERE u.id=?",[$id]);
+$initials='chat_initials';
+$profileOf=static fn(int $id)=>one("SELECT u.id,u.full_name,u.username,u.role,u.deleted_at,ep.designation,d.name AS department_name,(SELECT cl.id FROM clients cl WHERE cl.user_id=u.id AND cl.deleted_at IS NULL ORDER BY cl.id LIMIT 1) AS client_id FROM users u LEFT JOIN employee_profiles ep ON ep.user_id=u.id LEFT JOIN departments d ON d.id=ep.department_id WHERE u.id=?",[$id]);
 $dayLabel=static function(string $at): string { $d=date('Y-m-d',strtotime($at)); return $d===today()?'Today':($d===date('Y-m-d',strtotime('-1 day'))?'Yesterday':date('l, j M Y',strtotime($at))); };
 $isStaff=in_array($user['role'],['admin','manager'],true);
 $roomTitle=''; $roomProfile=null; $members=[]; $sharedFiles=[]; $roomState=['read_upto'=>0,'online'=>false,'presence'=>''];
+$isGroupRoom=($selected['conversation_type']??'')==='group';
+$mentionMembers=[];
 if ($selected) {
     $members=rows("SELECT u.id,u.full_name,u.role FROM chat_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=? AND p.user_id<>? ORDER BY u.full_name",[$selectedId,$user['id']]);
     $memberNames=implode(', ',array_column($members,'full_name'));
     $roomTitle=$selected['conversation_type']==='group'?($selected['title']?:$memberNames):$memberNames;
     if ($selected['conversation_type']==='private' && $members) $roomProfile=$profileOf((int)$members[0]['id']);
-    $sharedFiles=rows('SELECT a.id,a.original_file_name,a.file_size_bytes,a.created_at FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id WHERE m.conversation_id=? ORDER BY a.id DESC LIMIT 12',[$selectedId]);
+    $sharedFiles=rows('SELECT a.id,a.message_id,a.original_file_name,a.file_size_bytes,a.created_at FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id WHERE m.conversation_id=? ORDER BY a.id DESC LIMIT 12',[$selectedId]);
     $roomState=chat_room_state($selected,(int)$user['id']);
+    if ($isGroupRoom) $mentionMembers=chat_mention_members($selectedId,(int)$user['id']);
 }
 // Manual WhatsApp share: private chats open straight to the other person's number (adds 91 to 10-digit numbers).
-$waPhone='';
-if ($roomProfile) {
-    $phoneDigits=preg_replace('/\D+/','',$roomProfile['role']==='client'?(string)$roomProfile['client_phone']:(string)(one('SELECT phone FROM employee_profiles WHERE user_id=?',[(int)$roomProfile['id']])['phone']??''));
-    if (strlen($phoneDigits)===10) $phoneDigits='91'.$phoneDigits;
-    if (strlen($phoneDigits)>=11) $waPhone=$phoneDigits;
-}
+$waPhone=$selected?chat_whatsapp_phone($selectedId,(int)$user['id'],$isGroupRoom):'';
 $waBase='https://wa.me/'.$waPhone;
 $roomSub=$roomProfile?array_filter([$roomProfile['department_name'],$roomProfile['designation']?:role_label($roomProfile['role'])]):($selected?[count($members)+1 .' members']:[]);
 if ($selected && $selected['conversation_type']==='group' && !$roomState['online']) $roomSub=[]; // presence already shows the member count
@@ -418,23 +510,33 @@ page_start('Chat','chat.php'); error_message($error);
                 <button type="button" class="tc-head-btn" data-tc-info-toggle title="Chat details" aria-label="Chat details"><?= icon('kebab') ?></button>
             </header>
             <div class="tc-messages chat-messages" id="chat-messages" aria-live="polite">
-                <?php $lastDay=''; foreach ($messages as $message): $own=(int)$message['sender_id']===(int)$user['id']; $day=date('Y-m-d',strtotime($message['created_at'])); if ($day!==$lastDay): $lastDay=$day; ?><div class="tc-day" data-day="<?= h($day) ?>"><span><?= h($dayLabel($message['created_at'])) ?></span></div><?php endif; ?>
-                <article class="tc-msg chat-message<?= $own?' own':'' ?>" data-message-id="<?= (int)$message['id'] ?>"<?= (int)$message['is_deleted']===1?' data-deleted="1"':'' ?>>
-                    <?php if (!$own): ?><span class="tc-avatar tc-avatar-xs" title="<?= h($message['sender_name']) ?>"><?= h($initials($message['sender_name'])) ?></span><?php endif; ?>
-                    <div class="tc-msg-body">
-                        <?php if (!$own && $selected['conversation_type']==='group'): ?><small class="tc-sender"><?= h($message['sender_name']) ?></small><?php endif; ?>
-                        <?php if ((int)$message['is_deleted']===1): ?><p class="tc-bubble tc-deleted">🚫 This message was deleted</p><?php elseif ($message['body']!==''): ?><p class="tc-bubble"><?= chat_linkify($message['body']) ?></p><?php endif; ?>
-                        <?php foreach ($filesByMessage[(int)$message['id']]??[] as $attachment): ?><a class="tc-file chat-attachment" href="download-chat-attachment.php?id=<?= (int)$attachment['id'] ?>"><?= icon('download') ?><span><?= h($attachment['original_file_name']) ?></span><small><?= h(chat_file_size_label((int)$attachment['file_size_bytes'])) ?></small></a><?php endforeach; ?>
-                        <small class="tc-meta"><time datetime="<?= h($message['created_at']) ?>"><?= h(date('g:i A',strtotime($message['created_at']))) ?></time><?php if ($own): $seen=(int)$message['id']<=$roomState['read_upto']; ?> · <span class="tc-status<?= $seen?' is-seen':'' ?>" data-tc-status><?= $seen?'Seen':'Sent' ?></span><?php endif; ?><?php $waFilesJson=json_encode(array_map(static fn($f)=>['id'=>(int)$f['id'],'name'=>$f['original_file_name'],'mime'=>$f['mime_type']],$filesByMessage[(int)$message['id']]??[]),JSON_UNESCAPED_UNICODE); if ((int)$message['is_deleted']!==1 && ($message['body']!=='' || $waFilesJson!=='[]')): ?> · <a class="tc-wa" href="<?= h($waBase.'?text='.rawurlencode($message['body'])) ?>" target="bhavi_whatsapp" data-mode="web" data-text="<?= h($message['body']) ?>" data-files="<?= h($waFilesJson) ?>" title="Open in WhatsApp Web (Chrome)">WhatsApp Web</a><span class="tc-wa-app"> · <a class="tc-wa" href="whatsapp://send" data-mode="app" data-text="<?= h($message['body']) ?>" data-files="<?= h($waFilesJson) ?>" title="Open in WhatsApp app">App</a></span><?php endif; ?><?php if ($own && (int)$message['is_deleted']!==1): ?> · <button type="button" class="tc-del" data-tc-delete title="Delete this message">Delete</button><?php endif; ?></small>
-                    </div>
-                </article>
+                <?php $lastDay=''; foreach ($messages as $message): $day=date('Y-m-d',strtotime($message['created_at'])); if ($day!==$lastDay): $lastDay=$day; ?><div class="tc-day" data-day="<?= h($day) ?>"><span><?= h($dayLabel($message['created_at'])) ?></span></div><?php endif; ?>
+                <?= chat_message_html($message,$filesByMessage[(int)$message['id']]??[],$reactionsByMessage[(int)$message['id']]??[],(int)$user['id'],$isGroupRoom,$waBase,$roomState['read_upto']) ?>
                 <?php endforeach; ?>
                 <?php if (!$messages): ?><p class="tc-first muted">No messages yet — say hello 👋</p><?php endif; ?>
                 <span id="chat-latest"></span>
             </div>
-            <form method="post" enctype="multipart/form-data" class="tc-compose" data-chat-compose><?= csrf_field() ?><input type="hidden" name="action" value="send_message"><input type="hidden" name="conversation_id" value="<?= (int)$selectedId ?>">
+            <form method="post" enctype="multipart/form-data" class="tc-compose" data-chat-compose>
+                <?= csrf_field() ?><input type="hidden" name="action" value="send_message"><input type="hidden" name="conversation_id" value="<?= (int)$selectedId ?>"><input type="hidden" name="reply_to_message_id" value="">
+                <div class="tc-compose-context tc-quote" data-tc-context hidden>
+                    <div><strong data-tc-context-title></strong><span data-tc-context-text></span></div>
+                    <button type="button" class="tc-tool" data-tc-context-cancel aria-label="Cancel reply or edit">×</button>
+                </div>
+                <div class="tc-voice-draft" data-tc-voice-draft hidden>
+                    <span data-tc-voice-time></span>
+                    <audio controls aria-label="Preview voice note" hidden></audio>
+                    <button type="button" class="tc-tool" data-tc-voice-stop>Stop</button>
+                    <button type="button" class="tc-tool" data-tc-voice-discard>Discard</button>
+                </div>
                 <div class="tc-compose-row">
                     <label class="tc-attach" for="chat-files" title="Attach files" aria-label="Attach files"><?= icon('paperclip') ?></label><input id="chat-files" name="files[]" type="file" multiple hidden>
+                    <div class="tc-compose-tools">
+                        <button type="button" class="tc-tool" data-tc-emoji aria-expanded="false" aria-controls="chat-emojis" title="Add emoji" aria-label="Add emoji" hidden>☺</button>
+                        <?php if ($isGroupRoom): ?><button type="button" class="tc-tool" data-tc-mention aria-expanded="false" aria-controls="chat-mentions" title="Mention group member" aria-label="Mention group member" hidden>@</button><?php endif; ?>
+                        <button type="button" class="tc-tool" data-tc-voice title="Record voice note" aria-label="Record voice note" hidden>🎙</button>
+                    </div>
+                    <div class="tc-compose-popover tc-emoji-picker" id="chat-emojis" aria-label="Choose an emoji" hidden></div>
+                    <?php if ($isGroupRoom): ?><div class="tc-compose-popover tc-mention-picker" id="chat-mentions" aria-label="Group members" hidden></div><?php endif; ?>
                     <label class="sr-only" for="chat-body">Message</label><textarea id="chat-body" name="body" rows="1" maxlength="5000" placeholder="Write a message…"></textarea>
                     <button class="tc-send" type="submit" aria-label="Send"><?= icon('send') ?></button>
                 </div>
@@ -470,7 +572,7 @@ page_start('Chat','chat.php'); error_message($error);
         <?php endif; ?>
         <p class="tc-info-label">Shared files</p>
         <div class="tc-nofiles" data-tc-nofiles<?= $sharedFiles?' hidden':'' ?>>No files shared yet</div>
-        <div class="tc-shared" data-tc-shared><?php foreach ($sharedFiles as $file): ?><a href="download-chat-attachment.php?id=<?= (int)$file['id'] ?>"><?= icon('document') ?><span><?= h($file['original_file_name']) ?></span><small><?= h(chat_file_size_label((int)$file['file_size_bytes'])) ?></small></a><?php endforeach; ?></div>
+        <div class="tc-shared" data-tc-shared><?php foreach ($sharedFiles as $file): ?><a data-message="<?= (int)$file['message_id'] ?>" href="download-chat-attachment.php?id=<?= (int)$file['id'] ?>"><?= icon('document') ?><span><?= h($file['original_file_name']) ?></span><small><?= h(chat_file_size_label((int)$file['file_size_bytes'])) ?></small></a><?php endforeach; ?></div>
     </aside>
     <?php endif; ?>
 </div>
@@ -513,9 +615,11 @@ page_start('Chat','chat.php'); error_message($error);
         <button class="emp-btn emp-btn-gold" type="submit">Start chat</button>
     </form>
 </dialog>
-<script>
+<script type="module">
+import { initChatComposer } from './assets/js/chat-composer.js?v=<?= filemtime(__DIR__.'/assets/js/chat-composer.js') ?>';
+
 (() => {
-    const me=<?= (int)$user['id'] ?>, isGroupRoom=<?= $selected && $selected['conversation_type']==='group' ? 'true' : 'false' ?>, selectedId=<?= (int)$selectedId ?>, waBase=<?= json_encode($waBase ?? 'https://wa.me/',JSON_HEX_TAG|JSON_HEX_AMP) ?>, waPhone=<?= json_encode($waPhone ?? '',JSON_HEX_TAG|JSON_HEX_AMP) ?>;
+    const selectedId=<?= (int)$selectedId ?>, waBase=<?= json_encode($waBase ?? 'https://wa.me/',JSON_HEX_TAG|JSON_HEX_AMP) ?>, waPhone=<?= json_encode($waPhone ?? '',JSON_HEX_TAG|JSON_HEX_AMP) ?>;
     // WhatsApp: phones open the app via wa.me. On a computer each message has two links:
     // "WhatsApp Web" (one reused Chrome tab) and "App" (WhatsApp Desktop) - use whichever is logged in.
     const isMobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -560,11 +664,9 @@ page_start('Chat','chat.php'); error_message($error);
         const text=link.dataset.text||'',mode=link.dataset.mode||'web';
         if(files.length)sendMediaToWhatsApp(link,text,files,mode);else openWhatsApp(text,mode);
     });
-    const icons=<?= json_encode(['people'=>icon('people'),'download'=>icon('download'),'document'=>icon('document')],JSON_HEX_TAG|JSON_HEX_AMP) ?>;
+    const icons=<?= json_encode(['people'=>icon('people'),'document'=>icon('document')],JSON_HEX_TAG|JSON_HEX_AMP) ?>;
     const initials=n=>(n||'').trim().split(/\s+/).slice(0,2).map(p=>p.charAt(0).toUpperCase()).join('')||'?';
     const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
-    // Message bubble with http(s) links made clickable (text nodes only, no HTML injection).
-    const linkify=text=>{const p=el('p','tc-bubble');let last=0;for(const m of text.matchAll(/https?:\/\/[^\s<>"']+/gi)){const url=m[0].replace(/[.,!?)]+$/,'');p.append(text.slice(last,m.index));const a=el('a','',url);a.href=url;a.target='_blank';a.rel='noopener noreferrer';p.append(a);last=m.index+url.length;}p.append(text.slice(last));return p;};
     const pad=n=>String(n).padStart(2,'0');
     const localKey=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
     const dayLabel=key=>{const today=new Date(),y=new Date();y.setDate(y.getDate()-1);if(key===localKey(today))return'Today';if(key===localKey(y))return'Yesterday';const [yr,mo,da]=key.split('-').map(Number),d=new Date(yr,mo-1,da);return `${d.toLocaleDateString('en-GB',{weekday:'long'})}, ${da} ${d.toLocaleDateString('en-GB',{month:'short'})} ${yr}`;};
@@ -642,107 +744,231 @@ page_start('Chat','chat.php'); error_message($error);
     document.querySelector('[data-tc-msg-search-toggle]')?.addEventListener('click',()=>{msgSearchWrap.hidden=!msgSearchWrap.hidden;if(!msgSearchWrap.hidden)msgSearch.focus();else{msgSearch.value='';msgSearch.dispatchEvent(new Event('input'));}});
     msgSearch?.addEventListener('input',()=>{const q=msgSearch.value.trim().toLowerCase();document.querySelectorAll('.tc-msg').forEach(m=>{m.classList.toggle('is-dim',q!==''&&!m.textContent.toLowerCase().includes(q));});});
 
-    // Live messages, read receipts and presence
     const room=document.querySelector('[data-chat-room]'),box=document.getElementById('chat-messages');
     if(!room||!box)return;
+    const form=document.querySelector('[data-chat-compose]');
+    const chatUrl='chat.php?id='+selectedId;
     const latest=document.getElementById('chat-latest'),presence=document.querySelector('[data-tc-presence]');
+    const shared=document.querySelector('[data-tc-shared]'),noShared=document.querySelector('[data-tc-nofiles]');
+    const reactionOptions=<?= json_encode(CHAT_REACTIONS,JSON_UNESCAPED_UNICODE|JSON_HEX_TAG) ?>;
+    const pendingReactions=new Set();
+    let reactionPicker=null;
     let lastId=Math.max(0,...Array.from(box.querySelectorAll('[data-message-id]'),item=>Number(item.dataset.messageId)||0));
     let lastDay=Array.from(box.querySelectorAll('.tc-day')).pop()?.dataset.day||'';
-    let readUpto=<?= (int)$roomState['read_upto'] ?>;
+    let revision=<?= (int)($selected['message_revision']??0) ?>;
+    const findMessage=id=>document.getElementById('chat-message-'+id);
     const nearBottom=()=>box.scrollHeight-box.scrollTop-box.clientHeight<120;
-    const applyReceipts=()=>box.querySelectorAll('.tc-msg.own [data-tc-status]').forEach(s=>{const seen=Number(s.closest('[data-message-id]').dataset.messageId)<=readUpto;s.textContent=seen?'Seen':'Sent';s.classList.toggle('is-seen',seen);});
-    const addShared=file=>{const shared=document.querySelector('[data-tc-shared]');if(!shared||shared.querySelector(`[href$="id=${file.id}"]`))return;const a=el('a');a.href=`download-chat-attachment.php?id=${file.id}`;a.innerHTML=icons.document;a.append(el('span','',file.original_file_name),el('small','',file.size_label));shared.prepend(a);document.querySelector('[data-tc-nofiles]')?.setAttribute('hidden','');};
-    const append=message=>{
-        if(box.querySelector(`[data-message-id="${message.id}"]`))return;
-        box.querySelector('.tc-first')?.remove();
-        if(message.day!==lastDay){lastDay=message.day;const sep=el('div','tc-day');sep.dataset.day=message.day;sep.append(el('span','',dayLabel(message.day)));box.insertBefore(sep,latest);}
-        const own=Number(message.sender_id)===me,item=el('article','tc-msg chat-message'+(own?' own':''));item.dataset.messageId=message.id;if(Number(message.is_deleted)===1)item.dataset.deleted='1';
-        if(!own){const av=el('span','tc-avatar tc-avatar-xs',initials(message.sender_name));av.title=message.sender_name;item.append(av);}
-        const body=el('div','tc-msg-body');
-        if(!own&&isGroupRoom)body.append(el('small','tc-sender',message.sender_name));
-        const isDeleted=Number(message.is_deleted)===1;
-        if(isDeleted)body.append(el('p','tc-bubble tc-deleted','🚫 This message was deleted'));
-        else if(message.body)body.append(linkify(message.body));
-        (isDeleted?[]:(message.files||[])).forEach(file=>{const link=el('a','tc-file chat-attachment');link.href=`download-chat-attachment.php?id=${file.id}`;link.innerHTML=icons.download;link.append(el('span','',file.original_file_name),el('small','',file.size_label));body.append(link);addShared(file);});
-        const meta=el('small','tc-meta');meta.append(el('time','',message.time));
-        if(own){const st=el('span','tc-status','Sent');st.dataset.tcStatus='';meta.append(' · ',st);}
-        const waFiles=JSON.stringify((message.files||[]).map(f=>({id:Number(f.id),name:f.original_file_name,mime:f.mime_type})));
-        if(!isDeleted&&(message.body||waFiles!=='[]')){const wa=el('a','tc-wa',isMobile?'WhatsApp':'WhatsApp Web');wa.dataset.files=waFiles;wa.href=waBase+'?text='+encodeURIComponent(message.body||'');wa.target='bhavi_whatsapp';wa.title='Open in WhatsApp Web (Chrome)';wa.dataset.mode='web';wa.dataset.text=message.body||'';const app=el('a','tc-wa','App');app.href='whatsapp://send';app.title='Open in WhatsApp app';app.dataset.mode='app';app.dataset.text=message.body||'';app.dataset.files=waFiles;const appWrap=el('span','tc-wa-app');appWrap.append(' · ',app);meta.append(' · ',wa,appWrap);}
-        if(own&&!isDeleted){const del=el('button','tc-del','Delete');del.type='button';del.dataset.tcDelete='';del.title='Delete this message';meta.append(' · ',del);}
-        body.append(meta);item.append(body);box.insertBefore(item,latest);
-        lastId=Math.max(lastId,Number(message.id)||0);
+    const filterMessage=item=>{
+        const q=(msgSearch?.value||'').trim().toLowerCase();
+        item.classList.toggle('is-dim',q!==''&&!item.textContent.toLowerCase().includes(q));
     };
-    // Delete own message: confirm, POST, then show the "deleted" placeholder (others see it on their next refresh).
-    const markDeleted=id=>{
-        const item=box.querySelector(`[data-message-id="${id}"]`);if(!item||item.dataset.deleted)return;item.dataset.deleted='1';
-        const body=item.querySelector('.tc-msg-body');
-        body.querySelectorAll('.tc-bubble,.tc-file').forEach(n=>n.remove());
-        body.querySelectorAll('.tc-wa,.tc-wa-app,.tc-del').forEach(n=>{const prev=n.previousSibling;if(prev&&prev.nodeType===3&&prev.textContent.trim()==='·')prev.remove();n.remove();});
-        body.insertBefore(el('p','tc-bubble tc-deleted','🚫 This message was deleted'),body.querySelector('.tc-meta'));
-    };
-    box.addEventListener('click',async e=>{
-        const btn=e.target.closest('[data-tc-delete]');if(!btn)return;
-        if(!confirm('Delete this message for everyone?'))return;
-        const id=btn.closest('[data-message-id]').dataset.messageId,data=new FormData();
-        data.append('csrf',document.querySelector('[data-chat-compose] [name=csrf]').value);data.append('action','delete_message');data.append('message_id',id);data.append('ajax','1');
-        btn.disabled=true;
-        try{const r=await fetch('chat.php?id='+selectedId,{method:'POST',body:data,credentials:'same-origin'});const p=await r.json().catch(()=>({}));if(r.ok&&p.ok){markDeleted(id);refreshConversations();}else{alert(p.error||'Message could not be deleted.');btn.disabled=false;}}
-        catch(_){alert('Message could not be deleted. Check the connection.');btn.disabled=false;}
+    const applyReceipts=readUpto=>box.querySelectorAll('.tc-msg.own [data-tc-status]').forEach(status=>{
+        const seen=Number(status.closest('[data-message-id]').dataset.messageId)<=readUpto;
+        status.textContent=seen?'Seen':'Sent';
+        status.classList.toggle('is-seen',seen);
     });
-    let busy=false;
-    async function refresh(forceScroll){
-        if(busy)return;busy=true;
+    function refreshSharedFiles(message){
+        if(!shared)return;
+        if(Number(message.is_deleted)){
+            shared.querySelectorAll('[data-message="'+message.id+'"]').forEach(link=>link.remove());
+        }else{
+            for(const file of message.files){
+                const url='download-chat-attachment.php?id='+file.id;
+                if(shared.querySelector('[href="'+url+'"]'))continue;
+                const link=el('a');
+                link.href=url;
+                link.dataset.message=message.id;
+                link.innerHTML=icons.document;
+                link.append(el('span','',file.original_file_name),el('small','',file.size_label));
+                shared.prepend(link);
+            }
+            while(shared.childElementCount>12)shared.lastElementChild.remove();
+        }
+        if(noShared)noShared.hidden=shared.childElementCount>0;
+    }
+    function renderMessage(message,updating=false){
+        const existing=findMessage(message.id);
+        if(existing && Number(existing.dataset.revision)>=Number(message.change_revision))return;
+        const template=document.createElement('template');
+        template.innerHTML=message.html.trim();
+        const item=template.content.firstElementChild;
+        if(isMobile)item.querySelectorAll('.tc-wa[data-mode=web]').forEach(link=>{link.textContent='WhatsApp';});
+        let displayed=item;
+        if(existing && !item.dataset.deleted){
+            // Edits can change text and actions while a voice note is playing.
+            const oldBubble=existing.querySelector('.tc-bubble'),newBubble=item.querySelector('.tc-bubble');
+            if(oldBubble && newBubble){if(oldBubble.innerHTML!==newBubble.innerHTML)oldBubble.replaceWith(newBubble);}
+            else if(oldBubble)oldBubble.remove();
+            else if(newBubble){
+                const body=existing.querySelector('.tc-msg-body');
+                body.insertBefore(newBubble,body.querySelector('[data-tc-attachment], .tc-reactions'));
+            }
+            const oldReactions=existing.querySelector('.tc-reactions'),newReactions=item.querySelector('.tc-reactions');
+            if(oldReactions.innerHTML!==newReactions.innerHTML)oldReactions.replaceWith(newReactions);
+            const oldMeta=existing.querySelector('.tc-meta'),newMeta=item.querySelector('.tc-meta');
+            if(reactionPicker && existing.contains(reactionPicker))newMeta.querySelector('[data-tc-react]').setAttribute('aria-expanded','true');
+            if(oldMeta.innerHTML!==newMeta.innerHTML)oldMeta.replaceWith(newMeta);
+            existing.dataset.revision=item.dataset.revision;
+            existing.dataset.excerpt=item.dataset.excerpt;
+            displayed=existing;
+        }else if(existing){
+            if(reactionPicker && existing.contains(reactionPicker))closeReactionPicker();
+            existing.replaceWith(item);
+        }else if(!updating){
+            box.querySelector('.tc-first')?.remove();
+            if(message.day!==lastDay){
+                lastDay=message.day;
+                const separator=el('div','tc-day');
+                separator.dataset.day=message.day;
+                separator.append(el('span','',dayLabel(message.day)));
+                box.insertBefore(separator,latest);
+            }
+            box.insertBefore(item,latest);
+            lastId=Math.max(lastId,Number(message.id));
+        }
+        filterMessage(displayed);
+        if(updating){
+            box.querySelectorAll('[data-tc-quote="'+message.id+'"] span').forEach(quote=>{quote.textContent=item.dataset.excerpt;});
+            composer.updateReply(item);
+        }
+        if(!updating||item.dataset.deleted)refreshSharedFiles(message);
+    }
+    function jumpToMessage(item){
+        item.scrollIntoView({block:'center'});
+        box.querySelector('.is-highlighted')?.classList.remove('is-highlighted');
+        item.classList.add('is-highlighted');
+    }
+    function closeReactionPicker(){
+        if(!reactionPicker)return;
+        reactionPicker.closest('[data-message-id]').querySelector('[data-tc-react]').setAttribute('aria-expanded','false');
+        reactionPicker.remove();
+        reactionPicker=null;
+    }
+    function openReactionPicker(button){
+        const sameMessage=reactionPicker && button.closest('[data-message-id]').contains(reactionPicker);
+        closeReactionPicker();
+        if(sameMessage)return;
+        const picker=el('div','tc-reaction-picker');
+        picker.setAttribute('aria-label','Choose a reaction');
+        for(const [emoji,label] of Object.entries(reactionOptions)){
+            const option=el('button','tc-reaction',emoji);
+            option.type='button';
+            option.dataset.tcReaction=emoji;
+            option.title=label;
+            option.setAttribute('aria-label',label);
+            picker.append(option);
+        }
+        button.closest('.tc-msg-body').append(picker);
+        button.setAttribute('aria-expanded','true');
+        reactionPicker=picker;
+        if(document.activeElement===button)picker.firstElementChild.focus();
+    }
+    async function saveReaction(button){
+        const item=button.closest('[data-message-id]'),id=item.dataset.messageId;
+        if(pendingReactions.has(id))return;
+        const emoji=button.dataset.tcReaction;
+        const selected=item.querySelector('.tc-reactions [aria-pressed=true]')?.dataset.tcReaction;
+        const data=new FormData();
+        data.append('csrf',form.elements.csrf.value);
+        data.append('action','react_to_message');
+        data.append('conversation_id',String(selectedId));
+        data.append('message_id',id);
+        data.append('emoji',emoji===selected?'':emoji);
+        data.append('ajax','1');
+        pendingReactions.add(id);
+        closeReactionPicker();
         try{
-            // Seen only while the window is really in front: a chat left open behind another window must still raise the popup.
+            const response=await fetch(chatUrl,{method:'POST',body:data,credentials:'same-origin'});
+            const payload=await response.json().catch(()=>({}));
+            if(!response.ok||!payload.ok)throw new Error(payload.error||'The reaction could not be saved.');
+            refresh(false);
+        }catch(error){
+            composer.showError(error.message);
+        }finally{
+            pendingReactions.delete(id);
+        }
+    }
+    document.addEventListener('pointerdown',event=>{
+        if(!event.target.closest('[data-tc-react],.tc-reaction-picker'))closeReactionPicker();
+    });
+    box.addEventListener('keydown',event=>{
+        if(event.key==='Escape' && reactionPicker){
+            const trigger=reactionPicker.closest('[data-message-id]').querySelector('[data-tc-react]');
+            closeReactionPicker();
+            trigger.focus();
+        }
+    });
+    box.addEventListener('click',async event=>{
+        const reaction=event.target.closest('[data-tc-reaction]');
+        if(reaction){await saveReaction(reaction);return;}
+        const reactButton=event.target.closest('[data-tc-react]');
+        if(reactButton){openReactionPicker(reactButton);return;}
+        const quote=event.target.closest('[data-tc-quote]');
+        const target=quote&&findMessage(quote.dataset.tcQuote);
+        if(target && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey){
+            event.preventDefault();
+            jumpToMessage(target);
+            return;
+        }
+        const btn=event.target.closest('[data-tc-delete]');
+        if(!btn||!confirm('Delete this message for everyone?'))return;
+        const data=new FormData();
+        data.append('csrf',form.elements.csrf.value);
+        data.append('action','delete_message');
+        data.append('message_id',btn.closest('[data-message-id]').dataset.messageId);
+        data.append('ajax','1');
+        btn.disabled=true;
+        try{
+            const response=await fetch(chatUrl,{method:'POST',body:data,credentials:'same-origin'});
+            const payload=await response.json().catch(()=>({}));
+            if(!response.ok||!payload.ok)throw new Error(payload.error||'Message could not be deleted.');
+            refresh(false);
+            refreshConversations();
+        }catch(error){
+            alert(error.message);
+            btn.disabled=false;
+        }
+    });
+    const composer=initChatComposer(form,box,{
+        chatUrl,
+        members:<?= json_encode($mentionMembers,JSON_HEX_TAG|JSON_HEX_AMP|JSON_UNESCAPED_UNICODE) ?>,
+        onSaved:sent=>{refresh(sent);refreshConversations();}
+    });
+
+    let busy=false,queuedScroll=null;
+    async function refresh(forceScroll){
+        if(busy){queuedScroll=forceScroll||queuedScroll||false;return;}
+        busy=true;
+        try{
             const stick=forceScroll||nearBottom(),seen=document.visibilityState==='visible'&&document.hasFocus()?1:0;
-            const response=await fetch(`chat.php?messages=1&id=${room.dataset.conversation}&after=${lastId}&seen=${seen}`,{credentials:'same-origin',cache:'no-store'});
+            const response=await fetch(chatUrl+'&messages=1&after='+lastId+'&revision='+revision+'&seen='+seen,{credentials:'same-origin',cache:'no-store'});
             if(!response.ok)return;
             const payload=await response.json();
-            payload.messages.forEach(append);
-            (payload.deleted||[]).forEach(markDeleted);
-            readUpto=Number(payload.read_upto)||0;applyReceipts();
-            if(presence){presence.textContent=payload.presence;presence.classList.toggle('is-online',!!payload.online);}
-            if(payload.messages.length&&stick)box.scrollTop=box.scrollHeight;
-        }catch(_){}finally{busy=false;}
-    }
-    box.scrollTop=box.scrollHeight;window.setInterval(()=>refresh(false),3000);window.addEventListener('focus',()=>refresh(false));
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){refresh(false);refreshConversations();}});
-
-    // Composer: auto-grow, Enter to send, file names, upload progress
-    const compose=document.querySelector('[data-chat-compose]'),textarea=document.getElementById('chat-body'),files=document.getElementById('chat-files'),fileNames=document.getElementById('chat-file-names');
-    const grow=()=>{textarea.style.height='auto';textarea.style.height=Math.min(textarea.scrollHeight,140)+'px';};
-    textarea?.addEventListener('input',grow);
-    textarea?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();compose.requestSubmit();}});
-    files?.addEventListener('change',()=>{fileNames.textContent=files.files.length?'📎 '+Array.from(files.files,f=>f.name).join(', '):'';});
-    let sending=false;
-    if(compose)compose.addEventListener('submit',async event=>{
-        event.preventDefault();
-        if(sending||(!textarea.value.trim()&&!files.files.length))return;
-        const progress=document.getElementById('chat-upload-progress'),status=document.getElementById('chat-upload-status'),button=compose.querySelector('button[type="submit"]');
-        let pieced=null;
-        const done=msg=>{sending=false;button.disabled=false;progress.hidden=true;status.textContent=msg||'';status.classList.toggle('is-error',!!msg);if(pieced){pieced.restore();pieced=null;}};
-        sending=true;button.disabled=true;
-        const big=Array.from(files.files).reduce((sum,f)=>sum+f.size,0)>=5*1024*1024;
-        if(files.files.length){progress.hidden=false;progress.value=0;status.classList.remove('is-error');status.textContent='Uploading…';}
-        // Big files (videos…) go up in small pieces first, so they never get stuck on the hosting size limits.
-        if(big&&window.bhaviChunkUploadReady&&window.bhaviChunkUploadReady()){
-            try{
-                pieced=await window.bhaviChunkUpload(compose,p=>{progress.value=Math.floor(p.loaded/p.total*100);status.textContent=`Uploading… ${progress.value}%`+(p.count>1?` (${p.index+1} of ${p.count})`:'');});
-                status.textContent='Sending…';
-            }catch(error){done((error&&error.message)||'Upload failed. Check the connection and try again.');return;}
+            payload.messages.forEach(message=>renderMessage(message));
+            payload.updates.forEach(message=>renderMessage(message,true));
+            revision=payload.revision;
+            composer.setMembers(payload.mention_members);
+            applyReceipts(Number(payload.read_upto)||0);
+            if(presence){
+                presence.textContent=payload.presence;
+                presence.classList.toggle('is-online',!!payload.online);
+            }
+            if((payload.messages.length||forceScroll)&&stick)box.scrollTop=box.scrollHeight;
+        }catch(_){}finally{
+            busy=false;
+            if(queuedScroll!==null){
+                const scroll=queuedScroll;
+                queuedScroll=null;
+                refresh(scroll);
+            }
         }
-        const xhr=new XMLHttpRequest(),data=new FormData(compose);
-        xhr.open('POST',compose.getAttribute('action')||('chat.php?id='+selectedId));
-        if(!pieced)xhr.upload.onprogress=e=>{if(e.lengthComputable&&files.files.length){progress.value=Math.round(e.loaded/e.total*100);status.textContent=`Uploading… ${progress.value}%`;}};
-        xhr.onload=()=>{
-            const serverError=new DOMParser().parseFromString(xhr.responseText,'text/html').querySelector('.alert.error');
-            if(serverError){done(serverError.textContent.trim());return;}
-            if(xhr.status>=200&&xhr.status<400){done();textarea.value='';grow();files.value='';fileNames.textContent='';refresh(true);refreshConversations();textarea.focus();}
-            else done(xhr.status===413?'Upload exceeds the server request size limit.':'Message or file could not be sent. Please try again.');
-        };
-        xhr.onerror=()=>done('Upload failed. Check the connection and try again.');
-        xhr.send(data);
-    });
+    }
+    const focused=findMessage(<?= $focusId ?>);
+    if(focused)jumpToMessage(focused);
+    else box.scrollTop=box.scrollHeight;
+    window.setInterval(()=>refresh(false),3000);
+    window.addEventListener('focus',()=>refresh(false));
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){refresh(false);refreshConversations();}});
 })();
 </script>
 <?php page_end(); ?>

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 93;
+const PORTAL_SCHEMA_VERSION = 94;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1304,6 +1304,24 @@ function portal_install(PDO $pdo, string $database): void
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (92)');
         $addColumn('work_assignment_attachments', 'source_requirement_path', 'VARCHAR(255) NULL');
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (93)');
+        $addColumn('chat_conversations', 'message_revision', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
+        $addColumn('chat_messages', 'change_revision', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
+        $addColumn('chat_messages', 'edited_at', 'DATETIME NULL');
+        $addColumn('chat_messages', 'reply_to_message_id', 'BIGINT UNSIGNED NULL');
+        $addColumn('chat_messages', 'mentions_json', 'TEXT NULL');
+        $addColumn('chat_attachments', 'is_voice', 'TINYINT(1) NOT NULL DEFAULT 0');
+        if (!$pdo->query("SHOW INDEX FROM chat_messages WHERE Key_name='idx_chat_message_revision'")->fetch()) {
+            $pdo->exec('ALTER TABLE chat_messages ADD INDEX idx_chat_message_revision (conversation_id,change_revision)');
+        }
+        $pdo->exec("CREATE TABLE IF NOT EXISTS chat_message_reactions (
+            message_id BIGINT UNSIGNED NOT NULL,
+            user_id BIGINT UNSIGNED NOT NULL,
+            emoji VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+            PRIMARY KEY (message_id,user_id),
+            FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (94)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

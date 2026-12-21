@@ -2,6 +2,7 @@
 require_once __DIR__ . '/layout.php';
 require_once __DIR__ . '/work.php';
 require_once __DIR__ . '/requirement-files.php';
+const CLIENT_REQUEST_MAX_FILES = 100; // files per task ("Add more" boxes)
 $user=require_roles(['admin','manager','employee','client']);
 
 /** What a client can ask for, and which team handles it. */
@@ -155,7 +156,7 @@ function client_requirement_receive_chunk(): array
 /** Resolve uploaded-file tokens from the current client's session, preserving them after form validation errors. */
 function client_requirement_pending_files(array $tokens,bool $strict=true): array
 {
-    if (count($tokens)>20) throw new InvalidArgumentException('Upload up to 20 files for each request.');
+    if (count($tokens)>CLIENT_REQUEST_MAX_FILES) throw new InvalidArgumentException('Upload up to '.CLIENT_REQUEST_MAX_FILES.' files for each request.');
     $out=[];
     foreach (array_unique(array_map('strval',$tokens)) as $token) {
         $pending=$_SESSION['client_requirement_uploads'][$token]??null;
@@ -483,7 +484,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
                 $urgent=!empty($in['urgent']);
                 $upload=$raw['files'];
                 $files=client_requirement_pending_files(is_array($raw['tokens'])?$raw['tokens']:[]);
-                if ($upload && isset($upload['name']) && is_array($upload['name']) && count($upload['name'])>20) throw new InvalidArgumentException('Upload up to 20 files. Each file can be up to 5 GB.');
+                if ($upload && isset($upload['name']) && is_array($upload['name']) && count($upload['name'])>CLIENT_REQUEST_MAX_FILES) throw new InvalidArgumentException('Upload up to '.CLIENT_REQUEST_MAX_FILES.' files. Each file can be up to 5 GB.');
                 foreach (($upload && isset($upload['name']) && is_array($upload['name']))?$upload['name']:[] as $index=>$original) {
                     $uploadError=(int)($upload['error'][$index]??UPLOAD_ERR_NO_FILE);
                     if ($uploadError===UPLOAD_ERR_NO_FILE) continue;
@@ -500,7 +501,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && !in_array($_POST['action']??'',['conf
                     $type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'video/')?'video':(str_starts_with($mime,'text/')?'text':'other'));
                     $files[]=['tmp'=>$upload['tmp_name'][$index],'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100),'type'=>$type];
                 }
-                if (count($files)>20) throw new InvalidArgumentException('Upload up to 20 files. Each file can be up to 5 GB.');
+                if (count($files)>CLIENT_REQUEST_MAX_FILES) throw new InvalidArgumentException('Upload up to '.CLIENT_REQUEST_MAX_FILES.' files. Each file can be up to 5 GB.');
                 $proofUrl=null;
                 if ($paymentEntry) [$remark,$proofUrl]=payment_proof_input($in,$files);
             } catch (InvalidArgumentException $e) {
@@ -660,15 +661,16 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                 </label>
                 <?php foreach ($crTypes as $key=>$item): ?><div class="cr-hints" data-cr-hints="<?= h($key) ?>"<?= $type!==$key?' hidden':'' ?>><span>Good to mention:</span><?php foreach ($item['hints'] as $hint): ?><button type="button" data-hint="<?= h($hint) ?>"><?= h($hint) ?></button><?php endforeach; ?></div><?php endforeach; ?>
                 <div class="cr-uploads" data-cr-uploads>
-                    <p class="cr-uploads-title"><strong>Photos, videos or files</strong><small>Optional · Up to 20 files per task, 5 GB each. Uploads start when you click Send.</small></p>
+                    <p class="cr-uploads-title"><strong>Photos, videos or files</strong><small>Optional · One file in each box. Click “Add more” for another file (up to <?= CLIENT_REQUEST_MAX_FILES ?> per task, 5 GB each). Uploads start when you click Send.</small></p>
+                    <!-- One box per file: File 1, File 2, … -->
+                    <div class="cr-file-slots" data-cr-attachments>
+                        <?php foreach ($pending as $fileNo=>$file): ?><div class="cr-file-slot is-ready"><span class="cr-file-number" data-cr-file-number>File <?= $fileNo+1 ?></span><span class="cr-slot-name" data-cr-file-name>Ready · <?= h($file['name']) ?></span><input type="hidden" name="uploaded_task_files[<?= h($i) ?>][]" value="<?= h($file['token']) ?>"><button type="button" class="cr-slot-remove" data-cr-file-remove aria-label="Remove <?= h($file['name']) ?>">×</button></div><?php endforeach; ?>
+                        <?php if (count($pending)<CLIENT_REQUEST_MAX_FILES): ?><div class="cr-file-slot" data-cr-slot><span class="cr-file-number" data-cr-file-number>File <?= count($pending)+1 ?></span><label class="cr-upload-pick"><input type="file" name="task_files_<?= h($i) ?>[]" aria-label="Choose a photo, video or file" data-cr-files><span class="cr-upload-btn"><?= icon('paperclip') ?> <span data-cr-pick-text>Choose file</span></span></label><span class="cr-slot-name" data-cr-file-name>No file chosen</span><button type="button" class="cr-slot-remove" data-cr-file-remove aria-label="Remove file" hidden>×</button></div><?php endif; ?>
+                    </div>
                     <div class="cr-upload-controls">
-                        <label class="cr-upload-pick">
-                            <input type="file" name="task_files_<?= h($i) ?>[]" aria-label="Choose photos, videos or files" multiple data-cr-files>
-                            <span class="cr-upload-btn"><?= icon('paperclip') ?> <span data-cr-picker-label>Choose files</span></span>
-                        </label>
+                        <button type="button" class="cr-add-file" data-cr-add-file hidden><?= icon('plus') ?> Add more</button>
                         <small class="cr-upload-count" data-cr-file-count aria-live="polite">No files selected</small>
                     </div>
-                    <div class="cr-pending-files" data-cr-attachments><?php foreach ($pending as $number=>$file): ?><span class="cr-pending-file"><span class="cr-file-number" data-cr-file-number>File <?= $number+1 ?></span><span data-cr-file-name>Ready · <?= h($file['name']) ?></span><input type="hidden" name="uploaded_task_files[<?= h($i) ?>][]" value="<?= h($file['token']) ?>"><button type="button" data-cr-file-remove aria-label="Remove <?= h($file['name']) ?>">×</button></span><?php endforeach; ?></div>
                     <small class="cr-upload-error" data-cr-file-error role="alert" hidden></small>
                 </div>
             </fieldset>
@@ -750,68 +752,74 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
     const supportsChunkUpload = Boolean(window.XMLHttpRequest && window.FormData && window.crypto?.getRandomValues);
     const canQueueFiles = supportsChunkUpload || 'FormDataEvent' in window;
     const attachmentQueues = new WeakMap();
+    const maxFiles = <?= CLIENT_REQUEST_MAX_FILES ?>;
 
     const setupAttachments = task => {
         const uploads = task.querySelector('[data-cr-uploads]');
-        const picker = uploads.querySelector('[data-cr-files]');
-        const label = uploads.querySelector('[data-cr-picker-label]');
         const count = uploads.querySelector('[data-cr-file-count]');
         const error = uploads.querySelector('[data-cr-file-error]');
         const attachments = uploads.querySelector('[data-cr-attachments]');
-        const queue = new Map();
+        const addFile = uploads.querySelector('[data-cr-add-file]');
+        const queue = new Map(); // file box → chosen file
         attachmentQueues.set(task, queue);
+        // A copy of an empty "File n" box, used by "Add more".
+        const blankSlot = attachments.querySelector('[data-cr-slot]')?.cloneNode(true) || null;
+        const slots = () => Array.from(attachments.children);
 
         const updatePicker = () => {
-            const total = attachments.children.length;
-            attachments.querySelectorAll('[data-cr-file-number]').forEach((number, index) => {
-                number.textContent = 'File ' + (index + 1);
-            });
-            label.textContent = total ? 'Add more files' : 'Choose files';
+            const all = slots();
+            all.forEach((slot, index) => { slot.querySelector('[data-cr-file-number]').textContent = 'File ' + (index + 1); });
+            const total = all.filter(slot => slot.classList.contains('is-ready') || queue.has(slot)).length;
             count.textContent = total ? total + (total === 1 ? ' file selected' : ' files selected') : 'No files selected';
+            addFile.hidden = !blankSlot || all.length >= maxFiles;
         };
+        const newSlot = () => {
+            const slot = blankSlot.cloneNode(true);
+            attachments.appendChild(slot);
+            updatePicker();
+            return slot;
+        };
+        if (canQueueFiles) uploads.classList.add('has-file-queue');
+
         attachments.addEventListener('click', event => {
             const remove = event.target.closest('[data-cr-file-remove]');
             if (!remove) return;
-            const chip = remove.parentElement;
-            queue.delete(chip);
-            chip.remove();
+            const slot = remove.closest('.cr-file-slot');
+            queue.delete(slot);
+            slot.remove();
             error.hidden = true;
+            if (!attachments.children.length && blankSlot) newSlot(); // always keep a "File 1" box
             updatePicker();
-            picker.focus();
         });
-        if (!canQueueFiles) return;
-
-        uploads.classList.add('has-file-queue');
-        picker.addEventListener('change', () => {
-            const files = Array.from(picker.files);
-            picker.value = '';
+        // Choosing (or changing) the file in a box.
+        attachments.addEventListener('change', event => {
+            const picker = event.target.closest('[data-cr-files]');
+            if (!picker) return;
+            const slot = picker.closest('[data-cr-slot]'), file = picker.files[0];
             error.hidden = true;
-            if (attachments.children.length + files.length > 20) {
-                error.textContent = 'You can attach up to 20 files per task. Choose fewer files or remove some first.';
+            if (!file) return;
+            // The queue keeps the file; clear the box so it is not posted a second time.
+            if (canQueueFiles) { queue.set(slot, file); picker.value = ''; }
+            const name = slot.querySelector('[data-cr-file-name]');
+            name.textContent = file.name;
+            name.title = file.name;
+            slot.querySelector('[data-cr-pick-text]').textContent = 'Change';
+            const remove = slot.querySelector('[data-cr-file-remove]');
+            remove.hidden = false;
+            remove.setAttribute('aria-label', 'Remove ' + file.name);
+            slot.classList.add('cr-selected-file');
+            updatePicker();
+        });
+        // "Add more": every click adds the next box — File 2, File 3, … (empty boxes are simply skipped on Send).
+        addFile.addEventListener('click', () => {
+            if (slots().length >= maxFiles) {
+                error.textContent = 'You can attach up to ' + maxFiles + ' files per task.';
                 error.hidden = false;
                 return;
             }
-            for (const file of files) {
-                const chip = document.createElement('span');
-                chip.className = 'cr-pending-file cr-selected-file';
-                const number = document.createElement('span');
-                number.className = 'cr-file-number';
-                number.dataset.crFileNumber = '';
-                const name = document.createElement('span');
-                name.dataset.crFileName = '';
-                name.textContent = file.name;
-                name.title = file.name;
-                const remove = document.createElement('button');
-                remove.type = 'button';
-                remove.dataset.crFileRemove = '';
-                remove.setAttribute('aria-label', 'Remove ' + file.name);
-                remove.textContent = '×';
-                chip.append(number, name, remove);
-                attachments.appendChild(chip);
-                queue.set(chip, file);
-            }
-            updatePicker();
+            newSlot().querySelector('.cr-upload-btn').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         });
+        if (!canQueueFiles) return; // very old browsers: one plain file box
         updatePicker();
     };
 
@@ -945,6 +953,9 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             chip.appendChild(hidden);
             chip.querySelector('[data-cr-file-name]').textContent = 'Ready · ' + file.name;
             chip.classList.remove('cr-selected-file');
+            chip.classList.add('is-ready');
+            chip.removeAttribute('data-cr-slot'); // uploaded: no longer an empty box for "Add more"
+            chip.querySelector('.cr-upload-pick')?.remove();
             attachmentQueues.get(task).delete(chip);
         };
         const uploadFile = async ({chip, file}, onProgress) => {
@@ -1014,7 +1025,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
     } else if (canQueueFiles) {
         form.addEventListener('formdata', event => {
             for (const task of tasks()) {
-                const field = task.querySelector('[data-cr-files]').name;
+                const field = 'task_files_' + task.dataset.index + '[]';
                 event.formData.delete(field);
                 for (const file of attachmentQueues.get(task).values()) event.formData.append(field, file);
             }
