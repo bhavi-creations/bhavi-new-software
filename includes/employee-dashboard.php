@@ -2629,7 +2629,10 @@ else { $weekTasks=array_sum(array_column($submittedDays,'task_count')); $weekDon
 
 <section class="ed-hero">
     <div class="ed-hero-main">
-        <p class="ed-hero-kicker">Your day</p>
+        <div class="ed-hero-who">
+            <?php if (!empty($user['avatar_path'])): ?><img class="ed-hero-photo" src="employee-photo.php?id=<?= (int)$user['id'] ?>" alt="<?= h($user['full_name']) ?>"><?php else: ?><span class="ed-hero-photo" aria-hidden="true"><?= h(mb_strtoupper(mb_substr($firstName,0,1))) ?></span><?php endif; ?>
+            <p class="ed-hero-kicker">Your day</p>
+        </div>
         <h2 class="ed-hero-title"><?= h($heroLine) ?></h2>
         <div class="ed-hero-stats">
             <div><strong><?= $todayAttendance?h(date('g:i A',strtotime($todayAttendance['login_at']))):'—' ?></strong><span><?= $todayAttendance?'Logged in today':'Not logged in yet' ?></span></div>
