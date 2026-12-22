@@ -180,21 +180,6 @@ function chat_message_rows(int $conversationId, int $throughId, string $filter =
         WHERE m.conversation_id=? AND m.id>? $filter ORDER BY $order LIMIT 100", [$throughId, $conversationId, $throughId, ...$params]);
 }
 
-// One player markup for the sender's draft preview and every sent voice note, so both sides see the same thing.
-// assets/js/chat-voice.js drives it.
-function chat_voice_player_html(string $src = '', bool $hidden = false): string
-{
-    return '<div class="tc-voice-player" data-tc-voice-player'.($hidden ? ' hidden' : '').'>'
-        .'<button type="button" class="tc-voice-play" data-tc-voice-play aria-label="Play voice note">'
-        .'<svg class="tc-voice-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>'
-        .'<svg class="tc-voice-icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>'
-        .'</button>'
-        .'<input type="range" class="tc-voice-seek" data-tc-voice-seek min="0" max="1000" step="1" value="0" aria-label="Voice note position">'
-        .'<span class="tc-voice-clock" data-tc-voice-clock>0:00</span>'
-        .'<audio preload="metadata"'.($src !== '' ? ' src="'.h($src).'"' : '').'></audio>'
-        .'</div>';
-}
-
 function chat_message_excerpt(?string $body, bool $deleted, bool $voice): string
 {
     if ($deleted) return 'Message deleted';
@@ -234,8 +219,8 @@ function chat_message_html(array $message, array $files, array $reactions, int $
                 <?php foreach ($files as $file): $fileUrl = 'download-chat-attachment.php?id='.(int)$file['id']; ?>
                     <?php if ((int)$file['is_voice'] === 1): ?>
                         <div class="tc-voice-message" data-tc-attachment="<?= (int)$file['id'] ?>">
-                            <span class="tc-voice-badge" title="Voice note"><?= icon('mic') ?></span>
-                            <?= chat_voice_player_html($fileUrl.'&play=1') ?>
+                            <span>Voice note</span>
+                            <audio controls preload="none" src="<?= h($fileUrl) ?>&amp;play=1" aria-label="Play voice note"></audio>
                             <a href="<?= h($fileUrl) ?>" title="Download voice note" aria-label="Download voice note"><?= icon('download') ?></a>
                         </div>
                     <?php else: ?>

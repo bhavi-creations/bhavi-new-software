@@ -546,7 +546,7 @@ page_start('Chat','chat.php'); error_message($error);
                 </div>
                 <div class="tc-voice-draft" data-tc-voice-draft hidden>
                     <span data-tc-voice-time></span>
-                    <?= chat_voice_player_html('', true) ?>
+                    <audio controls aria-label="Preview voice note" hidden></audio>
                     <button type="button" class="tc-tool" data-tc-voice-stop>Stop</button>
                     <button type="button" class="tc-tool" data-tc-voice-discard>Discard</button>
                 </div>
@@ -668,8 +668,6 @@ page_start('Chat','chat.php'); error_message($error);
 </dialog>
 <script type="module">
 import { initChatComposer } from './assets/js/chat-composer.js?v=<?= filemtime(__DIR__.'/assets/js/chat-composer.js') ?>';
-import { initVoicePlayers } from './assets/js/chat-voice.js?v=<?= filemtime(__DIR__.'/assets/js/chat-voice.js') ?>';
-initVoicePlayers();
 
 (() => {
     const selectedId=<?= (int)$selectedId ?>, waBase=<?= json_encode($waBase ?? 'https://wa.me/',JSON_HEX_TAG|JSON_HEX_AMP) ?>, waPhone=<?= json_encode($waPhone ?? '',JSON_HEX_TAG|JSON_HEX_AMP) ?>;
