@@ -2631,13 +2631,15 @@ else { $weekTasks=array_sum(array_column($submittedDays,'task_count')); $weekDon
     <div class="ed-hero-main">
         <div class="ed-hero-who">
             <?php if (!empty($user['avatar_path'])): ?><img class="ed-hero-photo" src="employee-photo.php?id=<?= (int)$user['id'] ?>" alt="<?= h($user['full_name']) ?>"><?php else: ?><span class="ed-hero-photo" aria-hidden="true"><?= h(mb_strtoupper(mb_substr($firstName,0,1))) ?></span><?php endif; ?>
-            <p class="ed-hero-kicker">Your day</p>
-        </div>
-        <h2 class="ed-hero-title"><?= h($heroLine) ?></h2>
-        <div class="ed-hero-stats">
-            <div><strong><?= $todayAttendance?h(date('g:i A',strtotime($todayAttendance['login_at']))):'—' ?></strong><span><?= $todayAttendance?'Logged in today':'Not logged in yet' ?></span></div>
-            <div><strong class="is-gold"><?= $pendingCount ?></strong><span>Pending tasks</span></div>
-            <div><strong><?= count($entries) ?></strong><span>Work entries today</span></div>
+            <div class="ed-hero-intro">
+                <p class="ed-hero-kicker">Your day</p>
+                <h2 class="ed-hero-title"><?= h($heroLine) ?></h2>
+                <div class="ed-hero-stats">
+                    <div><strong><?= $todayAttendance?h(date('g:i A',strtotime($todayAttendance['login_at']))):'—' ?></strong><span><?= $todayAttendance?'Logged in today':'Not logged in yet' ?></span></div>
+                    <div><strong class="is-gold"><?= $pendingCount ?></strong><span>Pending tasks</span></div>
+                    <div><strong><?= count($entries) ?></strong><span>Work entries today</span></div>
+                </div>
+            </div>
         </div>
     </div>
     <a class="ed-hero-btn" href="employee-daily-work.php">＋ Update today’s work</a>
