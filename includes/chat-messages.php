@@ -18,48 +18,70 @@ function chat_reactions_from_rows(array $messages, int $userId): array
     return $byMessage;
 }
 
+function chat_voice_format(string $path): array
+{
+    $detected = upload_detected_mime($path);
+    $format = match ($detected) {
+        'audio/webm', 'video/webm' => ['audio/webm', 'webm'],
+        'audio/ogg', 'application/ogg' => ['audio/ogg', 'ogg'],
+        'audio/mp4', 'audio/x-m4a', 'video/mp4' => ['audio/mp4', 'm4a'],
+        default => null,
+    };
+    if ($format) return $format;
+
+    // Older MIME databases may report browser recordings as Matroska or generic binary.
+    // Check the container bytes, never the submitted filename or Content-Type.
+    $header = file_get_contents($path, false, null, 0, 4096);
+    if ($header !== false) {
+        if (str_starts_with($header, "\x1a\x45\xdf\xa3") && str_contains(substr($header, 0, 128), "\x42\x82\x84webm")
+            && (str_contains($header, 'A_OPUS') || str_contains($header, 'A_VORBIS'))) return ['audio/webm', 'webm'];
+        if (str_starts_with($header, "OggS\x00") && (str_contains($header, 'OpusHead') || str_contains($header, "\x01vorbis"))) return ['audio/ogg', 'ogg'];
+        if (substr($header, 4, 4) === 'ftyp' && preg_match('/^(?:M4A |isom|iso[2-9]|mp4[12]|dash|cmfa)$/D', substr($header, 8, 4))) return ['audio/mp4', 'm4a'];
+    }
+    throw new InvalidArgumentException('Unsupported voice recording. Choose a WebM, M4A or Ogg audio file.');
+}
+
 function chat_voice_upload(array $upload): array
 {
     $path = $upload['tmp_name'] ?? '';
-    if (($upload['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($path) || !upload_is_valid($path)) {
+    $error = $upload['error'] ?? UPLOAD_ERR_NO_FILE;
+    if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+        throw new InvalidArgumentException('The recording exceeds the server upload limit. Refresh the chat and try a shorter recording.');
+    }
+    if ($error === UPLOAD_ERR_NO_TMP_DIR || $error === UPLOAD_ERR_CANT_WRITE) {
+        throw new InvalidArgumentException('The server cannot save temporary uploads. Check the hosting upload directory and disk space.');
+    }
+    if ($error !== UPLOAD_ERR_OK || !is_string($path) || !upload_is_valid($path)) {
         throw new InvalidArgumentException('The voice note could not be uploaded. Try a shorter recording.');
     }
     $size = filesize($path);
     if (!$size || $size > CHAT_VOICE_MAX_BYTES) {
         throw new InvalidArgumentException('Voice notes must contain audio and be 10 MB or smaller.');
     }
-    $detected = (new finfo(FILEINFO_MIME_TYPE))->file($path);
-    [$mime, $ext] = match ($detected) {
-        'audio/webm', 'video/webm' => ['audio/webm', 'webm'],
-        'audio/ogg', 'application/ogg' => ['audio/ogg', 'ogg'],
-        'audio/mp4', 'audio/x-m4a', 'video/mp4' => ['audio/mp4', 'm4a'],
-        default => throw new InvalidArgumentException('This recording format is unsupported.'),
-    };
+    [$mime, $ext] = chat_voice_format($path);
     return ['tmp' => $path, 'size' => $size, 'name' => 'Voice note.'.$ext, 'mime' => $mime, 'is_voice' => 1, 'extension' => $ext];
 }
 
 function chat_store_attachment(array $file): string
 {
     $voice = !empty($file['is_voice']);
-    $folder = $voice ? CHAT_VOICE_DIR : CHAT_FILE_DIR;
-    $directory = dirname(__DIR__).'/'.$folder;
-    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
-        throw new InvalidArgumentException('Unable to create '.$folder.' for chat uploads.');
+    // Existing installs may only grant PHP write access to the original private chat folder.
+    foreach ($voice ? [CHAT_VOICE_DIR, CHAT_FILE_DIR] : [CHAT_FILE_DIR] as $folder) {
+        $directory = dirname(__DIR__).'/'.$folder;
+        if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) continue;
+        if (!is_writable($directory)) continue;
+        if ($voice && !is_file($directory.'/.htaccess') && @file_put_contents($directory.'/.htaccess', "Require all denied\n") === false) continue;
+        $relative = $folder.'/'.bin2hex(random_bytes(24)).'.'.($folder === CHAT_VOICE_DIR ? $file['extension'] : 'bin');
+        if (@upload_move($file['tmp'], dirname(__DIR__).'/'.$relative)) return $relative;
     }
-    if (!is_writable($directory)) throw new InvalidArgumentException('PHP cannot write to '.$folder.'.');
-    if ($voice && !is_file($directory.'/.htaccess') && @file_put_contents($directory.'/.htaccess', "Require all denied\n") === false) {
-        throw new InvalidArgumentException('Unable to protect the voice note folder.');
-    }
-    $relative = $folder.'/'.bin2hex(random_bytes(24)).'.'.($voice ? $file['extension'] : 'bin');
-    if (!upload_move($file['tmp'], dirname(__DIR__).'/'.$relative)) {
-        throw new InvalidArgumentException('A file could not be stored. Check available disk space and chat storage permissions.');
-    }
-    return $relative;
+    throw new InvalidArgumentException($voice
+        ? 'Cannot store the voice note. Check disk space and PHP write access to uploads/voice or storage/chat.'
+        : 'Cannot store the attachment. Check disk space and PHP write access to storage/chat.');
 }
 
 function chat_attachment_path(array $attachment): ?string
 {
-    // Older voice notes are stored alongside ordinary chat files.
+    // Both new and legacy voice notes may be stored alongside ordinary chat files.
     $relative = $attachment['storage_path'];
     $folder = dirname($relative);
     if ($folder !== CHAT_FILE_DIR && !($folder === CHAT_VOICE_DIR && (int)$attachment['is_voice'] === 1)) return null;

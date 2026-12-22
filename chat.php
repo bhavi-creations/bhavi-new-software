@@ -160,6 +160,8 @@ function chat_whatsapp_phone(int $conversationId,int $userId,bool $group): strin
 
 function chat_json(array $payload): void
 {
+    // A buffered PHP upload notice must not turn a committed send into an invalid JSON response.
+    if (ob_get_length()) ob_clean();
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
     echo json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
@@ -390,7 +392,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         if ($action==='send_message') {
             $conversationId=positive_id($_POST['conversation_id']??null);
             if (!one('SELECT conversation_id FROM chat_participants WHERE conversation_id=? AND user_id=?',[$conversationId,$user['id']])) throw new InvalidArgumentException('You are not a member of this chat.');
-            $body=trim(text_input('body',5000,false));
+            $body=isset($_POST['body'])?text_input('body',5000,false):'';
             $upload=$_FILES['files']??null; $files=[]; $maxBytes=5*1024*1024*1024; $totalBytes=0;
             if ($upload && isset($upload['name'])) {
                 if (!is_array($upload['name']) || count($upload['name'])>20) throw new InvalidArgumentException('Attach up to 20 files in one message.');
@@ -406,14 +408,17 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     $name=basename(str_replace('\\','/',(string)$originalName));
                     $name=preg_replace('/[\\x00-\\x1F\\x7F]/u','',$name)?:'chat-file';
                     if (strlen($name)>255) $name=substr($name,0,255);
-                    $mime=(new finfo(FILEINFO_MIME_TYPE))->file($upload['tmp_name'][$index])?:'application/octet-stream';
+                    $mime=upload_detected_mime($upload['tmp_name'][$index]);
                     $files[]=['tmp'=>$upload['tmp_name'][$index],'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100)];
                 }
             }
             $voice=isset($_FILES['voice']) && ($_FILES['voice']['error']??null)!==UPLOAD_ERR_NO_FILE;
+            // If hosting dropped the upload or its session token, keep the draft instead of posting the caption alone.
+            if (isset($_POST['voice_bytes']) && !$voice) throw new InvalidArgumentException('The voice note did not reach the server. Check file uploads and session storage, then try again.');
             if ($voice) {
                 if (count($files)>=20) throw new InvalidArgumentException('Attach up to 20 items, including the voice note.');
                 $recording=chat_voice_upload($_FILES['voice']);
+                if (isset($_POST['voice_bytes']) && (string)$recording['size']!==$_POST['voice_bytes']) throw new InvalidArgumentException('The voice note arrived incomplete. Please send it again.');
                 if ($totalBytes+$recording['size']>$maxBytes) throw new InvalidArgumentException('Attachments in one message must total 5 GB or less.');
                 $files[]=$recording;
             }

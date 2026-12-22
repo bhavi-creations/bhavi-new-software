@@ -33,6 +33,13 @@ function chunk_upload_piece_bytes(): int
     return max(8 * 1024, min(CHUNK_UPLOAD_MAX_PIECE, $limit - 64 * 1024));
 }
 
+/** Fileinfo can be unavailable on shared hosting. Never substitute the browser's MIME type. */
+function upload_detected_mime(string $path): string
+{
+    $info = function_exists('finfo_open') && function_exists('finfo_file') ? @finfo_open(FILEINFO_MIME_TYPE) : false;
+    return ($info ? @finfo_file($info, $path) : false) ?: 'application/octet-stream';
+}
+
 function chunk_upload_dir(string $name): string
 {
     $dir = dirname(__DIR__) . '/storage/' . $name;
@@ -167,7 +174,7 @@ function chunked_files_apply(): void
         if (!$stored || !is_file($stored['path'])) continue;
         $path = $stored['path'];
         chunked_upload_paths($path);
-        $mime = (string) ((new finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'application/octet-stream');
+        $mime = upload_detected_mime($path);
         chunked_files_place($m[2], ['name' => $stored['name'], 'full_path' => $stored['name'], 'type' => $mime, 'tmp_name' => $path, 'error' => UPLOAD_ERR_OK, 'size' => (int) filesize($path)]);
     }
     // Like PHP's own temporary uploads: whatever the page did not move away is deleted after the request.

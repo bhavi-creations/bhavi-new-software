@@ -204,11 +204,12 @@ document.querySelectorAll('[data-expires-at]').forEach(notification => {
 // bhaviChunkUpload(form, onProgress) sends every chosen file of the form that way, then swaps the file inputs
 // for "__chunked_files[]" tokens, so the normal form submit carries only text. The server
 // (includes/chunk-upload.php) puts the files back into $_FILES. Returns { restore() } to undo the swap.
-window.bhaviChunkUpload = async (form, onProgress) => {
+// extraFiles supplies in-memory recordings that do not belong to a file input.
+window.bhaviChunkUpload = async (form, onProgress, { extraFiles = [], maxPieceBytes = Infinity } = {}) => {
   const csrf = (form.querySelector('input[name="csrf"]') || {}).value || '';
-  const pieceBytes = Number(document.body.dataset.chunkBytes) || 2 * 1024 * 1024;
+  const pieceBytes = Math.min(Number(document.body.dataset.chunkBytes) || 2 * 1024 * 1024, maxPieceBytes);
   const inputs = [...form.querySelectorAll('input[type=file]')].filter(input => !input.disabled && input.name && input.files && input.files.length);
-  const jobs = inputs.flatMap(input => [...input.files].map(file => ({ input, file })));
+  const jobs = inputs.flatMap(input => [...input.files].map(file => ({ field: input.name, file }))).concat(extraFiles);
   const total = jobs.reduce((sum, job) => sum + job.file.size, 0) || 1;
   const added = [];
   const restore = () => { added.forEach(el => el.remove()); inputs.forEach(input => { input.disabled = false; }); };
@@ -234,7 +235,7 @@ window.bhaviChunkUpload = async (form, onProgress) => {
   let done = 0;
   try {
     for (let i = 0; i < jobs.length; i++) {
-      const { input, file } = jobs[i];
+      const { field, file } = jobs[i];
       if (!file.size) throw new Error('"' + file.name + '" is empty. Choose the file again.');
       const id = newId();
       let token = '';
@@ -251,7 +252,7 @@ window.bhaviChunkUpload = async (form, onProgress) => {
       if (!token) throw new Error('The server did not finish saving "' + file.name + '". Try again.');
       done += file.size;
       const hidden = document.createElement('input');
-      hidden.type = 'hidden'; hidden.name = '__chunked_files[]'; hidden.value = token + '|' + input.name;
+      hidden.type = 'hidden'; hidden.name = '__chunked_files[]'; hidden.value = token + '|' + field;
       form.appendChild(hidden); added.push(hidden);
     }
   } catch (error) { restore(); throw error; }

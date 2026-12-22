@@ -9,6 +9,24 @@ const emojis = [
 const recordingTypes = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
 const maxVoiceBytes = 10 * 1024 * 1024;
 const recordingLimitMs = 120000;
+const voicePieceBytes = 512 * 1024;
+
+function voiceFile(recording) {
+    // MediaRecorder adds codec parameters that some multipart parsers reject.
+    const type = recording.type.split(';')[0].trim().toLowerCase();
+    const extension = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/ogg': 'ogg' }[type];
+    return new File([recording], extension ? 'voice-note.' + extension : recording.name || 'voice-note', { type });
+}
+
+function sendError(xhr) {
+    if (xhr.response?.error) return xhr.response.error;
+    if (xhr.status === 401 || xhr.status === 419 || /\/login\.php(?:[?#]|$)/.test(xhr.responseURL)) {
+        return 'Your session expired. Sign in again and refresh the chat.';
+    }
+    if (xhr.status === 413) return 'Upload exceeds the server request size limit. Try a shorter recording or fewer files.';
+    if (xhr.status === 403) return 'The server denied the upload (403). Ask the administrator to check hosting upload rules.';
+    return 'Could not confirm the message was saved (HTTP ' + xhr.status + '). Check the chat before retrying.';
+}
 
 export function initChatComposer(form, messages, { chatUrl, members, onSaved }) {
     const textarea = form.elements.body;
@@ -403,27 +421,30 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
                 await stopped;
                 if (!recorded) return;
             }
-            const hasFiles = !edit && (files.files.length > 0 || Boolean(recorded));
+            const voice = !edit && recorded ? voiceFile(recorded) : null;
+            const hasFiles = !edit && (files.files.length > 0 || Boolean(voice));
             progress.hidden = !hasFiles;
             progress.value = 0;
             showStatus(hasFiles ? 'Uploading…' : '');
-            const big = hasFiles && [...files.files].reduce((sum, file) => sum + file.size, 0) >= 5 * 1024 * 1024;
-            if (big && window.bhaviChunkUploadReady?.()) {
+            const totalBytes = [...files.files].reduce((sum, file) => sum + file.size, voice?.size || 0);
+            const threshold = voice ? Math.min(voicePieceBytes, Number(document.body.dataset.chunkBytes) || voicePieceBytes) : 5 * 1024 * 1024;
+            if (hasFiles && totalBytes >= threshold && window.bhaviChunkUploadReady?.()) {
                 pieced = await window.bhaviChunkUpload(form, update => {
                     progress.value = Math.floor(update.loaded / update.total * 100);
                     showStatus('Uploading… ' + progress.value + '%');
-                });
+                }, voice ? { extraFiles: [{ field: 'voice', file: voice }], maxPieceBytes: voicePieceBytes } : {});
                 showStatus('Sending…');
             }
             const data = new FormData(form);
+            if (!files.files.length || pieced) data.delete(files.name);
             data.append('ajax', '1');
             if (edit) {
                 data.set('action', 'edit_message');
                 data.set('message_id', edit.id);
                 data.set('edit_version', edit.version);
-            } else if (recorded) {
-                const extension = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg' }[recorded.type.split(';')[0]];
-                data.append('voice', recorded, extension ? 'voice-note.' + extension : 'voice-note');
+            } else if (voice) {
+                data.set('voice_bytes', String(voice.size));
+                if (!pieced) data.set('voice', voice);
             }
             await new Promise((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
@@ -437,7 +458,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
                 };
                 xhr.onload = () => {
                     if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.ok) resolve();
-                    else reject(new Error(xhr.response?.error || (xhr.status === 413 ? 'Upload exceeds the server request size limit.' : 'The message could not be saved. Please try again.')));
+                    else reject(new Error(sendError(xhr)));
                 };
                 xhr.onerror = () => reject(new Error('Check the connection and try again.'));
                 xhr.send(data);
