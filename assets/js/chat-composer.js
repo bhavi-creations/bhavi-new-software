@@ -88,7 +88,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
         mentionButton?.toggleAttribute('hidden', members.length === 0);
         voiceButton.disabled = capturing || sending || Boolean(recorded);
         voiceDraft.hidden = Boolean(edit) || (!capturing && !recorded);
-        voicePreview.hidden = !recorded;
+        voicePreview.closest('[data-tc-voice-player]').hidden = !recorded;
         stopVoice.hidden = !recorder;
         stopVoice.disabled = recorder?.state !== 'recording';
         discardVoice.disabled = sending;
@@ -248,6 +248,7 @@ export function initChatComposer(form, messages, { chatUrl, members, onSaved }) 
 
     function clearVoice() {
         recorded = null;
+        voicePreview.pause();
         voicePreview.removeAttribute('src');
         voicePreview.load();
         if (previewUrl) URL.revokeObjectURL(previewUrl);
