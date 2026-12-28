@@ -48,6 +48,7 @@ page_start('Daily work details','manager-dailywork.php');
     </dl>
     <?php if (!empty($entry['assignment_brief'])): ?><h3>Assignment brief</h3><p class="work-report-text"><?= h($entry['assignment_brief']) ?></p><?php endif; ?>
     <h3>Remark</h3><p class="work-report-text"><?= h($entry['remark']!==null && $entry['remark']!==''?$entry['remark']:'No remark added.') ?></p>
+    <?php if ($entry['pdf_key']): ?><h3>Work PDF</h3><p class="work-report-text"><?= h($entry['pdf_name']) ?> · <?= daily_pdf_link($entry) ?> · <a href="daily-work-pdf.php?id=<?= (int) $entry['id'] ?>&amp;download=1">Download</a></p><?php endif; ?>
     <?php $metrics=[]; foreach (metric_definitions($sheet['department_code']) as $key=>[$label]) if ($entry[$key]!==null && $entry[$key]!=='') $metrics[$label]=$entry[$key]; ?>
     <?php if ($metrics): ?><details class="simple-details"><summary>Work quantities</summary><dl class="work-report-meta"><?php foreach ($metrics as $label=>$value): ?><div><dt><?= h($label) ?></dt><dd><?= h($value) ?></dd></div><?php endforeach; ?></dl></details><?php endif; ?>
 </article>

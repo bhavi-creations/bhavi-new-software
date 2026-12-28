@@ -31,6 +31,7 @@ TRUNCATE TABLE client_monthly_reviews;
 TRUNCATE TABLE requirement_assignments;
 TRUNCATE TABLE requirement_files;
 TRUNCATE TABLE client_work_reports;
+TRUNCATE TABLE seo_monthly_reports;
 TRUNCATE TABLE todo_tasks;
 
 -- Money

@@ -261,13 +261,32 @@ window.bhaviChunkUpload = async (form, onProgress, { extraFiles = [], maxPieceBy
 };
 window.bhaviChunkUploadReady = () => !!(window.fetch && window.FormData && window.crypto && window.crypto.getRandomValues && window.AbortController && document.body && document.body.dataset.chunkBytes);
 
+// Validate before sending any pieces so an incomplete report keeps the selected PDF.
+document.querySelectorAll('form[data-upload-progress="work-pdf"]').forEach(form => {
+  const days = form.elements.namedItem('result_days'), reason = form.elements.namedItem('result_reason');
+  if (days && reason) {
+    const checkResults = () => days.setCustomValidity(days.value || reason.value.trim() ? '' : 'Enter the number of days or a reason.');
+    days.addEventListener('input', checkResults);
+    reason.addEventListener('input', checkResults);
+    checkResults();
+  }
+  form.addEventListener('change', event => {
+    const input = event.target;
+    if (input.type !== 'file') return;
+    const file = input.files[0];
+    input.setCustomValidity(file && (!/\.pdf$/i.test(file.name) || file.size > 100 * 1024 * 1024) ? 'Choose a PDF up to 100 MB.' : '');
+    input.reportValidity();
+  });
+});
+
 // Forms marked data-upload-progress (assign work, re-upload a file…): when the chosen files are big, upload them
 // piece by piece with a progress bar, then submit the form normally. Small uploads keep the normal form submit.
 document.querySelectorAll('form[data-upload-progress]').forEach(form => form.addEventListener('submit', async event => {
   if (event.defaultPrevented || !window.bhaviChunkUploadReady()) return;
   const files = [...form.querySelectorAll('input[type=file]')].filter(input => !input.disabled).flatMap(input => [...(input.files || [])]);
   const total = files.reduce((sum, file) => sum + file.size, 0);
-  if (total < 5 * 1024 * 1024) return;
+  const workPdf = form.dataset.uploadProgress === 'work-pdf';
+  if (total < 5 * 1024 * 1024 && (!workPdf || (files.length <= 20 && total < Number(document.body.dataset.chunkBytes)))) return;
   event.preventDefault();
   const submitter = event.submitter;
   const mb = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB' : (bytes / 1048576).toFixed(bytes < 104857600 ? 1 : 0) + ' MB';

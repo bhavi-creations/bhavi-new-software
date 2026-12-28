@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 95;
+const PORTAL_SCHEMA_VERSION = 96;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1332,6 +1332,40 @@ function portal_install(PDO $pdo, string $database): void
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB");
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (95)');
+        $addColumn('daily_work_entries', 'pdf_key', 'CHAR(48) NULL');
+        $addColumn('daily_work_entries', 'pdf_name', 'VARCHAR(255) NULL');
+        $addColumn('notifications', 'seo_report_id', 'BIGINT UNSIGNED NULL');
+
+        // The SEO brief shares the blog target already maintained on the client profile.
+        $addColumn('clients', 'reply_to_comments', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $addColumn('clients', 'seo_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $addColumn('clients', 'monthly_newsletters', 'INT UNSIGNED NOT NULL DEFAULT 0');
+        $addColumn('clients', 'seo_brief', 'TEXT NULL');
+        $addColumn('clients', 'seo_brief_updated_at', 'DATETIME NULL');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS seo_monthly_reports (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id BIGINT UNSIGNED NOT NULL,
+            report_month DATE NOT NULL,
+            submitted_by BIGINT UNSIGNED NOT NULL,
+            pdf_key CHAR(48) NOT NULL,
+            pdf_name VARCHAR(255) NOT NULL,
+            uploaded_at DATETIME NOT NULL,
+            future_plan TEXT NOT NULL,
+            result_days INT UNSIGNED NULL,
+            result_reason TEXT NULL,
+            revision INT UNSIGNED NOT NULL DEFAULT 1,
+            approved_by BIGINT UNSIGNED NULL,
+            approved_at DATETIME NULL,
+            sent_by BIGINT UNSIGNED NULL,
+            sent_at DATETIME NULL,
+            UNIQUE KEY uq_seo_client_month (client_id, report_month),
+            INDEX idx_seo_sent_month (sent_at, report_month),
+            FOREIGN KEY (client_id) REFERENCES clients(id),
+            FOREIGN KEY (submitted_by) REFERENCES users(id),
+            FOREIGN KEY (approved_by) REFERENCES users(id),
+            FOREIGN KEY (sent_by) REFERENCES users(id)
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (96)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

@@ -8,11 +8,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $id=positive_id($_POST['id']??null);
         db()->beginTransaction();
         if (!one('SELECT id FROM daily_work_submissions WHERE id=? FOR UPDATE',[$id])) throw new InvalidArgumentException('Report not found.');
-        $assignments=array_filter(array_column(rows('SELECT assignment_id FROM daily_work_entries WHERE submission_id=?',[$id]),'assignment_id'));
+        $entries=rows('SELECT assignment_id,pdf_key FROM daily_work_entries WHERE submission_id=?',[$id]);
+        $assignments=array_filter(array_column($entries,'assignment_id'));
         query('DELETE FROM daily_work_entries WHERE submission_id=?',[$id]);
         query("UPDATE daily_work_submissions SET submission_status='draft',submitted_at=NULL,review_status='pending',reviewed_by=NULL,reviewed_at=NULL,manager_remark=NULL WHERE id=?",[$id]);
         foreach (array_unique($assignments) as $assignment) sync_assignment((int)$assignment);
-        db()->commit(); flash('Work report deleted.'); redirect('manager-dailywork.php');
+        db()->commit();
+        foreach ($entries as $entry) work_pdf_remove($entry['pdf_key']);
+        flash('Work report deleted.'); redirect('manager-dailywork.php');
     } catch (Throwable $e) { if (db()->inTransaction()) db()->rollBack(); $error=mutation_error($e); }
 }
 try { $filter=report_filter(true); } catch (InvalidArgumentException $e) { fail(422,$e->getMessage()); }

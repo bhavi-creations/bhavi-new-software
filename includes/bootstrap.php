@@ -110,6 +110,11 @@ function require_roles(array $roles = ['admin','manager','employee']): array
     return $user;
 }
 function is_staff(): bool { return in_array(current_user()['role'] ?? '', ['admin','manager'], true); }
+function is_seo_employee(array $user): bool
+{
+    return $user['role'] === 'employee' && (($user['department_code'] ?? '') === 'seo'
+        || in_array(strtolower(trim($user['department_name'] ?? '')), ['seo', 'search engine optimization', 'search engine optimization (seo)'], true));
+}
 function dashboard_path(array $user): string
 {
     if ($user['role'] === 'admin' && ($home = admin_scope_home(admin_scope($user)))) { return $home; }

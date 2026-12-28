@@ -372,6 +372,8 @@ if (
 
 
     check_csrf();
+    $newPdfKeys = [];
+    $replacedPdfKey = null;
 
 
     try {
@@ -1227,10 +1229,13 @@ if (
 
 
 
-                foreach (
-                    $validated
-                    as $task
-                ) {
+                // A removed row leaves gaps in the browser's task and file indexes.
+                $taskIndexes = array_keys($tasks);
+                foreach ($validated as $index => $task) {
+                    if ($pdf = work_pdf_upload('work_pdf', $taskIndexes[$index])) {
+                        $newPdfKeys[] = $pdf['pdf_key'];
+                        $task += $pdf;
+                    }
 
 
                     $count =
@@ -1458,10 +1463,12 @@ if (
 
 
 
-                foreach (
-                    $validated
-                    as $common
-                ) {
+                $taskIndexes = array_keys($tasks);
+                foreach ($validated as $index => $common) {
+                    if ($pdf = work_pdf_upload('work_pdf', $taskIndexes[$index])) {
+                        $newPdfKeys[] = $pdf['pdf_key'];
+                        $common += $pdf;
+                    }
 
 
                     $metrics =
@@ -1799,6 +1806,13 @@ if (
                     }
                     $common['output_link'] = $outputLink !== '' ? $outputLink : null;
                     $common['assignment_id'] = $assignmentId;
+                    if ($pdf = work_pdf_upload('work_pdf')) {
+                        $newPdfKeys[] = $pdf['pdf_key'];
+                        $common += $pdf;
+                        if ($entryId) {
+                            $replacedPdfKey = one('SELECT pdf_key FROM daily_work_entries WHERE id=? AND submission_id=?', [$entryId, $sheet['id']])['pdf_key'] ?? null;
+                        }
+                    }
                 }
 
                 if (
@@ -1988,8 +2002,8 @@ if (
 
 
             db()->commit();
-
-
+            $newPdfKeys = [];
+            work_pdf_remove($replacedPdfKey);
 
             flash(
 
@@ -2066,6 +2080,7 @@ if (
 
 
     } catch (Throwable $e) {
+        foreach ($newPdfKeys as $key) work_pdf_remove($key);
 
 
         if (
@@ -3674,7 +3689,7 @@ if (window.matchMedia('(max-width: 700px)').matches) {
                             <?php foreach ($dayEntries as $i => $entry): $typeLabel = work_type_label($entry['work_type'] ?? null); ?>
                                 <tr class="sw-entry-row" role="row">
                                     <td class="sw-num-cell" role="cell"><?= $i + 1 ?></td>
-                                    <td class="sw-task-cell" role="cell"><div class="sw-task"><strong><?php if ($typeLabel): ?><span class="work-type-label"><?= h($typeLabel) ?></span> <?php endif; ?><?= h($entry['task_title']) ?></strong><small><?= h($entry['client_name'] ?: 'Internal work') ?></small></div></td>
+                                    <td class="sw-task-cell" role="cell"><div class="sw-task"><strong><?php if ($typeLabel): ?><span class="work-type-label"><?= h($typeLabel) ?></span> <?php endif; ?><?= h($entry['task_title']) ?></strong><small><?= h($entry['client_name'] ?: 'Internal work') ?></small><?= daily_pdf_link($entry) ?></div></td>
                                     <td class="sw-time" role="cell" title="<?= h($entry['time_spent_minutes'] === null ? '' : format_work_duration($entry['time_spent_minutes'])) ?>"><span class="sw-mobile-label">Time</span><?= h($entry['time_spent_minutes'] === null ? '—' : $swHours((int) $entry['time_spent_minutes'])) ?></td>
                                     <td role="cell"><span class="sw-mobile-label">Status</span><span class="sw-pill <?= ($entry['task_status'] ?? '') === 'completed' ? 'is-done' : 'is-pending' ?>"><?= ($entry['task_status'] ?? '') === 'completed' ? 'Completed' : 'Pending' ?></span></td>
                                     <td class="sw-remark" role="cell"><?php if (($entry['remark'] ?? '') !== ''): ?><span class="sw-mobile-label">Remark</span><?= h($entry['remark']) ?><?php endif; ?></td>

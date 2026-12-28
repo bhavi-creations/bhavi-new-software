@@ -6,7 +6,7 @@ $notificationId=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['m
 if (!$notificationId) fail(404,'Notification not found or expired.');
 $notificationId=(int)$notificationId;
 $notification=one(
-    'SELECT id,sender_id,notification_type,title,message,submission_id,leave_request_id,holiday_id,requirement_id,chat_conversation_id FROM notifications WHERE id=? AND recipient_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 1 DAY)',
+    'SELECT id,sender_id,notification_type,title,message,submission_id,leave_request_id,holiday_id,requirement_id,chat_conversation_id,seo_report_id FROM notifications WHERE id=? AND recipient_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 1 DAY)',
     [$notificationId,$user['id']]
 );
 if (!$notification) fail(404,'Notification not found or expired.');
@@ -29,6 +29,8 @@ if ($notification['submission_id']) {
     $destination=is_staff()
         ? 'manager-work-details.php?id='.(int)$notification['submission_id']
         : 'employee-work-history.php';
+} elseif ($notification['seo_report_id']) {
+    $destination='seo-reports.php?report_id='.(int)$notification['seo_report_id'];
 } elseif (!empty($notification['chat_conversation_id'])) {
     // New chat message: open that conversation.
     $destination='chat.php?id='.(int)$notification['chat_conversation_id'].'#chat-latest';

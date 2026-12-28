@@ -90,16 +90,17 @@ $statusValue = $formValues['task_status'] ?? 'completed';
                 </div>
                 <div class="dw-field"><span>Social media accounts used</span><div class="status-choice dw-platforms" data-social-platforms><?php foreach ($socialChoices[(int) ($values['client_id'] ?? 0)] ?? [] as $link): ?><label><input type="checkbox" name="<?= h($prefix) ?>[platforms][]" value="<?= (int) $link['id'] ?>" <?= in_array((string) $link['id'], $selected, true) ? 'checked' : '' ?>><?= h($link['platform_name']) ?></label><?php endforeach; ?><span class="muted" data-social-empty><?= empty($socialChoices[(int) ($values['client_id'] ?? 0)]) ? 'Select a client with social accounts saved in its profile.' : '' ?></span></div></div>
                 <label class="dw-field"><span>Remark (optional)</span><textarea id="<?= h($id) ?>remark" name="<?= h($prefix) ?>[remark]" maxlength="5000"><?= h($values['remark'] ?? '') ?></textarea></label>
+                <label class="dw-field"><span>Work PDF <small>(optional, up to 100 MB)</small></span><input type="file" name="work_pdf[<?= h($index) ?>]" accept=".pdf,application/pdf"></label>
                 <div class="form-actions"><button class="dw-btn dw-btn-ghost" type="button" data-remove-daily-task>Remove client</button></div></fieldset><?php
             };
         ?>
             <p class="dw-help">Add each client separately. Choose Poster, Reel or Carousel, enter quantity, and tick the accounts where you published.</p>
-            <form method="post" class="dw-form" data-daily-work-form data-social-work-form><?= csrf_field() ?><input type="hidden" name="action" value="save_social_tasks"><div data-daily-tasks><?php foreach ($socialTaskRows as $index => $values) $renderSocialTask($index, $values); ?></div><input type="hidden" name="task_count" value="<?= count($socialTaskRows) ?>"><div class="dw-actions"><button type="submit" class="dw-btn dw-btn-gold">Save &amp; submit all work</button><button type="button" class="dw-btn dw-btn-dark" data-add-daily-task>+ Add client</button></div><p class="dw-help" data-daily-task-summary aria-live="polite"></p></form>
+            <form method="post" enctype="multipart/form-data" class="dw-form" data-upload-progress="work-pdf" data-daily-work-form data-social-work-form><?= csrf_field() ?><input type="hidden" name="action" value="save_social_tasks"><div data-daily-tasks><?php foreach ($socialTaskRows as $index => $values) $renderSocialTask($index, $values); ?></div><input type="hidden" name="task_count" value="<?= count($socialTaskRows) ?>"><div class="dw-actions"><button type="submit" class="dw-btn dw-btn-gold">Save &amp; submit all work</button><button type="button" class="dw-btn dw-btn-dark" data-add-daily-task>+ Add client</button></div><p class="dw-help" data-daily-task-summary aria-live="polite"></p></form>
             <template id="daily-task-template"><?php $renderSocialTask('__INDEX__', ['item_count' => '1', 'task_status' => 'completed']); ?></template>
             <script>window.socialClientPlatforms=<?= json_encode($socialChoices, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;</script><script src="assets/js/daily-work.js?v=<?= filemtime(__DIR__ . '/../assets/js/daily-work.js') ?>" defer></script>
 
         <?php else: ?>
-            <form method="post" class="dw-form" data-dw-form>
+            <form method="post" enctype="multipart/form-data" class="dw-form" data-upload-progress="work-pdf" data-dw-form>
                 <?= csrf_field() ?><input type="hidden" name="action" value="save_entry"><input type="hidden" name="entry_id" value="<?= h($editEntry['id'] ?? '') ?>"><input type="hidden" name="submit_mode" value="submitted">
 
                 <?php if ($pickTasks): ?>
@@ -169,6 +170,12 @@ $statusValue = $formValues['task_status'] ?? 'completed';
                     <input type="url" name="output_link" maxlength="500" placeholder="https://drive.google.com/…" value="<?= h($formValues['output_link'] ?? '') ?>">
                 </label>
 
+                <label class="dw-field"><span>Work PDF <small>(optional, up to 100 MB)</small></span>
+                    <input type="file" name="work_pdf" accept=".pdf,application/pdf">
+                </label>
+                <?php if (!empty($editEntry['pdf_key'])): ?>
+                    <p class="dw-help"><?= daily_pdf_link($editEntry) ?> · <?= h($editEntry['pdf_name']) ?>. Choose a new PDF only to replace this file.</p>
+                <?php endif; ?>
                 <label class="dw-field"><span>Remark</span>
                     <textarea id="remark" name="remark" maxlength="5000" placeholder="Anything your manager should know — changes made, waiting for client content, etc."><?= h($formValues['remark'] ?? '') ?></textarea>
                 </label>
@@ -204,6 +211,7 @@ $statusValue = $formValues['task_status'] ?? 'completed';
                                     <strong><?= h($entry['task_title'] ?: 'Work entry') ?></strong>
                                     <small><?= h(implode(' · ', array_filter([$entry['client_name'] ?? '', $typeLabel, $entry['time_spent_minutes'] ? format_work_duration($entry['time_spent_minutes']) : '']))) ?></small>
                                     <?php if (!empty($entry['output_link'])): ?><a href="<?= h($entry['output_link']) ?>" target="_blank" rel="noopener noreferrer">Output ↗</a><?php endif; ?>
+                            <?= daily_pdf_link($entry) ?>
                                 </div>
                                 <div class="dw-entry-side">
                                     <span class="dw-pill <?= ($entry['task_status'] ?? '') === 'completed' ? 'is-done' : 'is-pending' ?>"><?= ($entry['task_status'] ?? '') === 'completed' ? 'Done' : 'Pending' ?></span>

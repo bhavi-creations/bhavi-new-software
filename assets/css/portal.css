@@ -6520,3 +6520,56 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
     .pp-ads-summary .pp-figure { padding: 10px 9px; }
     .pp-ads-agreed { grid-column: 1 / -1; }
 }
+
+/* Monthly SEO reports and the shared client brief */
+.seo-page { max-width: 1080px; margin: 0 auto; overflow-wrap: anywhere; }
+.seo-head, .seo-foot, .seo-file, .seo-report summary {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+}
+.seo-head { margin-bottom: 22px; }
+.seo-head h1 { margin: 0 0 6px; color: var(--heading); font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.25; }
+.seo-head p, .seo-sub, .seo-foot { margin: 0; color: #526784; font-size: .9rem; }
+.seo-page .panel { min-width: 0; margin: 0 0 16px; padding: clamp(16px, 2.8vw, 26px); border: 1px solid var(--border); border-radius: 16px; }
+.seo-page .filters { padding: 0; margin: 0; gap: 12px; background: none; border: 0; }
+.seo-history-links { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 0 0 18px; font-size: .9rem; }
+.seo-page .field { min-width: 0; }
+.seo-page .filters .field { flex: 1 1 170px; }
+.seo-page .button, .seo-page button { margin-top: 0; }
+.seo-page .field textarea { min-height: 96px; }
+.seo-page h2 { font-size: 1.1rem; }
+.seo-page h3 { font-size: .95rem; color: var(--heading); margin: 0 0 8px; }
+.seo-page summary { font-weight: 750; font-size: 1.05rem; color: var(--heading); cursor: pointer; }
+.seo-compose summary { color: var(--blue); }
+.seo-compose form, .seo-brief-form, .seo-foot { border-top: 1px solid var(--border); padding-top: 18px; margin-top: 18px; }
+.seo-report summary { list-style: none; }
+.seo-report summary::-webkit-details-marker { display: none; }
+.seo-report summary::after { content: '+'; font-size: 1.3rem; color: var(--blue); }
+.seo-report[open] summary::after { content: '−'; }
+.seo-report summary > span:first-child { flex: 1 1 220px; }
+.seo-state { font-size: .8rem; padding: 6px 11px; border-radius: 18px; font-weight: 700; }
+.seo-state.sent { color: #116145; background: #ddf6ea; }
+.seo-state.pending { color: #8b5309; background: #fff2ce; }
+.seo-state.approved { color: #194fab; background: #e4efff; }
+.seo-sub { margin-top: 8px; }
+.seo-file, .seo-check, .seo-stats { background: #f3f7fd; border-radius: 12px; padding: 14px 16px; }
+.seo-file { margin: 18px 0; font-size: .9rem; gap: 14px; }
+.seo-file strong { flex: 1 1 180px; }
+.seo-file svg { width: 22px; height: 22px; color: var(--blue); }
+.seo-page a, .seo-check { font-weight: 650; }
+.seo-check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.seo-check input { accent-color: var(--blue); width: 19px; height: 19px; margin: 0; }
+.seo-briefs, .seo-content, .seo-stats { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; }
+.seo-briefs .panel { margin-bottom: 0; }
+.seo-stats dt { color: #526784; font-size: .82rem; }
+.seo-stats dd { margin: 4px 0 0; font-size: 1.05rem; font-weight: 750; }
+.seo-text { white-space: pre-wrap; line-height: 1.65; }
+.seo-content p { margin: 4px 0 12px; }
+@media (max-width: 900px) {
+    .seo-briefs { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 620px) {
+    .seo-content, .seo-page .fields { grid-template-columns: minmax(0,1fr); gap: 12px; }
+    .seo-page .filters .field { flex-basis: 100%; }
+    .seo-report summary > span:first-child { flex-basis: 100%; }
+    .seo-file strong { flex-basis: calc(100% - 38px); }
+}

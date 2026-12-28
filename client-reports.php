@@ -16,6 +16,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 }
 $month=client_month(); $reports=client_month_reports((int)$client['id'],$month); $byDate=[];
 $paidAdsReport = one("SELECT sent_at FROM client_report_feedback WHERE client_id=? AND report_month=? AND report_kind='paid_ads' AND paid_ads_snapshot IS NOT NULL", [$client['id'], $month->format('Y-m-d')]);
+$seoReport = one('SELECT id,sent_at FROM seo_monthly_reports WHERE client_id=? AND report_month=? AND approved_at IS NOT NULL AND sent_at IS NOT NULL', [$client['id'], $month->format('Y-m-d')]);
 $monthlyReview = one(CLIENT_SUBMITTED_REVIEWS.' AND r.review_month=?', [$client['id'], $month->format('Y-m-d')]);
 foreach ($reports as $report) $byDate[$report['report_date']][]=$report;
 $monthEnd=$month->modify('last day of this month');
@@ -60,6 +61,14 @@ page_start('Work reports','client-reports.php');
     <?php report_feedback_client_box($client, $month, 'work'); ?>
 
     <?php client_review_card($monthlyReview, $month); ?>
+
+    <?php if ($seoReport): ?>
+    <a class="pa-strip" href="seo-reports.php?report_id=<?= (int) $seoReport['id'] ?>">
+        <span class="pa-strip-icon"><?= icon('chart') ?></span>
+        <span><strong><?= h($month->format('F Y')) ?> SEO Report</strong><small>Sent <?= h(date('j F Y', strtotime($seoReport['sent_at']))) ?></small></span>
+        <em>View &rarr;</em>
+    </a>
+    <?php endif; ?>
 
     <?php if ($paidAdsReport): ?>
     <a class="pa-strip" href="client-paid-ads.php?month=<?= h($month->format('Y-m')) ?>">

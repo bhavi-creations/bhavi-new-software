@@ -45,6 +45,7 @@ const RESET_FILE_DIRS = [
     'storage/chat',
     'storage/payslips',
     'storage/requirements',
+    'storage/work-pdfs',
     'uploads/work-assignments',
     'uploads/wishes',
 ];

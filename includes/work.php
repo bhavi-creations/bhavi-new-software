@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/work-pdf.php';
 
 function creative_work_department(string $code, string $name=''): bool
 {
