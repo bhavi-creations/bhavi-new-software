@@ -3,6 +3,8 @@ require_once __DIR__ . '/layout.php';
 require_once __DIR__ . '/work.php';
 require_once __DIR__ . '/requirement-files.php';
 const CLIENT_REQUEST_MAX_FILES = 100; // files per task ("Add more" boxes)
+const CLIENT_REQUEST_MAX_PART = 16 * 1024 * 1024;
+const CLIENT_REQUEST_PARALLEL_PARTS = 3;
 $user=require_roles(['admin','manager','employee','client']);
 
 /** What a client can ask for, and which team handles it. */
@@ -49,8 +51,6 @@ function client_request_department(string $team): ?array
     return null;
 }
 $isClient=$user['role']==='client';
-$clientRecord=$isClient?one('SELECT * FROM clients WHERE user_id=? AND deleted_at IS NULL AND is_active=1',[$user['id']]):null;
-if ($isClient && !$clientRecord) fail(403,'Your client account is unavailable.');
 $clientFilter=is_staff()?(int)($_GET['client']??0):0;
 $error=null;
 
@@ -59,10 +59,66 @@ function client_requirement_chunk_bytes(): int
 {
     $limits=array_filter([chunk_upload_ini_bytes((string)ini_get('upload_max_filesize')),chunk_upload_ini_bytes((string)ini_get('post_max_size'))],static fn($bytes)=>$bytes>0);
     $limit=$limits?min($limits):2*1024*1024;
-    return min(16*1024*1024,$limit>128*1024?$limit-64*1024:max(1,intdiv($limit,2)));
+    return min(CLIENT_REQUEST_MAX_PART,$limit>128*1024?$limit-64*1024:max(1,intdiv($limit,2)));
 }
 
-/** Append one small piece of a large client-request file and register the finished file in this session. */
+/**
+ * PHP receives the request bodies in parallel before session_start(). Keep the session lock
+ * while updating the per-upload file and its received byte ranges. A tail arriving first
+ * can give the file its final length even though the middle is still missing.
+ */
+function client_requirement_write_part(string $partsDir, string $uploadId, string $name, int $size, int $offset, array $chunk): ?string
+{
+    $state = $_SESSION['client_requirement_parts'][$uploadId] ?? [
+        'file' => bin2hex(random_bytes(16)) . '.part', 'name' => $name, 'size' => $size, 'ranges' => [],
+    ];
+    if ($state['name'] !== $name || $state['size'] !== $size) throw new InvalidArgumentException('The selected file changed. Choose it again.');
+    $part = $partsDir . '/' . $state['file'];
+    $ranges = $state['ranges'];
+    $end = $offset + $chunk['size'];
+    // Bound gaps to one batch, even if a client sends an arbitrary offset.
+    if ($end > ($ranges[0] ?? 0) + CLIENT_REQUEST_PARALLEL_PARTS * client_requirement_chunk_bytes()) {
+        throw new InvalidArgumentException('Missing earlier parts of "'.$name.'". Choose the file again.');
+    }
+    if ($ranges && (!is_file($part) || filesize($part) < max($ranges))) {
+        throw new InvalidArgumentException('The upload of "'.$name.'" expired. Choose the file again.');
+    }
+    foreach ($ranges as $start => $stop) {
+        if ($offset >= $start && $end <= $stop) return ($ranges[0] ?? 0) === $size ? $part : null; // lost response
+        if ($offset < $stop && $end > $start) throw new InvalidArgumentException('Overlapping upload parts. Choose the file again.');
+    }
+    if (count($ranges) >= CLIENT_REQUEST_PARALLEL_PARTS && !isset($ranges[$end]) && !in_array($offset, $ranges, true)) {
+        throw new InvalidArgumentException('Missing earlier parts of "'.$name.'". Choose the file again.');
+    }
+
+    if (!$ranges && $offset === 0) {
+        // Usually a rename, avoiding a second full copy for a one-part file.
+        if (!move_uploaded_file($chunk['tmp_name'], $part)) throw new InvalidArgumentException('Could not save "'.$name.'". Check disk space and permissions.');
+    } else {
+        $in = @fopen($chunk['tmp_name'], 'rb');
+        $out = @fopen($part, $ranges ? 'r+b' : 'xb');
+        try {
+            if (!$in || !$out || fseek($out, $offset) !== 0 || stream_copy_to_stream($in, $out) !== $chunk['size'] || !fflush($out)) {
+                throw new InvalidArgumentException('The part of "'.$name.'" was incomplete. Check disk space and try again.');
+            }
+        } finally {
+            if ($in) fclose($in);
+            if ($out) fclose($out);
+        }
+    }
+    // Coalesce adjacent ranges so retries and large uploads need very little session data.
+    foreach ($ranges as $start => $stop) {
+        if ($stop === $offset) { $offset = $start; unset($ranges[$start]); }
+        if ($start === $end) { $end = $stop; unset($ranges[$start]); }
+    }
+    $ranges[$offset] = $end;
+    $state['ranges'] = $ranges;
+    $state['at'] = time();
+    $_SESSION['client_requirement_parts'][$uploadId] = $state;
+    return ($ranges[0] ?? 0) === $size ? $part : null;
+}
+
+/** Store one part of a client-request file and register the finished file in this session. */
 function client_requirement_receive_chunk(): array
 {
     $uploadId=(string)($_POST['upload_id']??'');
@@ -76,7 +132,8 @@ function client_requirement_receive_chunk(): array
     $completed=$_SESSION['client_requirement_chunk_ids'][$uploadId]??null;
     if ($completed) {
         $pending=$_SESSION['client_requirement_uploads'][$completed['token']]??null;
-        if ($pending && $completed['name']===$name && (int)$completed['size']===$size && requirement_file_path(['file_path'=>(string)$pending['path']])) return ['done'=>true,'token'=>$completed['token'],'name'=>$name];
+        if ($completed['name']!==$name || (int)$completed['size']!==$size) throw new InvalidArgumentException('The selected file changed. Choose it again.');
+        if ($pending && requirement_file_path(['file_path'=>(string)$pending['path']])) return ['done'=>true,'token'=>$completed['token'],'name'=>$name];
         unset($_SESSION['client_requirement_chunk_ids'][$uploadId]);
     }
     $chunk=$_FILES['chunk']??null;
@@ -97,6 +154,9 @@ function client_requirement_receive_chunk(): array
 
     if ($offset===0) {
         foreach (glob($partsDir.'/*.part')?:[] as $oldPart) if (@filemtime($oldPart)<time()-86400) @unlink($oldPart);
+        foreach ($_SESSION['client_requirement_parts']??[] as $id=>$state) {
+            if ($state['at']<time()-86400) unset($_SESSION['client_requirement_parts'][$id]);
+        }
         if (empty($_SESSION['client_requirement_uploads'])) $_SESSION['client_requirement_uploads']=[];
         foreach ($_SESSION['client_requirement_uploads'] as $token=>$pending) {
             if ((int)($pending['at']??0)<time()-86400) {
@@ -110,29 +170,10 @@ function client_requirement_receive_chunk(): array
             }
         }
     }
-    $part=$partsDir.'/'.$uploadId.'.part';
+    $part=client_requirement_write_part($partsDir,$uploadId,$name,$size,$offset,$chunk);
+    if ($part===null) return ['done'=>false];
     clearstatcache(true,$part);
-    $have=is_file($part)?(int)filesize($part):0;
-    if ($offset===0 && $have>0 && $have!==$chunkSize) { @unlink($part); $have=0; }
-    if ($have>$offset && $have<$offset+$chunkSize) {
-        $partial=@fopen($part,'c+b');
-        if (!$partial) throw new InvalidArgumentException('The part of "'.$name.'" could not be resumed. Check uploads/files permissions.');
-        flock($partial,LOCK_EX); ftruncate($partial,$offset); fflush($partial); flock($partial,LOCK_UN); fclose($partial); $have=$offset;
-    }
-    if ($have===$offset) {
-        $in=@fopen((string)$chunk['tmp_name'],'rb'); $out=@fopen($part,'c+b');
-        if (!$in || !$out) { if ($in) fclose($in); if ($out) fclose($out); throw new InvalidArgumentException('The part of "'.$name.'" could not be saved. Check uploads/files permissions and disk space.'); }
-        flock($out,LOCK_EX); fseek($out,$offset);
-        $copied=stream_copy_to_stream($in,$out);
-        fflush($out);
-        if ($copied!==$chunkSize) { ftruncate($out,$offset); flock($out,LOCK_UN); fclose($in); fclose($out); throw new InvalidArgumentException('The part of "'.$name.'" was incomplete. Check disk space and try again.'); }
-        flock($out,LOCK_UN); fclose($in); fclose($out);
-        $have+=$chunkSize;
-    } elseif ($have!==$offset+$chunkSize) {
-        throw new InvalidArgumentException('Upload of "'.$name.'" got out of order. Choose the file again.');
-    } // A retried part already reached disk; do not append it twice.
-    if ($have<$size) return ['done'=>false];
-    if ($have!==$size) throw new InvalidArgumentException('The uploaded size of "'.$name.'" did not match. Choose the file again.');
+    if (filesize($part)!==$size) throw new InvalidArgumentException('The uploaded size of "'.$name.'" did not match. Choose the file again.');
 
     $mime=(string)((new finfo(FILEINFO_MIME_TYPE))->file($part)?:'application/octet-stream');
     [$relative,$absolute]=requirement_upload_target($mime,$name);
@@ -150,6 +191,7 @@ function client_requirement_receive_chunk(): array
     $token=bin2hex(random_bytes(16));
     $_SESSION['client_requirement_uploads'][$token]=['path'=>$relative,'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100),'type'=>$type,'at'=>time(),'upload_id'=>$uploadId];
     $_SESSION['client_requirement_chunk_ids'][$uploadId]=['token'=>$token,'name'=>$name,'size'=>$size,'at'=>time()];
+    unset($_SESSION['client_requirement_parts'][$uploadId]);
     return ['done'=>true,'token'=>$token,'name'=>$name];
 }
 
@@ -189,6 +231,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && (($_GET['upload_chunk']??'')==='1' ||
     echo json_encode($chunkResult,JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
+
+// current_user() already checks for an active client. Load the full record only for the form.
+$clientRecord=$isClient?one('SELECT * FROM clients WHERE user_id=? AND deleted_at IS NULL AND is_active=1',[$user['id']]):null;
+if ($isClient && !$clientRecord) fail(403,'Your client account is unavailable.');
 
 /** Amount and date the client wrote in a payment proof ("Amount: ₹50000", "Paid on: 2026-11-11"). */
 function payment_proof_values(string $brief): array
@@ -903,6 +949,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
         const uploadUrl = new URL(location.href);
         uploadUrl.searchParams.set('upload_chunk','1');
         let chunkSize = <?= client_requirement_chunk_bytes() ?>;
+        const parallelParts = <?= CLIENT_REQUEST_PARALLEL_PARTS ?>;
         const uploadStates = new WeakMap();
         const uploadId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
         const prettySize = bytes => bytes>=1073741824?(bytes/1073741824).toFixed(2)+' GB':(bytes/1048576).toFixed(1)+' MB';
@@ -934,8 +981,10 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             waitForActivity();
             xhr.send(fd);
         });
-        const sendPart = async (fd,onProgress) => {
+        const sendPart = async (fd, state, onProgress) => {
             for (let attempt=1;;attempt++) {
+                // Another response may have confirmed the entire file while this request was retrying.
+                if (state.token) return {done: true, token: state.token};
                 try {
                     return await requestPart(fd,onProgress);
                 } catch (error) {
@@ -958,33 +1007,60 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             chip.querySelector('.cr-upload-pick')?.remove();
             attachmentQueues.get(task).delete(chip);
         };
-        const uploadFile = async ({chip, file}, onProgress) => {
+        const uploadFile = async ({file}, onProgress) => {
             if (!file.size) throw new Error('"'+file.name+'" is empty. Choose the file again.');
             if (file.size>5*1024**3) throw new Error('"'+file.name+'" is larger than 5 GB.');
-            let state=uploadStates.get(chip);
-            if (!state) { state={id:uploadId(),offset:0}; uploadStates.set(chip,state); }
-            while (state.offset<file.size) {
-                const partBytes=Math.min(file.size-state.offset,chunkSize);
-                const end=state.offset+partBytes, fd=new FormData();
-                fd.append('csrf',csrf); fd.append('action','upload_requirement_chunk'); fd.append('upload_id',state.id);
-                fd.append('offset',String(state.offset)); fd.append('size',String(file.size)); fd.append('name',file.name);
-                fd.append('chunk',file.slice(state.offset,end),'chunk');
-                let result;
-                try {
-                    result=await sendPart(fd,fraction=>onProgress(state.offset+Math.floor(fraction*partBytes)));
-                } catch (error) {
-                    if (error.status!==413 || partBytes<=16*1024) throw error;
-                    // Hosting proxies can impose a smaller limit than PHP advertises.
-                    chunkSize=Math.floor(partBytes/2);
-                    onProgress(state.offset);
-                    continue;
-                }
-                if (result.done) state.token=result.token;
-                state.offset=result.done?file.size:end;
-                onProgress(state.offset);
+            // Retry the same File, but never reuse its offsets if the client changes the selection.
+            let state = uploadStates.get(file);
+            if (!state) {
+                state = {id: uploadId(), saved: 0, parts: []};
+                uploadStates.set(file, state);
             }
+            const update = () => onProgress(state.saved + state.parts.reduce((sum, part) => sum + part.loaded, 0));
+            const sendRange = async part => {
+                while (part.offset < part.end && !state.token) {
+                    const bytes = Math.min(chunkSize, part.end - part.offset);
+                    const fd = new FormData();
+                    fd.append('csrf',csrf); fd.append('action','upload_requirement_chunk'); fd.append('upload_id',state.id);
+                    fd.append('offset',String(part.offset)); fd.append('size',String(file.size)); fd.append('name',file.name);
+                    fd.append('chunk',file.slice(part.offset, part.offset + bytes),'chunk');
+                    try {
+                        const result = await sendPart(fd, state, fraction => {
+                            part.loaded = Math.floor(fraction * bytes);
+                            update();
+                        });
+                        if (result.done) state.token = result.token;
+                        part.offset += bytes;
+                        state.saved += bytes;
+                    } catch (error) {
+                        if (error.status !== 413 || bytes <= 16*1024) throw error;
+                        // Split just this rejected range if the proxy has a smaller limit than PHP.
+                        chunkSize = Math.min(chunkSize, Math.floor(bytes / 2));
+                    } finally {
+                        part.loaded = 0;
+                        update();
+                    }
+                }
+            };
+            update();
+            while (state.saved < file.size && !state.token) {
+                if (!state.parts.length) {
+                    const remaining = file.size - state.saved;
+                    const count = Math.min(parallelParts, Math.ceil(remaining / chunkSize));
+                    const length = Math.min(chunkSize, Math.ceil(remaining / count));
+                    for (let offset = state.saved; offset < file.size && state.parts.length < count; offset += length) {
+                        state.parts.push({offset, end: Math.min(file.size, offset + length), loaded: 0});
+                    }
+                }
+                // Drain the batch before showing Retry. Keep each acknowledged offset on failure.
+                const results = await Promise.allSettled(state.parts.map(sendRange));
+                const failed = results.find(result => result.status === 'rejected');
+                if (failed && !state.token) throw failed.reason;
+                state.parts = [];
+            }
+            uploadStates.delete(file);
             if (!state.token) throw new Error('The server did not finish saving "'+file.name+'". Try again.');
-            uploadStates.delete(chip);
+            onProgress(file.size);
             return state.token;
         };
         const runChunkedSubmit = async () => {
@@ -997,7 +1073,7 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
             progress.hidden=false; $p('[data-cr-progress-error]').hidden=true; $p('[data-cr-progress-actions]').hidden=true;
             try {
                 for (let index=0;index<jobs.length;index++) {
-                    const job=jobs[index], state=uploadStates.get(job.chip);
+                    const job=jobs[index];
                     $p('[data-cr-progress-file]').textContent=(jobs.length>1?(index+1)+' of '+jobs.length+' · ':'')+job.file.name;
                     const update=sent=>{
                         const bytes=doneBytes+sent, percent=total?Math.floor(bytes/total*100):100;
@@ -1005,7 +1081,6 @@ $crTaskBlock=static function (string $i, int $number, array $task, array $pendin
                         $p('[data-cr-progress-percent]').textContent=percent+'%';
                         $p('[data-cr-progress-size]').textContent=prettySize(bytes)+' / '+prettySize(total);
                     };
-                    if (state) update(state.offset); else update(0);
                     const token=await uploadFile(job,update);
                     addReadyFile(job,token);
                     doneBytes+=job.file.size;

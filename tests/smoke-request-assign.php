@@ -155,6 +155,28 @@ try {
     ok(!str_contains($page, 'download-requirement-files.php?id=' . $req['id']), 'Download all hidden when fewer than 2 files are on the server');
     rename($moved, $disk);
 
+    echo "Parallel client upload\n";
+    $parallelId = bin2hex(random_bytes(16));
+    $sendPart = static function (int $offset, string $data, string $name = 'parts.mp4') use ($cl, $parallelId, $mk): array {
+        $r = $cl->post('client-reuirement.php?upload_chunk=1', [
+            'upload_id' => $parallelId, 'offset' => (string) $offset, 'size' => '12',
+            'name' => $name, 'chunk' => $mk('chunk', $data),
+        ]);
+        return [$r['status'], json_decode($r['body'], true, flags: JSON_THROW_ON_ERROR)];
+    };
+    ok($sendPart(8, 'ijkl') === [200, ['done' => false]], 'last part arriving first does not finish a file with gaps');
+    ok($sendPart(0, 'abcd') === [200, ['done' => false]], 'first part arriving later keeps the tail and waits for the middle');
+    ok($sendPart(0, 'abcd') === [200, ['done' => false]], 'retry of an acknowledged part is harmless');
+    ok($sendPart(2, 'cdef')[0] === 400 && $sendPart(4, 'efgh', 'changed.mp4')[0] === 400, 'overlapping parts and changed file names are rejected');
+    [$status, $complete] = $sendPart(4, 'efgh');
+    ok($status === 200 && $complete['done'] && !empty($complete['token']) && $sendPart(4, 'efgh')[1] === $complete, 'filling the gap completes the file exactly once');
+    $r = $cl->post('client-reuirement.php', [
+        'action' => 'submit_requirement', 'tasks[0][type]' => 'reel', 'tasks[0][remark]' => 'Parallel upload',
+        'tasks[0][due_date]' => $due, 'uploaded_task_files[0][0]' => $complete['token'],
+    ]);
+    $parallelFile = val('SELECT id FROM requirement_files WHERE original_file_name=?', ['parts.mp4']);
+    ok($r['status'] === 303 && $cl->req('download-requirement-file.php?id=' . $parallelFile)['body'] === 'abcdefghijkl', 'all bytes download in their original order');
+
     echo "Large video backup\n";
     $videoName = 'Client reel.mp4';
     $videoSize = 31 * 1024 * 1024;
