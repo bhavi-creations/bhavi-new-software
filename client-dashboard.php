@@ -47,8 +47,6 @@ page_start('Dashboard','client-dashboard.php');
 
     <?= mm_countdown_card($client,true) ?>
 
-    <?php client_review_card($latestReview, $month, true); ?>
-
     <div class="cd-section-head">
         <h2>Your content · <?= h($month->format('F Y')) ?></h2>
         <span><?= $totalDone ?> of <?= $totalTarget ?> delivered · <?= $daysLeft ?> <?= $daysLeft===1?'day':'days' ?> left this month</span>
@@ -89,6 +87,8 @@ page_start('Dashboard','client-dashboard.php');
             <a class="cd-help-line" href="client-reuirement.php">💬 Send us a request</a>
         </section>
     </div>
+
+    <?php client_review_card($latestReview, $month, true); ?>
 
     <div class="cd-shortcuts">
         <a class="cd-card cd-shortcut" href="client-details.php"><span class="cd-short-icon"><?= icon('briefcase') ?></span><h3>Project details</h3><p>Contact details, package and social accounts.</p><b>View details →</b></a>

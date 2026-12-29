@@ -852,7 +852,7 @@ try {
         str_contains($servicePage, 'Use animated logo</textarea>') && str_contains($servicePage, 'End card</textarea>'),
         'the shorter Intro and Outro labels show the saved guidelines');
     $clientListPage = $admin->req('add-client.php')['body'];
-    ok(preg_match('/<span>To-do<\/span>(?:<em[^>]*>\d+<\/em>)?<\/a><p class="nav-section-title">Clients<\/p>/', $clientListPage) &&
+    ok(preg_match('/<span>To-do<\/span>(?:<em[^>]*>\d+<\/em>)?<\/a>.*?<details class="nav-section"[^>]*><summary>.*?<span>Clients<\/span>/s', $clientListPage) &&
         preg_match('~<a href="ongoing-work\.php"[^>]*>.*?<span>Ongoing Work</span></a><a href="add-client\.php"~s', $clientListPage) &&
         preg_match('~<h2 id="ongoing-work-heading">Ongoing Work</h2>.*<h1>Projects &amp; Clients</h1>~s', $clientListPage) &&
         str_contains($clientListPage, 'id="ongoing-client-search"') && str_contains($clientListPage, 'name="project_client"') &&

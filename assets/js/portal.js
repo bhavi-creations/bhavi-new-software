@@ -456,3 +456,18 @@ document.querySelectorAll('form[data-upload-progress]').forEach(form => form.add
   setInterval(poll, 8000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poll(); });
 })();
+
+// Closed sidebar sections show the total of the numbers on their links; keep it right when a link's number changes.
+document.querySelectorAll('.nav-section').forEach(section => {
+  const links = section.querySelector('.nav-section-links'), chevron = section.querySelector('.nav-chevron');
+  new MutationObserver(() => {
+    const counts = [...links.querySelectorAll('.nav-badge')].map(badge => parseInt(badge.textContent, 10) || 0);
+    const total = counts.reduce((sum, count) => sum + count, 0), dot = links.querySelector('.nav-dot');
+    section.querySelector('.nav-section-badge')?.remove();
+    if (!total && !dot) return;
+    const mark = document.createElement(total ? 'em' : 'i');
+    mark.className = 'nav-section-badge' + (total ? '' : ' is-dot');
+    mark.textContent = total > 99 ? '99+' : (total || '');
+    chevron.before(mark);
+  }).observe(links, { childList: true, subtree: true, characterData: true });
+});

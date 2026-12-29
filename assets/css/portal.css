@@ -6573,3 +6573,32 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
     .seo-report summary > span:first-child { flex-basis: 100%; }
     .seo-file strong { flex-basis: calc(100% - 38px); }
 }
+
+/* ==========================================================================
+   Sidebar sections that open and close (Managing Director, employee, client),
+   with slimmer rows so the whole menu fits on one screen.
+   ========================================================================== */
+.portal-sidebar .sectioned-nav{gap:2px}
+.portal-sidebar .sectioned-nav a{padding:9px 12px}
+.portal-sidebar .portal-brand-logo{padding-bottom:16px}
+.nav-section summary{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:9px;color:#e4efff;font-size:13px;font-weight:550;cursor:pointer;list-style:none;transition:background .16s}
+.nav-section summary::-webkit-details-marker{display:none}
+.nav-section summary:hover,.nav-section[open]>summary{background:#ffffff1a}
+.nav-section summary:focus-visible{outline:2px solid #e2bf62;outline-offset:-2px}
+.nav-section summary svg{flex-shrink:0}
+.nav-section summary span{flex:1;min-width:0;color:inherit}
+.nav-section summary small{display:block;margin-top:1px;color:#b9cbe8;font-size:11px;font-weight:400;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-section summary{padding-top:7px;padding-bottom:7px}
+.nav-section .nav-chevron{display:inline-flex;opacity:.7;transition:transform .16s}
+.nav-section[open] .nav-chevron{transform:rotate(180deg)}
+.nav-section-badge{min-width:20px;padding:1px 7px;border-radius:999px;background:#f5c451;color:#102342;font-size:11px;font-style:normal;font-weight:700;line-height:18px;text-align:center}
+.nav-section-badge.is-dot{min-width:0;width:7px;height:7px;padding:0;background:#e2bf62}
+.nav-section[open] .nav-section-badge{display:none}
+.nav-section-links{display:grid;gap:1px;margin:3px 0 6px 20px;padding-left:8px;border-left:1px solid #ffffff30}
+.portal-sidebar .nav-section-links a{gap:9px;padding:7px 10px;font-size:12.5px}
+.portal-sidebar .nav-section-links a svg{width:16px;height:16px}
+
+/* Easier to read headings and links on the Managing Director dashboard. */
+.admin-dashboard .admin-card-heading h2{font-size:16px}
+.admin-dashboard .admin-card-heading p,.admin-dashboard .admin-card-heading>a,.admin-metric-label,.admin-metric-card>small{font-size:12px}
+.admin-dashboard>.admin-dashboard-card{margin-bottom:14px}

@@ -142,7 +142,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
                 ['href' => 'manager-leave-requist.php', 'label' => 'Leave Requests', 'icon' => 'calendar', 'badge' => $pendingLeaves],
                 ['href' => 'admin-holidays.php', 'label' => 'Holidays', 'icon' => 'calendar'],
                 ['href' => 'office-timings.php', 'label' => 'Office Timings', 'icon' => 'clock'],
-                ['href' => 'page-access.php', 'label' => 'Employee access', 'icon' => 'lock'],
+                ['href' => 'page-access.php', 'label' => 'Employee Page Access', 'icon' => 'lock'],
                 ['href' => 'md-logins.php', 'label' => 'MD logins', 'icon' => 'key'],
             ],
             'Salary' => [
@@ -150,14 +150,12 @@ function page_start(string $title, string $active = '', bool $showHeading = true
                 ['href' => 'payslips.php', 'label' => 'Employee Payslips', 'icon' => 'money'],
             ],
             'Work & Tasks' => [
-                ['href' => 'manager-assign-work.php', 'label' => 'Assign Tasks', 'icon' => 'tasks'],
-                ['href' => 'manager-assigned-status.php', 'label' => 'Assigned Work Status', 'icon' => 'tasks'],
-                ['label' => 'Work Reports', 'icon' => 'document', 'badge' => $todayReports, 'children' => [
-                    ['href' => 'manager-dailywork.php', 'label' => 'Daily Work Report'],
-                    ['href' => 'admin-client-work-report.php', 'label' => 'Client Work Report'],
-                ]],
+                ['href' => 'manager-assign-work.php', 'label' => 'Assign Work', 'icon' => 'tasks'],
+                ['href' => 'manager-assigned-status.php', 'label' => 'Work Status', 'icon' => 'tasks'],
+                ['href' => 'manager-dailywork.php', 'label' => 'Daily Work Report', 'icon' => 'document', 'badge' => $todayReports],
+                ['href' => 'admin-client-work-report.php', 'label' => 'Client Work Report', 'icon' => 'document'],
                 ['href' => 'content-schedule.php', 'label' => 'Content schedule', 'icon' => 'calendar', 'badge' => count_value("SELECT COUNT(*) FROM content_schedule WHERE status='scheduled' AND deleted_at IS NULL AND scheduled_at<=?", [date('Y-m-d H:i:s', time() + SCHEDULE_REMIND_BEFORE_MIN * 60)])],
-                ['href' => 'manager-monthly-design-report.php', 'label' => 'Reports & Analytics', 'icon' => 'chart'],
+                ['href' => 'manager-monthly-design-report.php', 'label' => 'Monthly Work Report', 'icon' => 'chart'],
             ],
             'Accounts' => [
                 ['href' => 'invoices.php', 'label' => 'Invoices & quotations', 'icon' => 'document', 'match' => ['invoices.php', 'bank-accounts.php', 'invoice-services.php']],
@@ -171,7 +169,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
             ],
             'Settings & Tools' => [
                 ['href' => 'tools.php', 'label' => 'Tools / Apps', 'icon' => 'key'],
-                ['href' => 'references.php', 'label' => 'References', 'icon' => 'people'],
+                ['href' => 'references.php', 'label' => 'Client References', 'icon' => 'people'],
                 ['href' => 'change-password.php', 'label' => 'Change password', 'icon' => 'lock'],
             ],
         ];
@@ -195,30 +193,28 @@ function page_start(string $title, string $active = '', bool $showHeading = true
         $adminNav = [
             '' => [
                 ['href' => $dashboard, 'label' => 'Dashboard', 'icon' => 'dashboard'],
+                ['href' => 'chat.php', 'label' => 'Chat', 'icon' => 'chat', 'badge' => $chatUnread],
+                ['href' => 'manager-notification.php', 'label' => 'Notifications', 'icon' => 'bell', 'badge' => $unread],
             ],
             'My work' => [
-                ['href' => 'employee-assigned-work.php', 'label' => 'Assigned to me', 'icon' => 'list', 'badge' => $pendingTasks],
+                ['href' => 'employee-assigned-work.php', 'label' => 'My tasks', 'icon' => 'list', 'badge' => $pendingTasks],
                 ['href' => 'content-schedule.php', 'label' => 'Content schedule', 'icon' => 'calendar', 'badge' => content_schedule_due_count((int) $user['id'])],
                 ['href' => 'employee-daily-work.php', 'label' => 'Update daily work', 'icon' => 'plus'],
-                ['href' => 'employee-work-history.php', 'label' => 'Submitted work', 'icon' => 'document'],
+                ['href' => 'employee-work-history.php', 'label' => 'My submitted work', 'icon' => 'document'],
                 ['href' => 'seo-client-briefs.php', 'label' => 'SEO client briefs', 'icon' => 'list', 'show' => is_seo_employee($user)],
                 ['href' => 'seo-reports.php', 'label' => 'SEO reports', 'icon' => 'chart', 'show' => is_seo_employee($user)],
                 ['href' => 'employee-client-details.php', 'label' => 'Client details', 'icon' => 'briefcase'],
                 ['href' => 'employee-brands-assets.php', 'label' => 'Brand assets', 'icon' => 'image'],
             ],
-            'Me' => [
+            'Salary & leave' => [
                 ['href' => 'employee-profile.php', 'label' => 'Profile & salary', 'icon' => 'user'],
                 ['href' => 'employee-attendance.php', 'label' => 'My attendance', 'icon' => 'clock'],
                 ['href' => 'employee-salary.php', 'label' => 'My salary', 'icon' => 'money'],
                 ['href' => 'apply-leaves.php', 'label' => 'Leave & holidays', 'icon' => 'calendar', 'dot' => $holidaySoon > 0, 'match' => ['apply-leaves.php', 'my-leave-requests.php', 'check-leave.php', 'employee-leave-calendar.php']],
             ],
-            'Team' => [
-                ['href' => 'chat.php', 'label' => 'Chat', 'icon' => 'chat', 'badge' => $chatUnread],
-                ['href' => 'zoom-meetings.php', 'label' => 'Zoom meetings', 'icon' => 'video'],
-                ['href' => 'manager-notification.php', 'label' => 'Notifications', 'icon' => 'bell', 'badge' => $unread],
-            ],
             'Access given' => array_map(static fn($key) => ['href' => page_access_features()[$key][1], 'label' => page_access_features()[$key][0], 'icon' => 'key', 'match' => page_access_features()[$key][2]], employee_access_list((int) $user['id'])),
             'More' => [
+                ['href' => 'zoom-meetings.php', 'label' => 'Zoom meetings', 'icon' => 'video'],
                 ['href' => 'admin-employees.php', 'label' => 'My details', 'icon' => 'people'],
                 ['href' => 'admin-holidays.php', 'label' => 'Holiday calendar', 'icon' => 'calendar'],
                 ['href' => 'change-password.php', 'label' => 'Change password', 'icon' => 'lock'],
@@ -252,25 +248,44 @@ function page_start(string $title, string $active = '', bool $showHeading = true
             '' => [
                 ['href' => 'client-dashboard.php', 'label' => 'Dashboard', 'icon' => 'dashboard'],
                 ['href' => 'client-reuirement.php', 'label' => 'Request work', 'icon' => 'plus'],
-                ['href' => 'client-details.php', 'label' => 'Project details', 'icon' => 'briefcase'],
                 ['href' => 'client-payments.php', 'label' => 'Payments', 'icon' => 'card'],
-                ['href' => 'client-reports.php', 'label' => 'Work reports', 'icon' => 'calendar', 'dot' => $newDeliveries > 0, 'dotTitle' => 'New work delivered'],
-                ['href' => 'client-paid-ads.php', 'label' => 'Paid Ads Reports', 'icon' => 'megaphone'],
-                ['href' => 'seo-reports.php', 'label' => 'SEO reports', 'icon' => 'chart'],
-                ['href' => 'client-review.php', 'label' => 'Review', 'icon' => 'check'],
-                ['href' => 'content-schedule.php', 'label' => 'Content', 'icon' => 'video'],
-                ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meeting', 'icon' => 'people'],
                 ['href' => 'chat.php', 'label' => 'Chat', 'icon' => 'chat', 'badge' => $chatUnread],
                 ['href' => 'manager-notification.php', 'label' => 'Notifications', 'icon' => 'bell', 'badge' => $unread],
+            ],
+            'My work' => [
+                ['href' => 'client-reports.php', 'label' => 'Work reports', 'icon' => 'calendar', 'dot' => $newDeliveries > 0, 'dotTitle' => 'New work delivered'],
+                ['href' => 'content-schedule.php', 'label' => 'Posts & reels schedule', 'icon' => 'video'],
                 ['href' => 'client-meetings.php', 'label' => 'Shoots', 'icon' => 'camera', 'badge' => $clientRow ? count_value("SELECT COUNT(*) FROM client_engagements WHERE client_id=? AND deleted_at IS NULL AND status='scheduled' AND client_response='pending'", [$clientRow['id']]) : 0],
+                ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meeting', 'icon' => 'people'],
+            ],
+            'Reports & review' => [
+                ['href' => 'client-paid-ads.php', 'label' => 'Paid Ads Reports', 'icon' => 'megaphone'],
+                ['href' => 'seo-reports.php', 'label' => 'SEO reports', 'icon' => 'chart'],
+                ['href' => 'client-review.php', 'label' => 'Give a review', 'icon' => 'check'],
             ],
             'Account' => [
+                ['href' => 'client-details.php', 'label' => 'Project details', 'icon' => 'briefcase'],
                 ['href' => 'change-password.php', 'label' => 'Change password', 'icon' => 'lock'],
             ],
         ];
     }
     // Links marked 'show' => false stay hidden.
     if ($adminNav) foreach ($adminNav as $section => $items) $adminNav[$section] = array_values(array_filter($items, static fn($item) => !array_key_exists('show', $item) || $item['show']));
+    // Sidebar sections open and close, one at a time: the section of the current page is open, otherwise the
+    // everyday "My work" one. A short menu (a limited login) keeps every section open.
+    $navIcons = ['Clients' => 'briefcase', 'Team & HR' => 'people', 'Salary' => 'money', 'Work & Tasks' => 'tasks', 'Accounts' => 'document', 'Communication' => 'megaphone', 'Settings & Tools' => 'settings', 'My work' => 'tasks', 'Salary & leave' => 'user', 'Access given' => 'key', 'More' => 'more', 'Reports & review' => 'chart', 'Account' => 'user'];
+    // One short line under each section name saying what is inside.
+    $navHints = [
+        'Clients' => 'List & requests', 'Team & HR' => 'Staff & leave', 'Salary' => 'Pay & payslips',
+        'Work & Tasks' => 'Give & check', 'Accounts' => 'Invoices, vendors', 'Communication' => 'Messages, Zoom',
+        'Settings & Tools' => 'Apps, password', 'Salary & leave' => 'Attendance, profile', 'Access given' => 'Extra pages',
+        'More' => 'Zoom, password', 'Reports & review' => 'Ads, SEO, review', 'Account' => 'Details, password',
+    ];
+    $navHints['My work'] = $user['role'] === 'client' ? 'Reports & shoots' : 'Tasks, daily work';
+    $navCollapses = $adminNav && array_sum(array_map('count', $adminNav)) > 10;
+    $navOpen = null;
+    foreach ($adminNav ?? [] as $section => $items) foreach ($items as $item) if (in_array($active, $item['match'] ?? [$item['href']], true)) $navOpen ??= $section;
+    if ($navOpen === null || $navOpen === '') $navOpen = 'My work';
     $attendance = null;
     if ($user['role'] === 'employee') {
         $attendance = one('SELECT id,login_at FROM employee_attendance_sessions WHERE employee_id=? AND logout_at IS NULL AND login_at>=CURDATE() AND login_at<CURDATE()+INTERVAL 1 DAY ORDER BY login_at DESC LIMIT 1',[$user['id']]);
@@ -279,8 +294,8 @@ function page_start(string $title, string $active = '', bool $showHeading = true
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= h($title) ?> | Bhavi</title><link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg"><link rel="apple-touch-icon" href="assets/img/favicon.svg"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"><link rel="stylesheet" href="assets/css/portal.css?v=<?= filemtime(__DIR__.'/../assets/css/portal.css') ?>"><?php if ($user['role']==='client'): ?><link rel="stylesheet" href="assets/css/client-portal.css?v=<?= filemtime(__DIR__.'/../assets/css/client-portal.css') ?>"><?php endif; ?></head>
 <body data-role="<?= h($user['role']) ?>" data-live-poll="notifications-poll.php" data-chunk-bytes="<?= chunk_upload_piece_bytes() ?>"><div class="portal-layout">
 <aside class="portal-sidebar" id="portalSidebar"><button type="button" class="sidebar-close" aria-label="Close menu" title="Close menu">×</button><?php if ($employeeCard): ?><a class="emp-side-card" href="employee-profile.php" title="My profile"><span class="emp-side-avatar"><?= h($employeeCard['initials']) ?></span><span class="emp-side-text"><strong><?= h($employeeCard['name']) ?></strong><small><?= h($employeeCard['sub'] ?: 'Team member') ?></small></span></a><?php elseif ($clientCard): ?><a class="emp-side-card client-side-card" href="client-details.php" title="Project details"><span class="client-side-logo"><?= h($clientCard['initials']) ?><?php if ($clientCard['logo']): ?><img src="<?= h($clientCard['logo']) ?>" alt="" onerror="this.remove()"><?php endif; ?></span><span class="emp-side-text"><strong><?= h($clientCard['name']) ?></strong><?php if ($clientCard['plan'] !== ''): ?><small class="client-side-plan"><?= h($clientCard['plan']) ?></small><?php endif; ?></span></a><?php else: ?><a class="portal-brand portal-brand-logo" href="<?= h($dashboard) ?>" aria-label="Bhavi Creations — Dashboard"><img src="assets/img/best_digital_marketing_white_logo_bhavi_creations.webp" alt="Bhavi Creations" width="554" height="279"></a><?php endif; ?>
-<?php if ($user['role']==='employee'): ?><form class="attendance-control sidebar-attendance" data-attendance-date="<?= today() ?>" method="post" action="attendance.php"><?= csrf_field() ?><input type="hidden" name="action" value="<?= $attendance?'logout':'login' ?>"><?php if ($attendance): ?><span data-attendance-time>Login saved at <?= h(date('g:i A',strtotime($attendance['login_at']))) ?></span><button class="attendance-button" type="submit"><?= icon('logout') ?>Logout</button><?php else: ?><button class="attendance-button" type="submit"><?= icon('document') ?>Login</button><?php endif; ?></form><?php endif; ?>
-<?php if ($adminNav): ?><nav aria-label="Main navigation" class="sectioned-nav"><?php foreach ($adminNav as $section => $items): ?><?php if ($section !== ''): ?><p class="nav-section-title"><?= h($section) ?></p><?php endif; ?><?php foreach ($items as $item): $badge=(int)($item['badge'] ?? 0); if (isset($item['children'])): $groupActive=in_array($active, array_column($item['children'],'href'), true); ?><details class="nav-group"<?= $groupActive ? ' open' : '' ?>><summary class="<?= $groupActive ? 'group-active' : '' ?>"><?= icon($item['icon']) ?><span><?= h($item['label']) ?></span><?php if ($badge): ?><em class="nav-badge"><?= $badge ?></em><?php endif; ?><i class="nav-chevron"><?= icon('chevron') ?></i></summary><div class="nav-sub"><?php foreach ($item['children'] as $child): ?><a href="<?= h($child['href']) ?>" class="<?= $active === $child['href'] ? 'active' : '' ?>" <?= $active === $child['href'] ? 'aria-current="page"' : '' ?>><span><?= h($child['label']) ?></span></a><?php endforeach; ?></div></details><?php else: $isActive=in_array($active, $item['match'] ?? [$item['href']], true); ?><a href="<?= h($item['href']) ?>" class="<?= $isActive ? 'active' : '' ?>" <?= $isActive ? 'aria-current="page"' : '' ?>><?= icon($item['icon']) ?><span><?= h($item['label']) ?></span><?php if ($badge): ?><em class="nav-badge"><?= $badge ?></em><?php elseif (!empty($item['dot'])): ?><i class="nav-dot" title="<?= h($item['dotTitle'] ?? 'Holiday this week') ?>"></i><?php endif; ?></a><?php endif; endforeach; endforeach; ?></nav><?php else: ?>
+<?php if ($user['role']==='employee'): ?><form class="attendance-control sidebar-attendance" data-attendance-date="<?= today() ?>" method="post" action="attendance.php"><?= csrf_field() ?><input type="hidden" name="action" value="<?= $attendance?'logout':'login' ?>"><?php if ($attendance): ?><span data-attendance-time>Login saved at <?= h(date('g:i A',strtotime($attendance['login_at']))) ?></span><button class="attendance-button" type="submit"><?= icon('logout') ?>Attendance logout</button><?php else: ?><button class="attendance-button" type="submit"><?= icon('clock') ?>Attendance login</button><?php endif; ?></form><?php endif; ?>
+<?php if ($adminNav): ?><nav aria-label="Main navigation" class="sectioned-nav"><?php foreach ($adminNav as $section => $items): if (!$items) continue; $sectionBadge = array_sum(array_column($items, 'badge')); ?><?php if ($section !== ''): ?><details class="nav-section"<?= $navCollapses ? ' name="portal-nav"' : '' ?><?= !$navCollapses || $navOpen === $section ? ' open' : '' ?>><summary><?= icon($navIcons[$section] ?? 'folder') ?><span><?= h($section) ?><?php if (isset($navHints[$section])): ?><small><?= h($navHints[$section]) ?></small><?php endif; ?></span><?php if ($sectionBadge): ?><em class="nav-section-badge" title="New items inside"><?= $sectionBadge > 99 ? '99+' : $sectionBadge ?></em><?php elseif (array_filter(array_column($items, 'dot'))): ?><i class="nav-section-badge is-dot" title="Something new inside"></i><?php endif; ?><i class="nav-chevron"><?= icon('chevron') ?></i></summary><div class="nav-section-links"><?php endif; ?><?php foreach ($items as $item): $badge=(int)($item['badge'] ?? 0); $isActive=in_array($active, $item['match'] ?? [$item['href']], true); ?><a href="<?= h($item['href']) ?>" class="<?= $isActive ? 'active' : '' ?>" <?= $isActive ? 'aria-current="page"' : '' ?>><?= icon($item['icon']) ?><span><?= h($item['label']) ?></span><?php if ($badge): ?><em class="nav-badge"><?= $badge ?></em><?php elseif (!empty($item['dot'])): ?><i class="nav-dot" title="<?= h($item['dotTitle'] ?? 'Holiday this week') ?>"></i><?php endif; ?></a><?php endforeach; ?><?php if ($section !== ''): ?></div></details><?php endif; ?><?php endforeach; ?></nav><?php else: ?>
 <nav aria-label="Main navigation"><?php foreach ($nav as $href => $label): ?><a href="<?= h($href) ?>" class="<?= $active === $href || str_starts_with($active,explode('#',$href)[0]) && str_contains($href,'#') ? 'active' : '' ?>" <?= $active === $href ? 'aria-current="page"' : '' ?>><?= icon(str_contains($href,'dashboard')?'dashboard':(str_contains($href,'employee') && !str_contains($href,'work') && !str_contains($href,'brands')?'people':(str_contains($href,'notification')?'bell':(str_contains($href,'password')?'lock':(str_contains($href,'leave') || str_contains($href,'holiday')?'calendar':(str_contains($href,'client') || str_contains($href,'department')?'briefcase':'document')))))) ?><span><?= h($label) ?></span></a><?php endforeach; ?></nav><?php endif; ?>
 <form class="signout" method="post" action="logout.php"><?= csrf_field() ?><button type="submit"><?= icon('logout') ?>Sign out</button></form></aside>
 <div class="portal-main"><header class="portal-topbar"><div class="topbar-left"><button type="button" class="menu-toggle" aria-label="Toggle menu" aria-controls="portalSidebar" aria-expanded="false">☰</button><span>Bhavi <span class="muted">/ <?= h($title) ?></span></span></div><?php if ($tickerItems): $tickerParts=array_map(static fn($a)=>trim($a["title"])." — ".trim(preg_replace('/\s+/u'," ",$a["message"])),$tickerItems); $tickerText=implode(' ',$tickerParts); $tickerHtml=implode('',array_map(static fn($t)=>'<span class="ticker-item">'.h($t).'</span>',$tickerParts)); ?><a class="topbar-ticker" href="manager-notification.php" title="Open announcements" style="--ticker-duration:<?= max(15,min(90,(int)ceil((mb_strlen($tickerText)+count($tickerParts)*18)/6))) ?>s"><span class="ticker-label"><?= icon("megaphone") ?></span><span class="ticker-window"><span class="ticker-track"><span><?= $tickerHtml ?></span><span aria-hidden="true"><?= $tickerHtml ?></span></span></span></a><?php endif; ?><div class="topbar-account"><time datetime="<?= today() ?>"><?= date('d M Y') ?></time><div class="account-name"><strong><?= h($user['full_name']) ?></strong><?php if (!empty($user['department_name'])): ?><small><?= h($user['department_name']) ?></small><?php endif; ?></div><span class="badge role-badge"><?= h(role_label($user['role'])) ?><?= ['records' => ' · Login 1', 'work' => ' · Login 2'][admin_scope(current_user())] ?? '' ?></span></div></header>

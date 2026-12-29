@@ -2705,7 +2705,7 @@ if ($sendList): $nowTs = time(); $sendFiles = schedule_files_for(array_map(stati
             <span class="ed-tile-icon is-green"><?= icon('clock') ?></span>
             <span class="ed-tile-text">
                 <h2>Attendance</h2>
-                <strong><?= $todayAttendance?'In at '.h(date('g:i A',strtotime($todayAttendance['login_at']))):'Not logged in' ?></strong>                <p><?= $todayAttendance?'View day-wise attendance':'Use Login in the sidebar to record today’s time' ?></p>
+                <strong><?= $todayAttendance?'In at '.h(date('g:i A',strtotime($todayAttendance['login_at']))):'Not logged in' ?></strong>                <p><?= $todayAttendance?'View day-wise attendance':'Click “Attendance login” in the menu to start your day' ?></p>
                 <?php $edTiming=employee_timing(one('SELECT shift_start,shift_end,shift_label,shift_slots,shift_hours,monthly_hours FROM employee_profiles WHERE user_id=?',[$user['id']])?:[]); ?><p class="ed-timing">Your timing · <?= h($edTiming['text']) ?><?= $edTiming['custom']?' ('.h($edTiming['label']).')':'' ?></p>
                 <?php if ($todayAttendance && $todayAttendance['logout_at']): ?><p data-attendance-logout>Logout time · <?= h(date('g:i A',strtotime($todayAttendance['logout_at']))) ?></p><?php $edReview=one("SELECT kind,status,worked_seconds FROM attendance_reviews WHERE employee_id=? AND work_date=? AND kind='overtime'",[$user['id'],today()]); if ($edReview && $edReview['status']==='pending'): ?><p class="ed-timing">Extra <?= h(work_duration_label((int)$edReview['worked_seconds']-(int)round(duty_hours((int)$user['id'])*3600))) ?> · waiting for Managing Director approval</p><?php endif; ?><?php endif; ?>
             </span>

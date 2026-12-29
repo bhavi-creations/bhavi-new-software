@@ -87,26 +87,6 @@ $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60
         <a class="admin-metric-card" href="admin-desk.php"><span class="admin-metric-icon">☑</span><span class="admin-metric-label">To Do</span><strong><?= count_value("SELECT COUNT(*) FROM todo_tasks WHERE user_id=? AND status='open'",[$user['id']]) ?></strong><small>Pending tasks · open your list</small></a>
     </section>
 
-    <?php if ($showReassignmentRemarks): ?>
-    <section class="admin-dashboard-card admin-task-reassignments" id="task-reassignment-remarks" aria-labelledby="task-reassignment-heading">
-        <div class="admin-card-heading">
-            <h2 id="task-reassignment-heading">Recent task reassignment remarks</h2>
-            <a href="manager-assigned-status.php">Assigned work status →</a>
-        </div>
-        <?php if (!$recentReassignments): ?><p class="admin-empty">No task reassignment remarks yet.</p><?php endif; ?>
-        <?php foreach ($recentReassignments as $reassignment): $timestamp = strtotime($reassignment['created_at']); ?>
-            <article class="admin-task-reassignment">
-                <div class="admin-task-reassignment-heading">
-                    <h3><?= h($reassignment['title']) ?></h3>
-                    <time datetime="<?= h(date('c', $timestamp)) ?>"><?= h(date('d M Y, g:i A', $timestamp)) ?></time>
-                </div>
-                <p class="admin-task-reassignment-employees">From <strong><?= h($reassignment['previous_employee_name']) ?></strong> to <strong><?= h($reassignment['new_employee_name']) ?></strong></p>
-                <p class="admin-task-reassignment-remark"><?= h($reassignment['reassignment_remark']) ?></p>
-            </article>
-        <?php endforeach; ?>
-    </section>
-    <?php endif; ?>
-
     <section class="admin-dashboard-card" id="client-requests">
         <div class="admin-card-heading">
             <h2>Client work requests <span class="admin-count-badge"><?= $openClientRequests ?> open</span></h2>
@@ -129,14 +109,6 @@ $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60
             </tbody>
         </table></div>
         <?php endif; ?>
-    </section>
-
-    <section class="admin-dashboard-card" id="client-reviews">
-        <div class="admin-card-heading">
-            <h2>Client reviews</h2>
-            <a href="client-follow-ups.php?view=clients&amp;section=reviews">View all reviews →</a>
-        </div>
-        <?php render_client_review_list($recentClientReviews, true); ?>
     </section>
 
     <?= agenda_card_html(dashboard_path($user)) ?>
@@ -190,6 +162,34 @@ $formatMinutes=static function(int $minutes): string { return intdiv($minutes,60
             </section>
         </aside>
     </div>
+
+    <section class="admin-dashboard-card" id="client-reviews">
+        <div class="admin-card-heading">
+            <h2>Client reviews</h2>
+            <a href="client-follow-ups.php?view=clients&amp;section=reviews">View all reviews →</a>
+        </div>
+        <?php render_client_review_list($recentClientReviews, true); ?>
+    </section>
+
+    <?php if ($showReassignmentRemarks): ?>
+    <section class="admin-dashboard-card admin-task-reassignments" id="task-reassignment-remarks" aria-labelledby="task-reassignment-heading">
+        <div class="admin-card-heading">
+            <h2 id="task-reassignment-heading">Recent task reassignment remarks</h2>
+            <a href="manager-assigned-status.php">Assigned work status →</a>
+        </div>
+        <?php if (!$recentReassignments): ?><p class="admin-empty">No task reassignment remarks yet.</p><?php endif; ?>
+        <?php foreach ($recentReassignments as $reassignment): $timestamp = strtotime($reassignment['created_at']); ?>
+            <article class="admin-task-reassignment">
+                <div class="admin-task-reassignment-heading">
+                    <h3><?= h($reassignment['title']) ?></h3>
+                    <time datetime="<?= h(date('c', $timestamp)) ?>"><?= h(date('d M Y, g:i A', $timestamp)) ?></time>
+                </div>
+                <p class="admin-task-reassignment-employees">From <strong><?= h($reassignment['previous_employee_name']) ?></strong> to <strong><?= h($reassignment['new_employee_name']) ?></strong></p>
+                <p class="admin-task-reassignment-remark"><?= h($reassignment['reassignment_remark']) ?></p>
+            </article>
+        <?php endforeach; ?>
+    </section>
+    <?php endif; ?>
 
     <div class="admin-dashboard-bottom-grid">
         <section class="admin-dashboard-card">
