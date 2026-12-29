@@ -14,11 +14,11 @@ function val(string $sql, array $p = []) { global $pdo; $s = $pdo->prepare($sql)
 final class B {
     public string $csrf = ''; private string $jar;
     public function __construct(private string $base) { global $tmp; $this->jar = tempnam(sys_get_temp_dir(), 'bj'); $tmp[] = $this->jar; }
-    public function req(string $path, ?array $data = null, array $requestHeaders = []): array {
+    public function req(string $path, array|string|null $data = null, array $requestHeaders = []): array {
         $h = curl_init($this->base . '/' . $path); $headers = [];
         curl_setopt_array($h, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEFILE => $this->jar, CURLOPT_COOKIEJAR => $this->jar, CURLOPT_TIMEOUT => 60, CURLOPT_HEADERFUNCTION => function ($x, $line) use (&$headers) { $p = explode(':', $line, 2); if (count($p) === 2) $headers[strtolower(trim($p[0]))] = trim($p[1]); return strlen($line); }]);
         curl_setopt($h, CURLOPT_HTTPHEADER, $requestHeaders);
-        if ($data !== null) { curl_setopt($h, CURLOPT_POST, true); curl_setopt($h, CURLOPT_POSTFIELDS, array_filter($data, fn($v) => $v instanceof CURLFile) ? $data : http_build_query($data)); }
+        if ($data !== null) { curl_setopt($h, CURLOPT_POST, true); curl_setopt($h, CURLOPT_POSTFIELDS, is_string($data) || array_filter($data, fn($v) => $v instanceof CURLFile) ? $data : http_build_query($data)); }
         $body = curl_exec($h); $status = curl_getinfo($h, CURLINFO_RESPONSE_CODE);
         if (preg_match('/name="csrf" value="([a-f0-9]{64})"/', (string) $body, $m)) $this->csrf = $m[1];
         if ($status >= 500 || str_contains((string) $body, 'Fatal error') || str_contains((string) $body, 'Warning:') || str_contains((string) $body, 'Deprecated:') || str_contains((string) $body, 'Notice:')) throw new RuntimeException("$path returned $status: " . substr(strip_tags((string) $body), 0, 600));
@@ -157,6 +157,14 @@ try {
 
     echo "Parallel client upload\n";
     $parallelId = bin2hex(random_bytes(16));
+    $sendBinary = static function (int $offset, string $data, array $changes = []) use ($cl, $parallelId): array {
+        $meta = $changes + ['csrf' => $cl->csrf, 'upload_id' => $parallelId, 'offset' => $offset,
+            'size' => 12, 'name' => 'parts.mp4', 'bytes' => strlen($data)];
+        $r = $cl->req('client-reuirement.php?upload_chunk=1', $data, [
+            'Content-Type: application/octet-stream', 'X-Upload-Meta: ' . rawurlencode(json_encode($meta, JSON_THROW_ON_ERROR)),
+        ]);
+        return [$r['status'], json_decode($r['body'], true, flags: JSON_THROW_ON_ERROR)];
+    };
     $sendPart = static function (int $offset, string $data, string $name = 'parts.mp4') use ($cl, $parallelId, $mk): array {
         $r = $cl->post('client-reuirement.php?upload_chunk=1', [
             'upload_id' => $parallelId, 'offset' => (string) $offset, 'size' => '12',
@@ -164,11 +172,13 @@ try {
         ]);
         return [$r['status'], json_decode($r['body'], true, flags: JSON_THROW_ON_ERROR)];
     };
-    ok($sendPart(8, 'ijkl') === [200, ['done' => false]], 'last part arriving first does not finish a file with gaps');
+    ok($sendBinary(8, 'ijkl', ['csrf' => 'invalid'])[0] === 419, 'binary uploads require a valid form token');
+    ok($sendBinary(8, 'ij', ['bytes' => 4])[0] === 400, 'a short binary part is not acknowledged');
+    ok($sendBinary(8, 'ijkl') === [200, ['done' => false]], 'last part arriving first does not finish a file with gaps');
     ok($sendPart(0, 'abcd') === [200, ['done' => false]], 'first part arriving later keeps the tail and waits for the middle');
     ok($sendPart(0, 'abcd') === [200, ['done' => false]], 'retry of an acknowledged part is harmless');
     ok($sendPart(2, 'cdef')[0] === 400 && $sendPart(4, 'efgh', 'changed.mp4')[0] === 400, 'overlapping parts and changed file names are rejected');
-    [$status, $complete] = $sendPart(4, 'efgh');
+    [$status, $complete] = $sendBinary(4, 'efgh');
     ok($status === 200 && $complete['done'] && !empty($complete['token']) && $sendPart(4, 'efgh')[1] === $complete, 'filling the gap completes the file exactly once');
     $r = $cl->post('client-reuirement.php', [
         'action' => 'submit_requirement', 'tasks[0][type]' => 'reel', 'tasks[0][remark]' => 'Parallel upload',
