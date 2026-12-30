@@ -6574,29 +6574,197 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
     .seo-file strong { flex-basis: calc(100% - 38px); }
 }
 
-/* ==========================================================================
-   Sidebar sections that open and close (Managing Director, employee, client),
-   with slimmer rows so the whole menu fits on one screen.
-   ========================================================================== */
-.portal-sidebar .sectioned-nav{gap:2px}
-.portal-sidebar .sectioned-nav a{padding:9px 12px}
-.portal-sidebar .portal-brand-logo{padding-bottom:16px}
-.nav-section summary{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:9px;color:#e4efff;font-size:13px;font-weight:550;cursor:pointer;list-style:none;transition:background .16s}
-.nav-section summary::-webkit-details-marker{display:none}
-.nav-section summary:hover,.nav-section[open]>summary{background:#ffffff1a}
-.nav-section summary:focus-visible{outline:2px solid #e2bf62;outline-offset:-2px}
-.nav-section summary svg{flex-shrink:0}
-.nav-section summary span{flex:1;min-width:0;color:inherit}
-.nav-section summary small{display:block;margin-top:1px;color:#b9cbe8;font-size:11px;font-weight:400;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nav-section summary{padding-top:7px;padding-bottom:7px}
-.nav-section .nav-chevron{display:inline-flex;opacity:.7;transition:transform .16s}
-.nav-section[open] .nav-chevron{transform:rotate(180deg)}
-.nav-section-badge{min-width:20px;padding:1px 7px;border-radius:999px;background:#f5c451;color:#102342;font-size:11px;font-style:normal;font-weight:700;line-height:18px;text-align:center}
-.nav-section-badge.is-dot{min-width:0;width:7px;height:7px;padding:0;background:#e2bf62}
-.nav-section[open] .nav-section-badge{display:none}
-.nav-section-links{display:grid;gap:1px;margin:3px 0 6px 20px;padding-left:8px;border-left:1px solid #ffffff30}
-.portal-sidebar .nav-section-links a{gap:9px;padding:7px 10px;font-size:12.5px}
-.portal-sidebar .nav-section-links a svg{width:16px;height:16px}
+/* Shared navigation for the Managing Director, manager, employee and client panels. */
+.portal-sidebar {
+    width: 252px;
+    padding: 18px 12px 12px;
+    overscroll-behavior: contain;
+    background:
+        radial-gradient(340px 240px at 0 0, #3f86e64d, transparent 72%),
+        linear-gradient(180deg, #124690 0%, #0f3674 45%, #0c2450 100%);
+    box-shadow: 1px 0 0 #0c2450, 6px 0 24px #10234214;
+}
+.portal-sidebar > * { flex-shrink: 0 }
+.portal-sidebar .portal-brand-logo { padding: 0 9px 16px }
+.portal-sidebar .portal-brand-logo img { max-width: 142px; margin: auto }
+
+/* Profile / business card */
+.portal-sidebar .emp-side-card {
+    gap: 11px;
+    padding: 11px;
+    margin-bottom: 12px;
+    border-color: #ffffff24;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #ffffff24, #ffffff0d);
+    transition: background .18s, border-color .18s;
+}
+.portal-sidebar .emp-side-card:hover { border-color: #ffffff4d; background: #ffffff26 }
+.portal-sidebar .emp-side-avatar {
+    background: linear-gradient(145deg, #f8d67c, #dca93a);
+    box-shadow: 0 0 0 3px #ffffff1f;
+}
+.portal-sidebar .client-side-logo { box-shadow: 0 3px 10px #0819384d }
+.portal-sidebar .emp-side-text small:not(.client-side-plan) { color: #cfdef5 }
+
+/* Attendance */
+.portal-sidebar .sidebar-attendance { padding: 0; margin: 0 0 12px; border: 0; gap: 7px }
+.sidebar-attendance .attendance-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 11px;
+    font-size: 14px;
+    font-weight: 700;
+    box-shadow: 0 4px 12px #08193840;
+}
+
+/* Search */
+.nav-search {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 12px;
+    margin-bottom: 12px;
+    border: 1px solid #ffffff2e;
+    border-radius: 11px;
+    background: #08193847;
+    color: #c7dbfa;
+    transition: border-color .18s, background .18s, box-shadow .18s;
+}
+.nav-search[hidden] { display: none }
+.nav-search svg { flex-shrink: 0; width: 17px; height: 17px }
+.nav-search input {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+    border: 0;
+    padding: 0;
+    outline: none;
+    color-scheme: dark;
+    color: #fff;
+    background: transparent;
+    font-size: 14px;
+}
+.nav-search input::placeholder { color: #c3d5f2 }
+.nav-search:hover { border-color: #ffffff57 }
+.nav-search:focus-within { border-color: #f5c451; background: #08193870; box-shadow: 0 0 0 3px #f5c45133 }
+.nav-empty { margin: 12px 8px; font-size: 14px; color: #cfdef5; text-align: center }
+
+/* Links and sections */
+.portal-sidebar nav {
+    align-content: start;
+    gap: 3px;
+    grid-template-columns: minmax(0, 1fr);
+    scrollbar-width: thin;
+    scrollbar-color: #ffffff40 transparent;
+}
+.portal-sidebar nav a, .nav-section summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 8px 10px;
+    font-size: 14px;
+    line-height: 1.35;
+    font-weight: 550;
+    border: 0;
+    border-radius: 11px;
+    color: #e6effd;
+    transition: background .18s, color .18s;
+}
+.portal-sidebar nav a[hidden], .nav-section[hidden] { display: none }
+.portal-sidebar nav a span { min-width: 0 }
+.portal-sidebar nav a:hover, .nav-section summary:hover { color: #fff; background: #ffffff1a }
+.portal-sidebar nav a.active {
+    position: relative;
+    color: #103d83;
+    font-weight: 700;
+    background: #fff;
+    box-shadow: 0 5px 14px #08193845;
+}
+.portal-sidebar nav a.active::before {
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 4px;
+    border-radius: 0 4px 4px 0;
+    background: #f0b429;
+    content: "";
+}
+.portal-sidebar :is(a, button, summary):focus-visible { outline: 2px solid #f5c451; outline-offset: -2px }
+.nav-section:first-of-type { margin-top: 9px; padding-top: 12px; border-top: 1px solid #ffffff24 }
+.nav-section summary { cursor: pointer; list-style: none; padding: 5px 8px 5px 6px }
+.nav-section summary::-webkit-details-marker { display: none }
+.nav-section summary > svg {
+    box-sizing: border-box;
+    width: 31px;
+    height: 31px;
+    padding: 7px;
+    border-radius: 9px;
+    background: #ffffff1c;
+    transition: background .18s, color .18s;
+}
+.nav-section summary svg, .portal-sidebar nav :is(em, i) { flex-shrink: 0 }
+.nav-section summary span { flex: 1; min-width: 0 }
+.nav-section[open] > summary { color: #fff; font-weight: 700 }
+.nav-section[open] > summary > svg { background: #f5c451; color: #102342 }
+.nav-section .nav-chevron { display: inline-flex; opacity: .7; transition: transform .2s }
+.nav-section .nav-chevron svg { width: 15px; height: 15px }
+.nav-section[open] .nav-chevron { transform: rotate(180deg) }
+.nav-section-badge {
+    min-width: 20px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: #f5c451;
+    color: #102342;
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+}
+.nav-section-badge.is-dot { min-width: 0; width: 7px; height: 7px; padding: 0 }
+.nav-section[open] .nav-section-badge { display: none }
+.nav-section-links {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    margin: 4px 0 8px 21px;
+    padding-left: 9px;
+    border-left: 1px solid #ffffff33;
+}
+.portal-sidebar .nav-section-links a { min-height: 36px; gap: 8px; padding: 7px 9px; border-radius: 9px; font-size: 13px; font-weight: 500 }
+.portal-sidebar .nav-section-links a.active { font-weight: 700 }
+.portal-sidebar .nav-section-links a.active::before { top: 8px; bottom: 8px; width: 3px }
+.portal-sidebar .nav-section-links a svg { width: 16px; height: 16px }
+
+/* Sign out */
+.portal-sidebar .signout { margin-top: 10px; padding: 10px 0 0; border-top: 1px solid #ffffff24 }
+.portal-sidebar .signout button { width: 100%; padding: 10px; border-radius: 11px; font-size: 14px; transition: background .18s, color .18s }
+.portal-sidebar .signout button:hover { background: #ffffff1a; color: #fff }
+
+@media (min-width: 1181px) {
+    .portal-main { margin-left: 252px }
+}
+@media (min-height: 540px) {
+    .portal-sidebar nav { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain }
+}
+@media (max-width: 1180px) {
+    .portal-sidebar { width: min(302px, 89vw); z-index: 2001; box-shadow: none }
+    .portal-sidebar.open { box-shadow: 10px 0 30px #10234240 }
+    .portal-sidebar .emp-side-card, .portal-sidebar .portal-brand-logo { margin-right: 46px }
+    .portal-sidebar .sidebar-close { top: 20px; width: 40px; height: 40px }
+    .portal-sidebar nav :is(a, summary) { min-height: 44px; font-size: 15px }
+    .nav-search input { font-size: 16px; height: 42px }
+    body.sidebar-open { overflow: hidden }
+    body.sidebar-open::after { z-index: 2000 }
+}
+@media (prefers-reduced-motion: reduce) {
+    .portal-sidebar, .portal-sidebar * { transition: none }
+}
 
 /* Easier to read headings and links on the Managing Director dashboard. */
 .admin-dashboard .admin-card-heading h2{font-size:16px}

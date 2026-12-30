@@ -11,6 +11,20 @@ $pdo->exec("SET time_zone='+05:30'");
 $checks = 0; $process = null; $tmp = [];
 function ok(bool $c, string $label): void { global $checks; if (!$c) throw new RuntimeException('FAIL: ' . $label); $checks++; echo "  ✓ $label\n"; }
 function val(string $sql, array $p = []) { global $pdo; $s = $pdo->prepare($sql); $s->execute($p); return $s->fetchColumn(); }
+function sidebar_links(string $html, string $active): array {
+    $doc = new DOMDocument();
+    $doc->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+    $xpath = new DOMXPath($doc);
+    $nav = '//nav[@id="portalNav"]';
+    $links = [];
+    foreach ($xpath->query($nav.'//a') as $link) $links[] = $link->getAttribute('href');
+    $current = $xpath->query($nav.'//a[@aria-current="page"]');
+    ok($current->length === 1 && $current->item(0)->getAttribute('href') === $active &&
+        !$xpath->query('ancestor::details[not(@open)]', $current->item(0))->length,
+        "Sidebar highlights $active with its group open");
+    ok(count($links) === count(array_unique($links)), "No duplicate menu links on $active");
+    return $links;
+}
 final class B {
     public string $csrf = ''; private string $jar;
     public function __construct(private string $base) { global $tmp; $this->jar = tempnam(sys_get_temp_dir(), 'bj'); $tmp[] = $this->jar; }
@@ -33,7 +47,7 @@ try {
     $hash = password_hash('Secret123!', PASSWORD_DEFAULT);
     $pdo->prepare("INSERT INTO users (full_name,username,password_hash,role,must_change_password) VALUES ('Boss MD','md',?,'admin',0),('Ravi Kumar','ravi',?,'employee',0),('Sita Devi','sita',?,'employee',0),('Kiran Raju','kiran',?,'client',0)")->execute([$hash, $hash, $hash, $hash]);
     $md = (int) val("SELECT id FROM users WHERE username='md'"); $ravi = (int) val("SELECT id FROM users WHERE username='ravi'"); $sita = (int) val("SELECT id FROM users WHERE username='sita'"); $kiran = (int) val("SELECT id FROM users WHERE username='kiran'");
-    $dept = (int) val('SELECT id FROM departments ORDER BY id LIMIT 1');
+    $dept = (int) val("SELECT id FROM departments WHERE code='design_video'");
     $pdo->prepare("INSERT INTO employee_profiles (user_id,department_id,designation,joining_date) VALUES (?,?,'Designer','2025-01-01'),(?,?,'Editor','2025-01-01')")->execute([$ravi, $dept, $sita, $dept]);
     $pdo->prepare("INSERT INTO clients (client_name,website_url,logo_path,is_active,created_by,user_id,package,payment_total,client_type) VALUES ('Kiran Raju','','',1,?,?,'200000',200000,'premium')")->execute([$md, $kiran]);
 
@@ -47,6 +61,8 @@ try {
     echo "Managing Director / Team workspace\n";
     $admin = new B($base);
     $dash = $admin->login('md', 'Secret123!');
+    sidebar_links($dash['body'], 'admin-dashboard.php');
+    sidebar_links($admin->req('admin-add-employee.php')['body'], 'admin-employees.php');
     ok(str_contains($dash['body'], 'Managing Director'), 'admin badge says Managing Director');
     ok(stripos($dash['body'], 'team workspace') === false, 'no "Team workspace" on admin page');
     foreach (['tools.php' => 'Tools / Apps', 'vendors.php' => 'Vendors', 'wishes.php' => 'Wishes'] as $href => $label) ok(str_contains($dash['body'], 'href="' . $href . '"'), "sidebar has $label");
@@ -126,6 +142,8 @@ try {
 
     $emp = new B($base);
     $d = $emp->login('ravi', 'Secret123!');
+    $links = sidebar_links($d['body'], 'design-employee-dashboard.php');
+    ok(in_array('payslips.php', $links, true) && !in_array('page-access.php', $links, true), 'Employee menu includes personal payslips and excludes access settings');
     ok(str_contains($d['body'], 'data-wish-dock') && str_contains($d['body'], 'Happy Children’s Day') && str_contains($d['body'], 'data-wish-close'), 'employee dashboard shows wish popup with ✕');
     ok(stripos($d['body'], 'team workspace') === false, 'no "Team workspace" for employee');
     ok(str_contains($d['body'], '7:00 PM – 10:00 PM + 5:00 AM – 8:00 AM'), 'employee sees split timing');
@@ -149,12 +167,22 @@ try {
     ok(str_contains($cw['body'], 'Access given') && str_contains($cw['body'], 'href="admin-client-work-report.php"') && str_contains($cw['body'], 'role-badge">Employee<'), 'sidebar shows Access given; badge stays Employee');
     ok($sitaB->req('tools.php')['status'] === 200 && $sitaB->req('office-timings.php')['status'] === 403 && $sitaB->req('page-access.php')['status'] === 403, 'only given pages open; Employee access page stays MD-only');
     ok(str_contains($sitaB->req('employee-profile.php')['body'], 'role-badge">Employee<'), 'other pages stay employee view');
+    $admin->post('page-access.php', ['employee_id' => $sita, 'features' => ['client_work_report', 'employees', 'attendance', 'salary', 'announcements', 'content_schedule', 'holidays']]);
+    foreach (['employee-attendance.php', 'employee-salary.php'] as $teamPage) {
+        $personalPage = $teamPage . '?employee=' . $sita;
+        $links = sidebar_links($sitaB->req($personalPage)['body'], $personalPage);
+        ok(in_array($teamPage, $links, true), "Team access to $teamPage keeps a separate personal shortcut");
+        sidebar_links($sitaB->req($teamPage)['body'], $teamPage);
+    }
+    sidebar_links($sitaB->req('employee-profile.php?id=' . $ravi)['body'], 'admin-employees.php');
     $admin->post('page-access.php', ['employee_id' => $sita]);
     ok($sitaB->req('admin-client-work-report.php')['status'] === 403, 'access removed when unticked');
 
     echo "Client\n";
     $cl = new B($base);
     $cd = $cl->login('kiran', 'Secret123!');
+    $links = sidebar_links($cd['body'], 'client-dashboard.php');
+    ok(in_array('client-reports.php', $links, true) && !in_array('manager-assign-work.php', $links, true), 'Client menu includes reports and excludes team assignments');
     ok(str_contains($cd['body'], 'wish-card is-danger') && str_contains($cd['body'], 'wish-poster.php?id='), 'client gets red warning popup with poster');
     preg_match('/wish-poster\.php\?id=(\d+)/', $cd['body'], $m);
     $img = $cl->req('wish-poster.php?id=' . $m[1]);

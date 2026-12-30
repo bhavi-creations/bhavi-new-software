@@ -23,20 +23,91 @@ document.addEventListener('click', event => {
   button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
   button.title = show ? 'Hide password' : 'Show password';
 });
-const menu = document.querySelector('.menu-toggle');
-const sidebar = document.getElementById('portalSidebar');
-const setSidebar = open => {
-  if (!sidebar) return;
-  sidebar.classList.toggle('open', open);
-  document.body.classList.toggle('sidebar-open', open);
-  if (menu) menu.setAttribute('aria-expanded', String(open));
-};
-if (menu) menu.addEventListener('click', () => setSidebar(!sidebar.classList.contains('open')));
-document.querySelector('.sidebar-close')?.addEventListener('click', () => { setSidebar(false); menu?.focus(); });
-document.addEventListener('keydown', event => { if (event.key === 'Escape' && sidebar?.classList.contains('open')) setSidebar(false); });
-document.addEventListener('click', event => {
-  if (sidebar?.classList.contains('open') && !sidebar.contains(event.target) && !event.target.closest('.menu-toggle')) setSidebar(false);
-});
+(() => {
+  const sidebar = document.getElementById('portalSidebar');
+  const menu = document.querySelector('.menu-toggle');
+  if (!sidebar || !menu) return;
+  const close = sidebar.querySelector('.sidebar-close');
+  const main = document.querySelector('.portal-main');
+  const compact = window.matchMedia('(max-width: 1180px)');
+  const setSidebar = open => {
+    const wasOpen = sidebar.classList.contains('open');
+    sidebar.classList.toggle('open', open);
+    document.body.classList.toggle('sidebar-open', open);
+    menu.setAttribute('aria-expanded', String(open));
+    sidebar.inert = compact.matches && !open;
+    main.inert = open;
+    if (open) close.focus({ preventScroll: true });
+    else if (wasOpen && compact.matches) menu.focus({ preventScroll: true });
+  };
+  setSidebar(false);
+  compact.addEventListener('change', () => setSidebar(false));
+  menu.addEventListener('click', () => setSidebar(true));
+  close.addEventListener('click', () => setSidebar(false));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && sidebar.classList.contains('open')) setSidebar(false);
+  });
+  document.addEventListener('click', event => {
+    if (sidebar.classList.contains('open') && !sidebar.contains(event.target) && !menu.contains(event.target)) setSidebar(false);
+  });
+
+  const search = sidebar.querySelector('.nav-search input');
+  if (!search) return;
+  search.parentElement.hidden = false;
+  const nav = document.getElementById('portalNav');
+  const sections = [...nav.querySelectorAll('.nav-section')];
+  const links = [...nav.querySelectorAll('a')];
+  const empty = nav.querySelector('.nav-empty');
+  const current = nav.querySelector('[aria-current="page"]');
+  const revealCurrent = () => current?.scrollIntoView({ block: 'nearest' });
+  revealCurrent();
+  window.addEventListener('resize', () => {
+    if (!search.value && !sidebar.contains(document.activeElement)) revealCurrent();
+  });
+  let previous;
+  const filterMenu = () => {
+    const query = search.value.trim().toLowerCase();
+    // Allow matches in multiple groups, then restore the user's open group.
+    if (query && !previous) {
+      previous = sections.filter(section => section.open);
+      sections.forEach(section => section.removeAttribute('name'));
+    }
+    for (const link of links) {
+      const group = link.closest('details')?.querySelector('summary span').textContent || '';
+      const label = link.querySelector('span').textContent;
+      link.hidden = !label.toLowerCase().includes(query) && !group.toLowerCase().includes(query);
+    }
+    for (const section of sections) {
+      section.hidden = !section.querySelector('a:not([hidden])');
+      if (query) section.open = !section.hidden;
+      else if (previous) section.open = previous.includes(section);
+    }
+    if (!query && previous) {
+      sections.forEach(section => section.setAttribute('name', 'portal-nav'));
+      previous = null;
+    }
+    empty.hidden = links.some(link => !link.hidden);
+    nav.scrollTop = 0;
+    if (!query) revealCurrent();
+  };
+  search.addEventListener('input', filterMenu);
+  search.addEventListener('keydown', event => {
+    if (!search.value) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      search.value = '';
+      filterMenu();
+    } else if (event.key === 'Enter' && search.value.trim()) {
+      links.find(link => !link.hidden)?.click();
+    }
+  });
+  for (const section of sections) {
+    section.querySelector('summary').addEventListener('click', () => requestAnimationFrame(() => {
+      if (section.open) section.scrollIntoView({ block: section.offsetHeight > nav.clientHeight ? 'start' : 'nearest' });
+    }));
+  }
+})();
 document.querySelectorAll('[data-department-select]').forEach(department => {
   const employee = document.getElementById(department.dataset.departmentSelect);
   const update = () => {
@@ -127,11 +198,11 @@ document.querySelectorAll('[data-expires-at]').forEach(notification => {
     attendance.dataset.attendanceDate = day;
     attendance.querySelector('[name="action"]').value = 'login';
     attendance.querySelector('[data-attendance-time]')?.remove();
-    attendance.querySelector('button').textContent = 'Login';
+    attendance.querySelector('button span').textContent = 'Attendance login';
     const card = document.querySelector('[data-attendance-card]');
     if (card) {
       card.querySelector('strong').textContent = 'Not logged in';
-      card.querySelector('p').textContent = 'Use Login in the sidebar to record today’s time';
+      card.querySelector('p').textContent = 'Click “Attendance login” in the menu to start your day';
       card.querySelector('[data-attendance-logout]')?.remove();
     }
   }
@@ -456,18 +527,3 @@ document.querySelectorAll('form[data-upload-progress]').forEach(form => form.add
   setInterval(poll, 8000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poll(); });
 })();
-
-// Closed sidebar sections show the total of the numbers on their links; keep it right when a link's number changes.
-document.querySelectorAll('.nav-section').forEach(section => {
-  const links = section.querySelector('.nav-section-links'), chevron = section.querySelector('.nav-chevron');
-  new MutationObserver(() => {
-    const counts = [...links.querySelectorAll('.nav-badge')].map(badge => parseInt(badge.textContent, 10) || 0);
-    const total = counts.reduce((sum, count) => sum + count, 0), dot = links.querySelector('.nav-dot');
-    section.querySelector('.nav-section-badge')?.remove();
-    if (!total && !dot) return;
-    const mark = document.createElement(total ? 'em' : 'i');
-    mark.className = 'nav-section-badge' + (total ? '' : ' is-dot');
-    mark.textContent = total > 99 ? '99+' : (total || '');
-    chevron.before(mark);
-  }).observe(links, { childList: true, subtree: true, characterData: true });
-});

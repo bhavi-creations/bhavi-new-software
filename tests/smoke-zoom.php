@@ -47,9 +47,20 @@ try {
     echo "Zoom meetings\n";
     $admin = new B($base);
     $dash = $admin->login('md', 'Secret123!');
-    ok(str_contains($dash['body'], 'href="zoom-meetings.php"'), 'admin sidebar has Zoom meetings');
+    $checkMenu = static function (array $response, string $role): void {
+        ok(preg_match('~<aside[^>]*id="portalSidebar"[^>]*>(.*?)</aside>~s', $response['body'], $menu)
+            && !str_contains($menu[1], 'zoom-meetings.php'), "$role sidebar excludes Zoom meetings");
+    };
+    $checkMenu($dash, 'Managing Director');
     $page = $admin->req('zoom-meetings.php');
     ok(str_contains($page['body'], 'Add a meeting'), 'admin sees add form');
+    // The Join link needs SDK settings even when the meeting is entered manually.
+    if (str_contains($page['body'], 'value="save_zoom_credentials"')) {
+        $secret = 'TestSecretValue4567890';
+        $admin->post('zoom-meetings.php', ['action' => 'save_zoom_credentials', 'client_id' => 'TestClientId123', 'client_secret' => $secret]);
+    } else {
+        $secret = zoom_config()['client_secret'];
+    }
     $r = $admin->post('zoom-meetings.php', ['action' => 'add_meeting', 'title' => 'Team sync', 'join_url' => 'https://us05web.zoom.us/j/81234567890?pwd=AbC123.1', 'passcode' => '4321', 'starts_at' => date('Y-m-d\TH:i', time() + 300), 'duration_minutes' => '60', 'notify' => '1']);
     ok($r['status'] === 303, 'meeting saved');
     ok(val("SELECT meeting_number FROM zoom_meetings WHERE title='Team sync'") === '81234567890', 'meeting number parsed from link');
@@ -61,10 +72,10 @@ try {
     $id = (int) val("SELECT id FROM zoom_meetings WHERE title='Team sync'");
     $join = $admin->req('zoom-join.php?id=' . $id);
     ok(str_contains($join['body'], 'zoom-meeting-' . ZOOM_SDK_VERSION . '.min.js') && str_contains($join['body'], '"meetingNumber":"81234567890"') && str_contains($join['body'], '"passWord":"4321"'), 'join page loads SDK with meeting details');
-    ok(!str_contains($join['body'], zoom_config()['client_secret'] ?: 'no-secret-configured-x'), 'client secret never sent to the browser');
+    ok($secret !== '' && !str_contains($join['body'], $secret), 'client secret never sent to the browser');
     $admin->logout();
     $emp = new B($base);
-    $emp->login('ravi', 'Secret123!');
+    $checkMenu($emp->login('ravi', 'Secret123!'), 'Employee');
     $ep = $emp->req('zoom-meetings.php');
     ok(str_contains($ep['body'], 'Team sync') && !str_contains($ep['body'], 'Add a meeting'), 'employee sees meeting, no add form');
     $deny = $emp->post('zoom-meetings.php', ['action' => 'delete_meeting', 'id' => (string) $id]);
@@ -75,14 +86,12 @@ try {
     ok((int) val('SELECT COUNT(*) FROM zoom_meetings WHERE id=? AND deleted_at IS NULL', [$id]) === 0, 'admin deletes meeting');
 
     echo "Instant meetings + chat\n";
-    if (zoom_ready()) {
-        ok(str_contains($zp['body'], 'Connect Zoom account') && str_contains($zp['body'], $base . '/zoom-connect.php'), 'admin sees Connect Zoom with redirect URL');
-        $conn = $admin->req('zoom-connect.php');
-        $loc = $conn['headers']['location'] ?? '';
-        ok($conn['status'] === 303 && str_starts_with($loc, 'https://zoom.us/oauth/authorize?') && str_contains($loc, 'redirect_uri=' . rawurlencode($base . '/zoom-connect.php')) && str_contains($loc, 'state='), 'connect redirects to Zoom OAuth with redirect URL and state');
-        $badState = $admin->req('zoom-connect.php?code=abc&state=wrong');
-        ok($badState['status'] === 400, 'OAuth callback with wrong state is rejected');
-    }
+    ok(str_contains($zp['body'], 'Connect Zoom account') && str_contains($zp['body'], $base . '/zoom-connect.php'), 'admin sees Connect Zoom with redirect URL');
+    $conn = $admin->req('zoom-connect.php');
+    $loc = $conn['headers']['location'] ?? '';
+    ok($conn['status'] === 303 && str_starts_with($loc, 'https://zoom.us/oauth/authorize?') && str_contains($loc, 'redirect_uri=' . rawurlencode($base . '/zoom-connect.php')) && str_contains($loc, 'state='), 'connect redirects to Zoom OAuth with redirect URL and state');
+    $badState = $admin->req('zoom-connect.php?code=abc&state=wrong');
+    ok($badState['status'] === 400, 'OAuth callback with wrong state is rejected');
     $emp2 = new B($base); $emp2->login('ravi', 'Secret123!');
     ok(($emp2->req('zoom-connect.php')['status']) !== 303 || !str_contains($emp2->req('zoom-connect.php')['headers']['location'] ?? '', 'zoom.us'), 'employee cannot start Zoom connection');
     $emp2->logout();
@@ -98,6 +107,7 @@ try {
     ok(str_contains($noZoom['body'], 'not connected'), 'start_zoom explains Zoom is not connected');
 
     echo "Zoom details saved in the portal (no config.zoom.php, like a fresh subdomain)\n";
+    $pdo->exec("DELETE FROM portal_settings WHERE setting_key IN ('zoom_client_id','zoom_client_secret')");
     $cfgFile = dirname(__DIR__) . '/config.zoom.php'; $cfgBak = $cfgFile . '.testbak';
     if (is_file($cfgFile)) rename($cfgFile, $cfgBak);
     try {
@@ -119,6 +129,9 @@ try {
         if (is_file($cfgBak)) rename($cfgBak, $cfgFile);
     }
 
+    $pdo->prepare("INSERT INTO users (full_name,username,password_hash,role,must_change_password) VALUES ('Manager','manager',?,'manager',0)")->execute([$hash]);
+    $checkMenu((new B($base))->login('manager', 'Secret123!'), 'Manager');
+    $checkMenu((new B($base))->login('kiran', 'Secret123!'), 'Client');
     echo "\nAll $checks checks passed.\n";
 } catch (Throwable $e) {
     echo "\n" . $e->getMessage() . "\n";
