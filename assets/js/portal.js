@@ -356,8 +356,8 @@ document.querySelectorAll('form[data-upload-progress]').forEach(form => form.add
   if (event.defaultPrevented || !window.bhaviChunkUploadReady()) return;
   const files = [...form.querySelectorAll('input[type=file]')].filter(input => !input.disabled).flatMap(input => [...(input.files || [])]);
   const total = files.reduce((sum, file) => sum + file.size, 0);
-  const workPdf = form.dataset.uploadProgress === 'work-pdf';
-  if (total < 5 * 1024 * 1024 && (!workPdf || (files.length <= 20 && total < Number(document.body.dataset.chunkBytes)))) return;
+  const respectServerLimit = ['work-pdf', 'chat-restore'].includes(form.dataset.uploadProgress);
+  if (total < 5 * 1024 * 1024 && (!respectServerLimit || (files.length <= 20 && total < Number(document.body.dataset.chunkBytes)))) return;
   event.preventDefault();
   const submitter = event.submitter;
   const mb = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB' : (bytes / 1048576).toFixed(bytes < 104857600 ? 1 : 0) + ' MB';

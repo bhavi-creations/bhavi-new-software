@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/chat-backup.php';
 
 const CHAT_VOICE_MAX_BYTES = 10 * 1024 * 1024;
 const CHAT_VOICE_DIR = 'uploads/voice';
@@ -101,7 +102,7 @@ function chat_store_attachment(array $file): string
 {
     $voice = !empty($file['is_voice']);
     // Existing installs may only grant PHP write access to the original private chat folder.
-    foreach ($voice ? [CHAT_VOICE_DIR, CHAT_FILE_DIR] : [CHAT_FILE_DIR] as $folder) {
+    foreach ($voice ? [CHAT_VOICE_DIR, CHAT_FILE_DIR, CHAT_BACKUP_DIR] : [CHAT_FILE_DIR, CHAT_BACKUP_DIR] as $folder) {
         $directory = dirname(__DIR__).'/'.$folder;
         if (!chat_prepare_directory($directory)) continue;
         $relative = $folder.'/'.bin2hex(random_bytes(24)).'.'.($folder === CHAT_VOICE_DIR ? $file['extension'] : 'bin');
@@ -118,7 +119,7 @@ function chat_store_attachment(array $file): string
     }
     throw new InvalidArgumentException($voice
         ? 'Cannot store the voice note. Check disk space and PHP write access to uploads/voice or storage/chat.'
-        : 'Cannot store the attachment. Check disk space and PHP write access to storage/chat.');
+        : 'Cannot store the attachment. Check disk space and PHP write access to storage/chat or uploads/chat.');
 }
 
 /** Look up the random storage key only, never a user-supplied filename. */
@@ -129,10 +130,11 @@ function chat_attachment_paths(array $attachment): Generator
     $name = basename($relative);
     $folder = dirname($relative);
     if ($name === '' || $name[0] === '.' || str_contains($name, ':') || str_contains($name, "\0")) return;
-    if ($folder === CHAT_FILE_DIR) {
-        $directories = [$base.'/'.CHAT_FILE_DIR];
+    if ($folder === CHAT_FILE_DIR || $folder === CHAT_BACKUP_DIR) {
+        $directories = [$base.'/'.$folder];
         // Only generated storage keys may be looked up outside the recorded directory.
         if (preg_match('/^[a-f0-9]{48}\.bin$/D', $name)) {
+            $directories[] = $base.'/'.CHAT_FILE_DIR;
             $directories[] = chat_backup_directory();
             $directories[] = $base.'/'.CHAT_BACKUP_DIR;
             // Early chat.php versions wrote to the parent of the project.
@@ -157,6 +159,8 @@ function chat_attachment_path(array $attachment): ?string
     foreach (chat_attachment_paths($attachment) as $path) {
         if (!is_readable($path)) continue;
         if (isset($attachment['file_size_bytes']) && @filesize($path) !== (int)$attachment['file_size_bytes']) continue;
+        if (!empty($attachment['content_sha256']) && (int)$attachment['file_size_bytes'] <= CHAT_DB_BACKUP_LIMIT
+            && @hash_file('sha256', $path) !== $attachment['content_sha256']) continue;
         return $path;
     }
     return null;
@@ -314,6 +318,7 @@ function chat_message_html(array $message, array $files, array $reactions, int $
                 <time datetime="<?= h($message['created_at']) ?>"><?= h(date('g:i A', strtotime($message['created_at']))) ?></time>
                 <?php if ($own): $seen = $id <= $readUpto; ?> · <span class="tc-status<?= $seen ? ' is-seen' : '' ?>" data-tc-status><?= $seen ? 'Seen' : 'Sent' ?></span><?php endif; ?>
                 <?php if (!$deleted): ?>
+                    <?php if (array_filter(array_column($files, 'restored_at'))): ?> · <span class="tc-edited">File restored by sender</span><?php endif; ?>
                     <?php if ($message['edited_at']): ?> · <span class="tc-edited" title="<?= h($message['edited_at']) ?>">Edited</span><?php endif; ?>
                     · <button type="button" class="tc-msg-action" data-tc-reply>Reply</button>
                     · <button type="button" class="tc-msg-action" data-tc-react aria-expanded="false">React</button>

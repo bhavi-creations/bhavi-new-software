@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PORTAL_SCHEMA_VERSION = 96;
+const PORTAL_SCHEMA_VERSION = 97;
 
 function portal_ensure_schema(PDO $pdo, string $database): void
 {
@@ -1366,6 +1366,16 @@ function portal_install(PDO $pdo, string $database): void
             FOREIGN KEY (sent_by) REFERENCES users(id)
         ) ENGINE=InnoDB");
         $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (96)');
+        $addColumn('chat_attachments', 'content_sha256', 'CHAR(64) NULL');
+        $addColumn('chat_attachments', 'restored_at', 'DATETIME NULL');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS chat_attachment_chunks (
+            attachment_id BIGINT UNSIGNED NOT NULL,
+            seq INT UNSIGNED NOT NULL,
+            data MEDIUMBLOB NOT NULL,
+            PRIMARY KEY (attachment_id,seq),
+            FOREIGN KEY (attachment_id) REFERENCES chat_attachments(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB");
+        $pdo->exec('INSERT IGNORE INTO portal_schema_versions (version) VALUES (97)');
     } finally {
         $stmt = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $stmt->execute([$lock]);

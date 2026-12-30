@@ -27,7 +27,7 @@ function chat_attachments_from_rows(array $messages): array
     if (!$messages) return [];
     $ids=array_map(static fn($message)=>(int)$message['id'],$messages);
     $placeholders=implode(',',array_fill(0,count($ids),'?'));
-    $attachments=rows("SELECT id,message_id,original_file_name,mime_type,file_size_bytes,is_voice FROM chat_attachments WHERE message_id IN ($placeholders) ORDER BY id",$ids);
+    $attachments=rows("SELECT id,message_id,original_file_name,mime_type,file_size_bytes,is_voice,restored_at FROM chat_attachments WHERE message_id IN ($placeholders) ORDER BY id",$ids);
     $byMessage=[];
     foreach ($attachments as $attachment) $byMessage[(int)$attachment['message_id']][]=$attachment;
     return $byMessage;
@@ -404,7 +404,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     if ($totalBytes>$maxBytes) throw new InvalidArgumentException('Attachments in one message must total 5 GB or less.');
                     $name=basename(str_replace('\\','/',(string)$originalName));
                     $name=preg_replace('/[\\x00-\\x1F\\x7F]/u','',$name)?:'chat-file';
-                    if (strlen($name)>255) $name=substr($name,0,255);
+                    if (strlen($name)>255) $name=mb_strcut($name,0,255,'UTF-8');
                     $mime=upload_detected_mime($upload['tmp_name'][$index]);
                     $files[]=['tmp'=>$upload['tmp_name'][$index],'name'=>$name,'size'=>$size,'mime'=>substr($mime,0,100)];
                 }
@@ -434,6 +434,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $relative=chat_store_attachment($file);
                 $storedFiles[]=['storage_path'=>$relative,'is_voice'=>$file['is_voice']??0];
                 query('INSERT INTO chat_attachments (message_id,original_file_name,storage_path,mime_type,file_size_bytes,uploaded_by,is_voice) VALUES (?,?,?,?,?,?,?)',[$messageId,$file['name'],$relative,$file['mime'],$file['size'],$user['id'],$file['is_voice']??0]);
+                chat_save_backup((int)db()->lastInsertId(),__DIR__.'/'.$relative,$file['size']);
             }
             query('UPDATE chat_participants SET last_read_message_id=GREATEST(last_read_message_id,?) WHERE conversation_id=? AND user_id=?',[$messageId,$conversationId,$user['id']]);
             query('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?',[$conversationId]);

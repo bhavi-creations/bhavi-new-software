@@ -62,7 +62,7 @@ try {
     $env['BHAVI_APP_ENV'] = 'local';
     $env['BHAVI_DB_NAME'] = $database;
     $log = $tmp[] = tempnam(sys_get_temp_dir(), 'voice-log');
-    $php = [PHP_BINARY];
+    $php = [PHP_BINARY, '-d', 'upload_tmp_dir='.sys_get_temp_dir()];
     if (getenv('BHAVI_TEST_NO_FILEINFO') === '1') {
         // XAMPP with just the required extensions loaded.
         array_push($php, '-n', '-d', 'extension_dir='.ini_get('extension_dir'), '-d', 'extension=mbstring', '-d', 'extension=pdo_mysql', '-d', 'extension=openssl');
@@ -119,7 +119,7 @@ try {
     check_voice($status === 200, 'PDF sent in a regular chat upload');
     $archive = $tmp[] = $part.'.zip';
     $zip = new PharData($archive);
-    $zip['design.txt'] = str_repeat('Sample work', 8000);
+    $zip['design.txt'] = str_repeat('Sample work', 101000);
     unset($zip);
     $zipBytes = file_get_contents($archive);
     $id = bin2hex(random_bytes(16));
@@ -163,7 +163,26 @@ try {
         check_voice($status === 206 && $body === substr($expected, 4, 10), "$name supports resuming downloads");
         if ($i === 0) {
             unlink($paths[1]);
-            check_voice(voice_request($receiver, $url)[0] === 404, 'No partial document is returned without a valid copy');
+            check_voice(voice_request($receiver, $url)[1] === $pdf, 'The database still serves the original PDF if both folders are lost');
+            $pdo->prepare('UPDATE chat_attachment_chunks SET data=? WHERE attachment_id=?')->execute([str_repeat('x', strlen($pdf)), $attachment['id']]);
+            [$status, $body] = voice_request($receiver, $url);
+            check_voice($status === 404 && !str_contains($body, 'name="original"'), 'A corrupt backup is refused and the receiver cannot restore it');
+            check_voice(str_contains(voice_request($sender, $url)[1], 'name="original"'), 'The sender can restore an absent original on the old link');
+            file_put_contents($part, str_replace('1.4','1.5',$pdf));
+            $restore = ['csrf'=>$csrf, 'original'=>new CURLFile($part,'application/pdf',$name)];
+            check_voice(voice_request($sender, $url, $restore)[0] === 400, 'A different same-size file cannot replace a hashed attachment');
+            file_put_contents($part, $pdf);
+            check_voice(voice_request($receiver, $url, ['csrf'=>$receiverCsrf]+$restore)[0] === 403, 'Receiver cannot restore someone else’s file');
+            check_voice(voice_request($sender, $url, $restore)[0] === 303 && voice_request($receiver, $url)[1] === $pdf, 'Restored PDF downloads via its original link');
+            check_voice(voice_request($sender, $url, $restore)[0] === 409, 'A working upload cannot be replaced');
+            unlink($paths[0]);
+        } else {
+            unlink($paths[1]);
+            check_voice(voice_request($receiver, $url)[1] === $zipBytes, 'Multi-part ZIP downloads from the database without a disk copy');
+            curl_setopt($receiver, CURLOPT_RANGE, '524280-524305');
+            [$status, $body] = voice_request($receiver, $url);
+            curl_setopt($receiver, CURLOPT_RANGE, null);
+            check_voice($status === 206 && $body === substr($zipBytes, 524280, 26), 'Partial download crosses the database chunk boundary');
         }
     }
     voice_request($receiver, 'chat.php', ['csrf'=>$receiverCsrf, 'action'=>'delete_conversation', 'conversation_id'=>'1', 'confirm_delete'=>'me']);
@@ -171,6 +190,7 @@ try {
     voice_request($sender, 'chat.php', ['csrf'=>$csrf, 'action'=>'delete_message', 'message_id'=>(string)$attachment['message_id']]);
     clearstatcache();
     check_voice(!is_file($paths[0]) && !is_file($paths[1]) && voice_request($sender, $url)[0] === 404, 'Deleting the message removes both copies');
+    check_voice(!(int)$pdo->query('SELECT COUNT(*) FROM chat_attachment_chunks WHERE attachment_id='.(int)$attachment['id'])->fetchColumn(), 'Message deletion removes all database chunks');
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
     try {
