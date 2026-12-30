@@ -185,6 +185,21 @@ try {
             check_voice($status === 206 && $body === substr($zipBytes, 524280, 26), 'Partial download crosses the database chunk boundary');
         }
     }
+    // Every file type must download, also after a deployment replaced all file folders.
+    $types = ['sitemap.xml'=>'<?xml version="1.0"?><urlset></urlset>', 'Fixes.docx'=>substr($zipBytes, 0, 20000), 'Data.xlsx'=>substr($zipBytes, 0, 20000), 'photo.png'=>base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
+        'notes.txt'=>'notes', 'page.html'=>'<b>x</b>', 'code.php'=>'<?php echo 1;', 'Design.psd'=>'8BPS'.str_repeat("\0", 40), 'no-extension'=>'abc', 'తెలుగు ఫైల్.pdf'=>$pdf, 'empty.txt'=>''];
+    foreach ($types as $typeName => $typeBytes) {
+        file_put_contents($part, $typeBytes);
+        [$status, $reply] = voice_request($sender, 'chat.php', $send + ['files[0]'=>new CURLFile($part, 'application/octet-stream', $typeName)]);
+        if ($status !== 200) throw new RuntimeException("$typeName was not sent: $reply");
+        $typeRow = $pdo->query('SELECT * FROM chat_attachments ORDER BY id DESC LIMIT 1')->fetch();
+        $typeUrl = 'download-chat-attachment.php?id='.$typeRow['id'];
+        $first = voice_request($receiver, $typeUrl);
+        chat_remove_attachment($typeRow);
+        clearstatcache();
+        $second = voice_request($receiver, $typeUrl);
+        check_voice($typeRow['original_file_name'] === $typeName && $first[0] === 200 && $first[1] === $typeBytes && $second[0] === 200 && $second[1] === $typeBytes, "$typeName downloads, also after all folders are lost");
+    }
     // Files above the database limit must survive a deployment that replaces the project folders.
     $bigKey = bin2hex(random_bytes(24)).'.bin';
     $bigPath = dirname(__DIR__).'/'.CHAT_FILE_DIR.'/'.$bigKey;
