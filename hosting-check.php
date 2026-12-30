@@ -18,9 +18,6 @@ foreach (['storage','uploads/photos','uploads/pdf'] as $folder) {
     $root=__DIR__.'/'.$folder;
     $add($folder.' permissions',is_dir($root) && is_writable($root),is_dir($root) && is_writable($root)?'Folder exists and is writable by PHP.':'Create this folder and give the hosting PHP account write access.');
 }
-require_once __DIR__.'/includes/chat-messages.php';
-$chatSafe=chat_prepare_directory(chat_backup_directory());
-$add('Chat files safe folder',$chatSafe,$chatSafe?'Chat files of every size are kept outside the project folder: '.chat_backup_directory():'PHP cannot write to '.chat_backup_directory().'. Ask hosting support to allow it; until then never replace the storage and uploads folders.');
 $keyPath=__DIR__.'/storage/credential-key.php';
 if (getenv('BHAVI_CREDENTIAL_KEY') || is_file($keyPath)) {
     try { credential_key(); $add('Credential key',true,'Existing key can be read and has the expected format.'); }
