@@ -381,10 +381,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
             if ($changed) query('UPDATE chat_conversations SET message_revision=? WHERE id=?',[$revision,$conversationId]);
             db()->commit();
-            foreach ($removedFiles as $file) {
-                $path=chat_attachment_path($file);
-                if ($path) @unlink($path);
-            }
+            foreach ($removedFiles as $file) chat_remove_attachment($file);
             if ($newMentions) chat_notify($conversationId,$messageId,$user,$body,0,false,$newMentions,true);
             if (($_POST['ajax']??'')==='1') chat_json(['ok'=>true]);
             redirect('chat.php?id='.$conversationId.'#chat-latest');
@@ -435,12 +432,13 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $messageId=(int)db()->lastInsertId();
             foreach ($files as $file) {
                 $relative=chat_store_attachment($file);
-                $storedFiles[]=__DIR__.'/'.$relative;
+                $storedFiles[]=['storage_path'=>$relative,'is_voice'=>$file['is_voice']??0];
                 query('INSERT INTO chat_attachments (message_id,original_file_name,storage_path,mime_type,file_size_bytes,uploaded_by,is_voice) VALUES (?,?,?,?,?,?,?)',[$messageId,$file['name'],$relative,$file['mime'],$file['size'],$user['id'],$file['is_voice']??0]);
             }
             query('UPDATE chat_participants SET last_read_message_id=GREATEST(last_read_message_id,?) WHERE conversation_id=? AND user_id=?',[$messageId,$conversationId,$user['id']]);
             query('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?',[$conversationId]);
             db()->commit();
+            $storedFiles=[]; // Notification failures must never remove committed attachments.
             chat_notify($conversationId,$messageId,$user,$body,count($files),$voice,array_values($mentions));
             if (($_POST['ajax']??'')==='1') chat_json(['ok'=>true]);
             redirect('chat.php?id='.$conversationId.'#chat-latest');
@@ -448,7 +446,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         throw new InvalidArgumentException('Invalid chat action.');
     } catch (Throwable $exception) {
         if (db()->inTransaction()) db()->rollBack();
-        foreach ($storedFiles as $path) if (is_file($path)) @unlink($path);
+        foreach ($storedFiles as $file) chat_remove_attachment($file);
         $error=mutation_error($exception);
         if (($_POST['ajax']??'')==='1') { http_response_code(400); chat_json(['ok'=>false,'error'=>$error]); }
     }

@@ -6576,7 +6576,6 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 
 /* Shared navigation for the Managing Director, manager, employee and client panels. */
 .portal-sidebar {
-    width: 252px;
     padding: 18px 12px 12px;
     overscroll-behavior: contain;
     background:
@@ -6696,14 +6695,14 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 }
 .portal-sidebar :is(a, button, summary):focus-visible { outline: 2px solid #f5c451; outline-offset: -2px }
 .nav-section:first-of-type { margin-top: 9px; padding-top: 12px; border-top: 1px solid #ffffff24 }
-.nav-section summary { cursor: pointer; list-style: none; padding: 5px 8px 5px 6px }
+.nav-section summary { cursor: pointer; list-style: none; gap: 6px; padding: 7px 3px 7px 6px; font-size: 13.5px }
 .nav-section summary::-webkit-details-marker { display: none }
 .nav-section summary > svg {
     box-sizing: border-box;
-    width: 31px;
-    height: 31px;
-    padding: 7px;
-    border-radius: 9px;
+    width: 26px;
+    height: 26px;
+    padding: 5px;
+    border-radius: 8px;
     background: #ffffff1c;
     transition: background .18s, color .18s;
 }
@@ -6732,8 +6731,8 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
-    margin: 4px 0 8px 21px;
-    padding-left: 9px;
+    margin: 4px 0 6px 18px;
+    padding-left: 7px;
     border-left: 1px solid #ffffff33;
 }
 .portal-sidebar .nav-section-links a { min-height: 36px; gap: 8px; padding: 7px 9px; border-radius: 9px; font-size: 13px; font-weight: 500 }
@@ -6746,9 +6745,6 @@ fieldset.aw-priority{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;wi
 .portal-sidebar .signout button { width: 100%; padding: 10px; border-radius: 11px; font-size: 14px; transition: background .18s, color .18s }
 .portal-sidebar .signout button:hover { background: #ffffff1a; color: #fff }
 
-@media (min-width: 1181px) {
-    .portal-main { margin-left: 252px }
-}
 @media (min-height: 540px) {
     .portal-sidebar nav { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain }
 }

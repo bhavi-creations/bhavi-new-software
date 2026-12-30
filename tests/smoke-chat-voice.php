@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Exercise the chat upload and playback endpoints against a disposable database.
+// Exercise chat upload, download and playback against a disposable database.
 if (PHP_SAPI !== 'cli') exit;
 require dirname(__DIR__).'/database/install.php';
 require dirname(__DIR__).'/includes/database.php';
@@ -71,7 +71,7 @@ try {
         '-S', $address, '-t', dirname(__DIR__)], [0 => ['pipe','r'], 1 => ['file',$log,'a'], 2 => ['file',$log,'a']], $pipes, dirname(__DIR__), $env);
     for ($i = 0; $i < 50 && !@stream_socket_client('tcp://'.$address, $errno, $errstr, 0.1); $i++) usleep(100000);
     [$sender, $csrf] = voice_login('sender');
-    [$receiver] = voice_login('receiver');
+    [$receiver, $receiverCsrf] = voice_login('receiver');
     [$other] = voice_login('other');
     $send = ['csrf' => $csrf, 'ajax' => '1', 'action' => 'send_message', 'conversation_id' => '1'];
     $part = $tmp[] = tempnam(sys_get_temp_dir(), 'voice-part');
@@ -112,11 +112,70 @@ try {
     check_voice(voice_request($other, $url)[0] === 404, 'Non-members cannot access the recording');
     [$status, $json] = voice_request($sender, 'chat.php', $send + ['body' => 'Text message']);
     check_voice($status === 200 && json_decode($json, true, 512, JSON_THROW_ON_ERROR)['ok'], 'Text messages still send without a recording');
+
+    $pdf = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n";
+    file_put_contents($part, $pdf);
+    [$status] = voice_request($sender, 'chat.php', $send + ['files[0]' => new CURLFile($part, 'application/pdf', 'Work report.pdf')]);
+    check_voice($status === 200, 'PDF sent in a regular chat upload');
+    $archive = $tmp[] = $part.'.zip';
+    $zip = new PharData($archive);
+    $zip['design.txt'] = str_repeat('Sample work', 8000);
+    unset($zip);
+    $zipBytes = file_get_contents($archive);
+    $id = bin2hex(random_bytes(16));
+    foreach (str_split($zipBytes, 8192) as $i => $piece) {
+        file_put_contents($part, $piece);
+        [$status, $json] = voice_request($sender, 'upload-chunk.php', ['csrf'=>$csrf, 'upload_id'=>$id, 'offset'=>(string)($i*8192),
+            'size'=>(string)strlen($zipBytes), 'name'=>'Designs.zip', 'chunk'=>new CURLFile($part, 'application/octet-stream', 'chunk')]);
+        if ($status !== 200) throw new RuntimeException('ZIP chunk failed '.$json);
+    }
+    $token = json_decode($json, true, 512, JSON_THROW_ON_ERROR)['token'];
+    [$status] = voice_request($sender, 'chat.php', $send + ['__chunked_files[]' => $token.'|files[]']);
+    check_voice($status === 200 && strlen($zipBytes)>65536, 'ZIP sent in chunks above the server upload limit');
+
+    $attachments = $pdo->query('SELECT * FROM chat_attachments WHERE is_voice=0 ORDER BY id')->fetchAll();
+    check_voice(count($attachments) === 2, 'Both documents saved');
+    $headers = [];
+    curl_setopt($receiver, CURLOPT_HEADERFUNCTION, static function ($curl, $line) use (&$headers) {
+        $headers[] = trim($line);
+        return strlen($line);
+    });
+    foreach ($attachments as $i => $attachment) {
+        $name = $attachment['original_file_name'];
+        $expected = [$pdf, $zipBytes][$i];
+        $url = 'download-chat-attachment.php?id='.$attachment['id'];
+        $paths = iterator_to_array(chat_attachment_paths($attachment));
+        check_voice(count($paths) === 2 && $paths[0] !== $paths[1], "$name has a protected backup");
+        $windowsPath = str_replace('/', '\\', $attachment['storage_path']);
+        check_voice(chat_attachment_path(['storage_path'=>$windowsPath] + $attachment) === $paths[0], "$name resolves with Windows path separators");
+        $headers = [];
+        [$status, $body] = voice_request($receiver, $url);
+        check_voice($status === 200 && $body === $expected && str_contains(implode("\n", $headers), 'Content-Disposition: attachment;') &&
+            str_contains(implode("\n", $headers), rawurlencode($name)), "$name downloads with original name and bytes");
+        check_voice(voice_request($other, $url)[0] === 404, "Non-member cannot download $name");
+        unlink($paths[0]);
+        check_voice(voice_request($receiver, $url)[1] === $expected, "$name still downloads after losing the primary file");
+        file_put_contents($paths[0], 'truncated');
+        check_voice(voice_request($sender, $url)[1] === $expected, "$name skips a truncated primary file");
+        curl_setopt($receiver, CURLOPT_RANGE, '4-13');
+        [$status, $body] = voice_request($receiver, $url);
+        curl_setopt($receiver, CURLOPT_RANGE, null);
+        check_voice($status === 206 && $body === substr($expected, 4, 10), "$name supports resuming downloads");
+        if ($i === 0) {
+            unlink($paths[1]);
+            check_voice(voice_request($receiver, $url)[0] === 404, 'No partial document is returned without a valid copy');
+        }
+    }
+    voice_request($receiver, 'chat.php', ['csrf'=>$receiverCsrf, 'action'=>'delete_conversation', 'conversation_id'=>'1', 'confirm_delete'=>'me']);
+    check_voice(voice_request($receiver, $url)[0] === 404 && voice_request($sender, $url)[1] === $zipBytes, 'Clearing history hides backups only for that participant');
+    voice_request($sender, 'chat.php', ['csrf'=>$csrf, 'action'=>'delete_message', 'message_id'=>(string)$attachment['message_id']]);
+    clearstatcache();
+    check_voice(!is_file($paths[0]) && !is_file($paths[1]) && voice_request($sender, $url)[0] === 404, 'Deleting the message removes both copies');
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
     try {
         foreach ($pdo->query("SELECT storage_path,is_voice FROM `$database`.chat_attachments") as $row) {
-            if ($path = chat_attachment_path($row)) $tmp[] = $path;
+            chat_remove_attachment($row);
         }
     } finally {
         $pdo->exec("DROP DATABASE IF EXISTS `$database`");

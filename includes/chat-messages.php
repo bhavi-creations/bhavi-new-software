@@ -3,6 +3,7 @@
 const CHAT_VOICE_MAX_BYTES = 10 * 1024 * 1024;
 const CHAT_VOICE_DIR = 'uploads/voice';
 const CHAT_FILE_DIR = 'storage/chat';
+const CHAT_BACKUP_DIR = 'uploads/chat';
 const CHAT_REACTIONS = ['👍'=>'Thumbs up','❤️'=>'Heart','😂'=>'Laugh','😮'=>'Surprised','🙏'=>'Thanks','🎉'=>'Celebrate','✅'=>'Done'];
 
 function chat_reactions_from_rows(array $messages, int $userId): array
@@ -62,32 +63,108 @@ function chat_voice_upload(array $upload): array
     return ['tmp' => $path, 'size' => $size, 'name' => 'Voice note.'.$ext, 'mime' => $mime, 'is_voice' => 1, 'extension' => $ext];
 }
 
+/** Deployments may replace storage/ while preserving uploads/. Keep chat copies private. */
+function chat_backup_directory(): string
+{
+    $directory = getenv('BHAVI_CHAT_BACKUP_DIR');
+    return $directory ? rtrim($directory, '/\\') : dirname(__DIR__).'/'.CHAT_BACKUP_DIR;
+}
+
+function chat_prepare_directory(string $directory): bool
+{
+    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) return false;
+    if (!is_writable($directory)) return false;
+    $deny = $directory.'/.htaccess';
+    return is_file($deny) || @file_put_contents($deny, "Require all denied\n") !== false;
+}
+
+/** Immutable uploads can survive removal of the main file without using twice the disk space. */
+function chat_backup_file(string $path, int $size): bool
+{
+    $directory = chat_backup_directory();
+    $name = basename($path);
+    if (!preg_match('/^[a-f0-9]{48}\.bin$/D', $name) || !chat_prepare_directory($directory)) return false;
+    $target = $directory.'/'.$name;
+    if (is_file($target)) return !is_link($target) && is_readable($target) && filesize($target) === $size;
+    if (function_exists('link') && @link($path, $target)) return true;
+
+    // Different filesystems and hosts without hard links need a full copy.
+    $temp = $target.'.'.bin2hex(random_bytes(8)).'.part';
+    try {
+        return @copy($path, $temp) && @filesize($temp) === $size && @rename($temp, $target);
+    } finally {
+        if (is_file($temp)) @unlink($temp);
+    }
+}
+
 function chat_store_attachment(array $file): string
 {
     $voice = !empty($file['is_voice']);
     // Existing installs may only grant PHP write access to the original private chat folder.
     foreach ($voice ? [CHAT_VOICE_DIR, CHAT_FILE_DIR] : [CHAT_FILE_DIR] as $folder) {
         $directory = dirname(__DIR__).'/'.$folder;
-        if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) continue;
-        if (!is_writable($directory)) continue;
-        if ($voice && !is_file($directory.'/.htaccess') && @file_put_contents($directory.'/.htaccess', "Require all denied\n") === false) continue;
+        if (!chat_prepare_directory($directory)) continue;
         $relative = $folder.'/'.bin2hex(random_bytes(24)).'.'.($folder === CHAT_VOICE_DIR ? $file['extension'] : 'bin');
-        if (@upload_move($file['tmp'], dirname(__DIR__).'/'.$relative)) return $relative;
+        $path = dirname(__DIR__).'/'.$relative;
+        if (!@upload_move($file['tmp'], $path)) continue;
+        if (!is_readable($path) || @filesize($path) !== $file['size']) {
+            @unlink($path);
+            throw new InvalidArgumentException('The saved attachment was incomplete. Please send the file again.');
+        }
+        if (!$voice && !chat_backup_file($path, $file['size'])) {
+            error_log('Chat backup could not be saved. Check the chat backup directory permissions and free space.');
+        }
+        return $relative;
     }
     throw new InvalidArgumentException($voice
         ? 'Cannot store the voice note. Check disk space and PHP write access to uploads/voice or storage/chat.'
         : 'Cannot store the attachment. Check disk space and PHP write access to storage/chat.');
 }
 
+/** Look up the random storage key only, never a user-supplied filename. */
+function chat_attachment_paths(array $attachment): Generator
+{
+    $relative = ltrim(str_replace('\\', '/', (string)($attachment['storage_path'] ?? '')), '/');
+    $base = dirname(__DIR__);
+    $name = basename($relative);
+    $folder = dirname($relative);
+    if ($name === '' || $name[0] === '.' || str_contains($name, ':') || str_contains($name, "\0")) return;
+    if ($folder === CHAT_FILE_DIR) {
+        $directories = [$base.'/'.CHAT_FILE_DIR];
+        // Only generated storage keys may be looked up outside the recorded directory.
+        if (preg_match('/^[a-f0-9]{48}\.bin$/D', $name)) {
+            $directories[] = chat_backup_directory();
+            $directories[] = $base.'/'.CHAT_BACKUP_DIR;
+            // Early chat.php versions wrote to the parent of the project.
+            $directories[] = dirname($base).'/'.CHAT_FILE_DIR;
+        }
+    } elseif (!empty($attachment['is_voice']) && $folder === CHAT_VOICE_DIR) {
+        $directories = [$base.'/'.CHAT_VOICE_DIR];
+    } else {
+        return;
+    }
+    foreach (array_unique($directories) as $directory) {
+        $root = @realpath($directory);
+        if (!$root) continue;
+        $candidate = $root.DIRECTORY_SEPARATOR.$name;
+        $path = @realpath($candidate);
+        if ($path && dirname($path) === $root && !is_link($candidate) && is_file($path)) yield $path;
+    }
+}
+
 function chat_attachment_path(array $attachment): ?string
 {
-    // Both new and legacy voice notes may be stored alongside ordinary chat files.
-    $relative = $attachment['storage_path'];
-    $folder = dirname($relative);
-    if ($folder !== CHAT_FILE_DIR && !($folder === CHAT_VOICE_DIR && (int)$attachment['is_voice'] === 1)) return null;
-    $root = realpath(dirname(__DIR__).'/'.$folder);
-    $path = realpath(dirname(__DIR__).'/'.$relative);
-    return $root && $path && dirname($path) === $root && is_file($path) ? $path : null;
+    foreach (chat_attachment_paths($attachment) as $path) {
+        if (!is_readable($path)) continue;
+        if (isset($attachment['file_size_bytes']) && @filesize($path) !== (int)$attachment['file_size_bytes']) continue;
+        return $path;
+    }
+    return null;
+}
+
+function chat_remove_attachment(array $attachment): void
+{
+    foreach (chat_attachment_paths($attachment) as $path) @unlink($path);
 }
 
 function chat_conversation_for_user(int $conversationId, int $userId): ?array

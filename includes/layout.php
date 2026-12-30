@@ -91,7 +91,7 @@ function page_start(string $title, string $active = '', bool $showHeading = true
     if ($user['role'] === 'manager') {
         // The manager uses the original flat menu.
         $nav = [
-            $dashboard => 'Dashboard', 'admin-employees.php' => 'Employees', 'add-client.php' => 'Clients',
+            $dashboard => 'Dashboard', 'add-client.php' => 'Clients', 'admin-employees.php' => 'Employees',
             'website-details.php' => 'Website Details', 'admin-client-work-report.php' => 'Client work report',
             'manager-assign-work.php' => 'Assign work', 'manager-dailywork.php' => 'Daily work reports',
             'manager-monthly-design-report.php' => 'Work report', 'client-reuirement.php' => 'Client requests',
@@ -127,6 +127,13 @@ function page_start(string $title, string $active = '', bool $showHeading = true
                 ['href' => 'website-details.php', 'label' => 'Website details', 'icon' => 'code'],
                 ['href' => 'references.php', 'label' => 'Client references', 'icon' => 'people'],
             ],
+            'Team & salary' => [
+                ['href' => 'admin-employees.php', 'label' => 'Employees', 'icon' => 'people', 'match' => ['admin-add-employee.php', 'employee-profile.php']],
+                ['href' => 'departments.php', 'label' => 'Departments', 'icon' => 'briefcase'],
+                ['href' => 'employee-salary.php', 'label' => 'Employee salaries', 'icon' => 'money'],
+                ['href' => 'payslips.php', 'label' => 'Payslips', 'icon' => 'document'],
+                ['href' => 'wishes.php', 'label' => 'Wishes', 'icon' => 'gift'],
+            ],
             'Work & reports' => [
                 ['href' => 'manager-assign-work.php', 'label' => 'Assign work', 'icon' => 'plus'],
                 ['href' => 'manager-assigned-status.php', 'label' => 'Task status', 'icon' => 'tasks', 'match' => ['admin-all-work.php']],
@@ -144,13 +151,6 @@ function page_start(string $title, string $active = '', bool $showHeading = true
                 ['href' => 'client-monthly-meeting.php', 'label' => 'Monthly meetings', 'icon' => 'people', 'badge' => $meetingChanges],
                 ['href' => 'client-extra-meetings.php', 'label' => 'Extra meetings', 'icon' => 'calendar'],
                 ['href' => 'client-meetings.php', 'label' => 'Shoots', 'icon' => 'camera', 'badge' => $shootChanges, 'match' => ['client-meeting-form.php', 'client-meeting-view.php']],
-            ],
-            'Team & salary' => [
-                ['href' => 'admin-employees.php', 'label' => 'Employees', 'icon' => 'people', 'match' => ['admin-add-employee.php', 'employee-profile.php']],
-                ['href' => 'departments.php', 'label' => 'Departments', 'icon' => 'briefcase'],
-                ['href' => 'employee-salary.php', 'label' => 'Employee salaries', 'icon' => 'money'],
-                ['href' => 'payslips.php', 'label' => 'Payslips', 'icon' => 'document'],
-                ['href' => 'wishes.php', 'label' => 'Wishes', 'icon' => 'gift'],
             ],
             'Attendance & leave' => [
                 ['href' => 'employee-attendance.php', 'label' => 'Attendance', 'icon' => 'clock'],

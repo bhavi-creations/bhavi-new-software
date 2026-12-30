@@ -31,6 +31,8 @@ PHP-FPM/FastCGI reads upload limits from `.user.ini`. Apache mod_php uses the co
 
 Preserve `uploads/`, `storage/requirements/backups/` and `includes/uploads/work-assignments/` with the database during deployments. Client request attachments over 30 MB use protected disk backups. For deployments that replace the application directory, set `BHAVI_REQUIREMENT_BACKUP_DIR` in the PHP environment to a private, persistent directory writable by PHP. Client requests can also open a file from its linked assigned work copy. For older videos, management can preview a candidate in **Restore from assigned work** or use **Upload this file** with a copy from the employee or hosting backup.
 
+Keep `storage/chat/`, `uploads/chat/` and `uploads/voice/` with the database when deploying. Chat file downloads check the original file, its protected copy and the legacy chat directory one level above the project. If deployments replace both local folders, set `BHAVI_CHAT_BACKUP_DIR` to a persistent private directory writable by PHP. Files on the same filesystem may share disk space through hard links. Keep independent backups for disk failures. Chat filenames in the database are metadata only.
+
 To install or update the schema from the terminal:
 
 ```powershell

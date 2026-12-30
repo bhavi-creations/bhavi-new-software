@@ -43,6 +43,7 @@ const RESET_KEEP_TABLES = [
 // Upload folders used only by the cleared tables; their files are removed too.
 const RESET_FILE_DIRS = [
     'storage/chat',
+    'uploads/chat',
     'storage/payslips',
     'storage/requirements',
     'storage/work-pdfs',
