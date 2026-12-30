@@ -185,10 +185,23 @@ try {
             check_voice($status === 206 && $body === substr($zipBytes, 524280, 26), 'Partial download crosses the database chunk boundary');
         }
     }
+    // Files above the database limit must survive a deployment that replaces the project folders.
+    $bigKey = bin2hex(random_bytes(24)).'.bin';
+    $bigPath = dirname(__DIR__).'/'.CHAT_FILE_DIR.'/'.$bigKey;
+    $bigBytes = str_pad('%PDF-1.4 big', CHAT_DB_BACKUP_LIMIT + 1048576, 'large pdf ');
+    file_put_contents($bigPath, $bigBytes);
+    $pdo->prepare('INSERT INTO chat_attachments (message_id,original_file_name,storage_path,mime_type,file_size_bytes,uploaded_by,is_voice) VALUES (?,?,?,?,?,1,0)')
+        ->execute([$attachment['message_id'], 'Big.pdf', CHAT_FILE_DIR.'/'.$bigKey, 'application/pdf', strlen($bigBytes)]);
+    $bigUrl = 'download-chat-attachment.php?id='.$pdo->lastInsertId();
+    check_voice(voice_request($receiver, $bigUrl)[1] === $bigBytes, 'PDF above 30 MB downloads');
+    check_voice(is_file(chat_backup_directory().'/'.$bigKey), 'Large PDF is copied outside the project folder');
+    unlink($bigPath);
+    check_voice(voice_request($receiver, $bigUrl)[1] === $bigBytes, 'Large PDF still downloads after the project folders are replaced');
     voice_request($receiver, 'chat.php', ['csrf'=>$receiverCsrf, 'action'=>'delete_conversation', 'conversation_id'=>'1', 'confirm_delete'=>'me']);
     check_voice(voice_request($receiver, $url)[0] === 404 && voice_request($sender, $url)[1] === $zipBytes, 'Clearing history hides backups only for that participant');
     voice_request($sender, 'chat.php', ['csrf'=>$csrf, 'action'=>'delete_message', 'message_id'=>(string)$attachment['message_id']]);
     clearstatcache();
+    check_voice(!is_file(chat_backup_directory().'/'.$bigKey), 'Message deletion removes the large file too');
     check_voice(!is_file($paths[0]) && !is_file($paths[1]) && voice_request($sender, $url)[0] === 404, 'Deleting the message removes both copies');
     check_voice(!(int)$pdo->query('SELECT COUNT(*) FROM chat_attachment_chunks WHERE attachment_id='.(int)$attachment['id'])->fetchColumn(), 'Message deletion removes all database chunks');
 } finally {

@@ -5,6 +5,7 @@ const CHAT_VOICE_MAX_BYTES = 10 * 1024 * 1024;
 const CHAT_VOICE_DIR = 'uploads/voice';
 const CHAT_FILE_DIR = 'storage/chat';
 const CHAT_BACKUP_DIR = 'uploads/chat';
+const CHAT_SAFE_DIR = 'bhavi-chat-files';
 const CHAT_REACTIONS = ['👍'=>'Thumbs up','❤️'=>'Heart','😂'=>'Laugh','😮'=>'Surprised','🙏'=>'Thanks','🎉'=>'Celebrate','✅'=>'Done'];
 
 function chat_reactions_from_rows(array $messages, int $userId): array
@@ -64,17 +65,18 @@ function chat_voice_upload(array $upload): array
     return ['tmp' => $path, 'size' => $size, 'name' => 'Voice note.'.$ext, 'mime' => $mime, 'is_voice' => 1, 'extension' => $ext];
 }
 
-/** Deployments may replace storage/ while preserving uploads/. Keep chat copies private. */
+/** Deployments may replace the whole project folder, so the main copy of every chat file lives beside it. */
 function chat_backup_directory(): string
 {
     $directory = getenv('BHAVI_CHAT_BACKUP_DIR');
-    return $directory ? rtrim($directory, '/\\') : dirname(__DIR__).'/'.CHAT_BACKUP_DIR;
+    return $directory ? rtrim($directory, '/\\') : dirname(__DIR__, 2).'/'.CHAT_SAFE_DIR;
 }
 
 function chat_prepare_directory(string $directory): bool
 {
-    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) return false;
-    if (!is_writable($directory)) return false;
+    // Hosts may block folders outside the project (open_basedir); treat that as unavailable.
+    if (!@is_dir($directory) && !@mkdir($directory, 0700, true) && !@is_dir($directory)) return false;
+    if (!@is_writable($directory)) return false;
     $deny = $directory.'/.htaccess';
     return is_file($deny) || @file_put_contents($deny, "Require all denied\n") !== false;
 }
@@ -82,7 +84,13 @@ function chat_prepare_directory(string $directory): bool
 /** Immutable uploads can survive removal of the main file without using twice the disk space. */
 function chat_backup_file(string $path, int $size): bool
 {
-    $directory = chat_backup_directory();
+    // Fall back to uploads/ when the host does not allow a folder outside the project.
+    return chat_backup_file_to(chat_backup_directory(), $path, $size)
+        || chat_backup_file_to(dirname(__DIR__).'/'.CHAT_BACKUP_DIR, $path, $size);
+}
+
+function chat_backup_file_to(string $directory, string $path, int $size): bool
+{
     $name = basename($path);
     if (!preg_match('/^[a-f0-9]{48}\.bin$/D', $name) || !chat_prepare_directory($directory)) return false;
     $target = $directory.'/'.$name;

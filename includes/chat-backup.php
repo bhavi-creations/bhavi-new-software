@@ -33,6 +33,7 @@ function chat_save_backup(int $id, string $path, int $size): void
 function chat_keep_backup(array $attachment, string $path): void
 {
     $size = (int)$attachment['file_size_bytes'];
+    chat_backup_file($path, $size); // any size, outside the project folder
     if ($size > CHAT_DB_BACKUP_LIMIT || !empty($attachment['content_sha256'])) return;
     $id = (int)$attachment['id'];
     try {
